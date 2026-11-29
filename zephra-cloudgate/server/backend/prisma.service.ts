@@ -6,6 +6,7 @@ import path from 'path';
 
 @Injectable()
 export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
+
   constructor() {
     // Resolve the DB file path from DATABASE_URL env var
     const dbUrl = process.env.DATABASE_URL || 'file:./data/data.db';

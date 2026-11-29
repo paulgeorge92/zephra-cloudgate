@@ -67,6 +67,10 @@ let CloudflareController = class CloudflareController {
         const result = await this.cloudflare.getAccountMembers(page, per_page);
         return { ...result, success: result.success };
     }
+    async get24HrLogs() {
+        const result = await this.cloudflare.get24HrLogs();
+        return { ...result, success: result.success };
+    }
     async addAccountMember(body) {
         const result = await this.cloudflare.addAccountMember(body.name, body.email, body.roles);
         return { success: result.success, result: result };
@@ -176,6 +180,12 @@ __decorate([
     __metadata("design:paramtypes", [Number, Number]),
     __metadata("design:returntype", Promise)
 ], CloudflareController.prototype, "getAccountMembers", null);
+__decorate([
+    (0, common_1.Get)('logs'),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", []),
+    __metadata("design:returntype", Promise)
+], CloudflareController.prototype, "get24HrLogs", null);
 __decorate([
     (0, common_1.Post)('accounts/members'),
     __param(0, (0, common_1.Body)()),

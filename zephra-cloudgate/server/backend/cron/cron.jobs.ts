@@ -6,7 +6,7 @@ export interface CronJobDefinition {
 }
 
 export const CLOUDFLARE_24HR_LOGS_CRON = 'CRON_CLOUDFLARE_24HR_LOGS';
-export const DEFAULT_CLOUDFLARE_24HR_LOGS_CRON = '0 2 * * *';
+export const DEFAULT_CLOUDFLARE_24HR_LOGS_CRON = '36 16 * * *';
 
 export const cronJobDefinitions: Record<string, CronJobDefinition> = {
   cloudflare24HrLogs: {

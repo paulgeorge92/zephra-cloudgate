@@ -3,7 +3,17 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Sidebar from '@/components/layout/Sidebar';
-import { getMe, getServerProfile } from '@/lib/api';
+import { getMe, getServerProfile, getSetupStatus } from '@/lib/api';
+
+function sessionExpiry(token: string): number | undefined {
+  try {
+    const payload = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    const { exp } = JSON.parse(atob(payload)) as { exp?: number };
+    return typeof exp === 'number' && Number.isFinite(exp) ? exp * 1000 : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false);
@@ -14,11 +24,22 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const token = localStorage.getItem('auth_token');
     if (!token) { router.replace('/login'); return; }
+    let active = true;
+    let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+    const signOut = () => {
+      const current = localStorage.getItem('auth_token');
+      if (!active || (current && current !== token)) return;
+      localStorage.removeItem('auth_token');
+      router.replace('/login');
+    };
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key === 'auth_token' && event.newValue === null) signOut();
+    };
 
     const fetchBranding = async () => {
       try {
         const res = await getServerProfile();
-        if (res.data) {
+        if (active && res.data) {
           setServerName(res.data.result?.name || '');
           setServerLogo(res.data.result?.logoUrl || '');
         }
@@ -26,22 +47,34 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         console.error('Failed to fetch branding:', err);
       }
     };
-    getMe()
-      .then(() => {
+    getSetupStatus()
+      .then(async ({ data }) => {
+        if (!active) return;
+        if (!data.result?.setupComplete) {
+          router.replace('/');
+          return;
+        }
+        await getMe();
+        if (!active) return;
+        const expiresAt = sessionExpiry(token);
+        if (expiresAt !== undefined) {
+          expiryTimer = setTimeout(signOut, Math.max(0, expiresAt - Date.now()));
+        }
         fetchBranding(); // Initial fetch
         setReady(true);
       })
-      .catch(() => {
-        localStorage.removeItem('auth_token');
-        router.replace('/login');
-      });
+      .catch(signOut);
 
     // Add event listener for branding updates
     window.addEventListener('server-branding-updated', fetchBranding);
+    window.addEventListener('storage', handleStorage);
 
     // Cleanup function to remove the event listener
     return () => {
+      active = false;
+      clearTimeout(expiryTimer);
       window.removeEventListener('server-branding-updated', fetchBranding);
+      window.removeEventListener('storage', handleStorage);
     };
   }, [router]); // router is a dependency because it's used in the effect
 

@@ -45,5 +45,17 @@ db.exec(`
   );
 `);
 
-db.close();
+try {
+  const hasLocalAdmin = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'LocalAdmin'").get();
+  if (!hasLocalAdmin) {
+    const hasMigrationHistory = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_prisma_migrations'").get();
+    if (hasMigrationHistory) {
+      throw new Error('This database is managed by Prisma. Run prisma migrate deploy before starting CloudGate.');
+    }
+    const migration = path.join(__dirname, '..', 'prisma', 'migrations', '20261129000000_separate_local_admin_and_directory', 'migration.sql');
+    db.exec(fs.readFileSync(migration, 'utf8'));
+  }
+} finally {
+  db.close();
+}
 console.log(`SQLite schema ready at ${resolvedPath}`);

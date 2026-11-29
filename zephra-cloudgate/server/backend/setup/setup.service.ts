@@ -3,7 +3,6 @@ import { PrismaService } from '../prisma.service';
 import { encrypt, decrypt } from '../utils/crypto.util';
 import { CloudflareConfigData, SmtpConfigData, ServerProfile, SetupVerificationResult, RequestResponse } from '../shared/types';
 import { CloudflareService } from '../cloudflare/cloudflare.service';
-import { CloudflareResponse, CloudflareVerificationResult } from '../cloudflare/cloudflare.types';
 
 const CONFIG_KEYS = {
   CF_ACCOUNT_ID: 'cf_account_id',
@@ -21,6 +20,9 @@ const CONFIG_KEYS = {
 } as const;
 
 type ConfigKey = (typeof CONFIG_KEYS)[keyof typeof CONFIG_KEYS];
+type ConfigStore = Pick<PrismaService, 'configuration'>;
+const CLOUDFLARE_CREDENTIAL_KEYS = [CONFIG_KEYS.CF_EMAIL, CONFIG_KEYS.CF_ACCOUNT_ID, CONFIG_KEYS.CF_GLOBAL_API_KEY];
+const VERIFIED_SETUP = 'cloudflare-verified-v1';
 
 export interface AccountConfig {
   cf_account_id?: string;
@@ -55,17 +57,30 @@ export class SetupService {
     const settings = await this.prisma.configuration.findFirst({
       where: { name: CONFIG_KEYS.SETUP_COMPLETE }
     });
-    return !!settings;
+    return settings?.value === VERIFIED_SETUP;
   }
 
   async getSetupStatus() {
-    const setupComplete = await this.isSetupComplete();
-    return { setupComplete };
+    const [setupComplete, admin] = await Promise.all([
+      this.isSetupComplete(),
+      this.prisma.localAdmin.findUnique({ where: { slot: 1 }, select: { id: true } }),
+    ]);
+    return { setupComplete, adminExists: !!admin };
   }
 
-  async completeSetup() {
-    await this.setConfigValue(CONFIG_KEYS.SETUP_COMPLETE, '1');
-    return { success: true };
+  async completeSetup(): Promise<RequestResponse<SetupVerificationResult>> {
+    const config = await this.getConfigEntries(CLOUDFLARE_CREDENTIAL_KEYS);
+    const verification = await this.verifyCloudflareCredentials(config);
+    if (!verification.success) return verification;
+
+    return this.prisma.$transaction(async (db) => {
+      const current = await this.readConfigEntries(CLOUDFLARE_CREDENTIAL_KEYS, db);
+      if (CLOUDFLARE_CREDENTIAL_KEYS.some((key) => current[key] !== config[key])) {
+        return { success: false, message: 'Cloudflare credentials changed during verification. Verify them again.' };
+      }
+      await this.setConfigValue(CONFIG_KEYS.SETUP_COMPLETE, VERIFIED_SETUP, db);
+      return verification;
+    });
   }
 
   async resetDatabase(): Promise<boolean> {
@@ -93,17 +108,18 @@ export class SetupService {
   }
 
   async saveCloudflareConfig(data: CloudflareConfigData) {
-    if (!data.globalApiKey || !data.apiToken) {
-      throw new BadRequestException('API credentials are required');
+    if (typeof data?.accountId !== 'string' || typeof data.email !== 'string' ||
+        typeof data.globalApiKey !== 'string' || !data.globalApiKey.trim()) {
+      throw new BadRequestException('Cloudflare Account ID, email, and Global API Key are required.');
     }
 
-    await this.setConfigEntries({
-      [CONFIG_KEYS.CF_ACCOUNT_ID]: data.accountId,
-      [CONFIG_KEYS.CF_EMAIL]: data.email,
-      [CONFIG_KEYS.CF_GLOBAL_API_KEY]: encrypt(data.globalApiKey),
-      [CONFIG_KEYS.CF_API_TOKEN]: encrypt(data.apiToken),
+    await this.prisma.$transaction((db) => this.setConfigEntries({
+      [CONFIG_KEYS.CF_ACCOUNT_ID]: data.accountId.trim(),
+      [CONFIG_KEYS.CF_EMAIL]: data.email.trim(),
+      [CONFIG_KEYS.CF_GLOBAL_API_KEY]: encrypt(data.globalApiKey!.trim()),
+      [CONFIG_KEYS.CF_API_TOKEN]: encrypt(data.apiToken || ''),
       [CONFIG_KEYS.CF_TEAM_NAME]: data.teamName || ''
-    });
+    }, db));
 
     return { success: true };
   }
@@ -171,56 +187,36 @@ export class SetupService {
   }
 
   async verifySetup(): Promise<RequestResponse<SetupVerificationResult>> {
-    const cf_result = (await this.verifyCloudflareCredentials()) as CloudflareResponse<CloudflareVerificationResult>;
-    const smtp_result = await this.verifySMTP();
-
-    return {
-      success: cf_result.success && smtp_result.smtp.success,
-      message: '',
-      result: { ...cf_result.result, ...smtp_result }
-    };
+    return this.verifyCloudflareCredentials(await this.getConfigEntries(CLOUDFLARE_CREDENTIAL_KEYS));
   }
 
-  async verifySMTP(): Promise<{ smtp: { success: boolean; message: string } }> {
-    const smtpConfig = await this.getSmtpConfig();
-    if (!smtpConfig?.username) return { smtp: { success: true, message: 'SMTP Veriification Skipped' } };
-
-    /* do smtp verification  */
-    return { smtp: { success: true, message: 'Email Valid EMail Configuration' } };
-  }
-
-  async verifyCloudflareCredentials() {
-    const config = await this.getConfigEntries([CONFIG_KEYS.CF_API_TOKEN, CONFIG_KEYS.CF_EMAIL, CONFIG_KEYS.CF_ACCOUNT_ID, CONFIG_KEYS.CF_GLOBAL_API_KEY]);
-
-    const encryptedToken = config[CONFIG_KEYS.CF_API_TOKEN] || '';
-    const encryptedApiKey = config[CONFIG_KEYS.CF_GLOBAL_API_KEY] || '';
-    const email = config[CONFIG_KEYS.CF_EMAIL] || '';
-    const accountId = config[CONFIG_KEYS.CF_ACCOUNT_ID] || '';
-
-    if (!encryptedToken && !encryptedApiKey && !email && !accountId) {
+  private async verifyCloudflareCredentials(config: Record<string, string | undefined>): Promise<RequestResponse<SetupVerificationResult>> {
+    let apiKey: string;
+    try {
+      apiKey = decrypt(config[CONFIG_KEYS.CF_GLOBAL_API_KEY] || '').trim();
+    } catch {
       return {
         success: false,
-        errors: [{ code: 404, message: 'Cloudflare configuration not found in database' }],
-        messages: ['Cloudflare configuration is missing'],
-        result: {
-          token: { success: false, message: 'Not Verified' },
-          account: { success: false, message: 'Not Verified' },
-          apikey: { success: false, message: 'Not Verified' }
-        }
+        message: 'The saved Global API Key could not be read. Re-enter your Cloudflare credentials.'
       };
     }
 
-    const token = decrypt(encryptedToken);
-    const apiKey = decrypt(encryptedApiKey);
-
-    const res = await this.cloudflare.verifyCredentials(token, email, accountId, apiKey);
-    return { ...res };
+    const result = await this.cloudflare.verifyCredentials(
+      (config[CONFIG_KEYS.CF_EMAIL] || '').trim(),
+      (config[CONFIG_KEYS.CF_ACCOUNT_ID] || '').trim(),
+      apiKey,
+    );
+    const success = result.credentials.success && result.account.success;
+    return { success, result, message: success ? undefined : 'Cloudflare verification failed. Fix the checks below and try again.' };
   }
 
   private async getConfigEntries(keys: ConfigKey[]): Promise<Record<string, string | undefined>> {
     await this.ensureLegacyConfigMigrated();
+    return this.readConfigEntries(keys, this.prisma);
+  }
 
-    const rows = await this.prisma.configuration.findMany({
+  private async readConfigEntries(keys: ConfigKey[], db: ConfigStore): Promise<Record<string, string | undefined>> {
+    const rows = await db.configuration.findMany({
       where: { name: { in: keys as string[] } },
       orderBy: { id: 'asc' }
     });
@@ -242,34 +238,34 @@ export class SetupService {
     return config[key];
   }
 
-  private async setConfigEntries(entries: Partial<Record<ConfigKey, string>>): Promise<void> {
+  private async setConfigEntries(entries: Partial<Record<ConfigKey, string>>, db: ConfigStore = this.prisma): Promise<void> {
     for (const [name, value] of Object.entries(entries)) {
       if (typeof value === 'string') {
-        await this.setConfigValue(name as ConfigKey, value);
+        await this.setConfigValue(name as ConfigKey, value, db);
       }
     }
   }
 
-  private async setConfigValue(name: ConfigKey, value: string): Promise<void> {
-    const existing = await this.prisma.configuration.findMany({
+  private async setConfigValue(name: ConfigKey, value: string, db: ConfigStore = this.prisma): Promise<void> {
+    const existing = await db.configuration.findMany({
       where: { name },
       select: { id: true },
       orderBy: { id: 'asc' }
     });
     if (existing.length === 0) {
-      await this.prisma.configuration.create({
+      await db.configuration.create({
         data: { name, value }
       });
       return;
     }
 
-    await this.prisma.configuration.update({
+    await db.configuration.update({
       where: { id: existing[0].id },
       data: { value }
     });
 
     if (existing.length > 1) {
-      await this.prisma.configuration.deleteMany({
+      await db.configuration.deleteMany({
         where: { id: { in: existing.slice(1).map((item) => item.id) } }
       });
     }

@@ -26,6 +26,8 @@ const domains_module_1 = require("./domains/domains.module");
 const dns_module_1 = require("./dns/dns.module");
 const firewall_module_1 = require("./firewall/firewall.module");
 const logs_module_1 = require("./logs/logs.module");
+const cron_module_1 = require("./cron/cron.module");
+const r2_module_1 = require("./r2/r2.module");
 let AppModule = class AppModule {
 };
 exports.AppModule = AppModule;
@@ -51,6 +53,8 @@ exports.AppModule = AppModule = __decorate([
             dns_module_1.DnsModule,
             firewall_module_1.FirewallModule,
             logs_module_1.LogsModule,
+            cron_module_1.CronModule,
+            r2_module_1.R2Module,
         ],
         controllers: [app_controller_1.AppController],
         providers: [app_service_1.AppService],

@@ -13,7 +13,7 @@ import { CloudflareAccessApplication, CloudflareAccessPolicy } from '@cloudflare
 
 type ApplicationDetail = Application & {
   publicUrls?: string[];
-  tunnel?: Tunnel;
+  tunnel?: Tunnel[];
   policy?: Application['policy'] & {
     policyId?: string;
     name?: string;
@@ -127,7 +127,7 @@ export default function ApplicationDetailPage() {
 
     try {
       const appData = (await getApplication(params.id)).data.result as ApplicationDetail;
-      setApp((appData|| null) as ApplicationDetail | null);
+      setApp((appData || null) as ApplicationDetail | null);
       setHealth(appData?.health || {
         status: 'UNKNOWN',
         message: 'Unable to fetch health status',
@@ -146,11 +146,11 @@ export default function ApplicationDetailPage() {
   };
 
   const fetchTunnel = async (appData: ApplicationDetail) => {
-    if (!appData || !appData.tunnelId) return;
-    const tunnel = await getTunnel(appData.tunnelId);
-
-    if (tunnel.data.result) {
-      const _data = tunnel.data.result as Tunnel;
+    if (!appData || !appData.tunnelIds || appData.tunnelIds.length == 0) return;
+    const tunnelsReq = appData.tunnelIds.map(tunnel => getTunnel(tunnel))
+    const tunnelRes = await Promise.all(tunnelsReq);
+    const _data = tunnelRes.map(res => res.data.result).filter(data => !!data);
+    if (_data.length) {
       setApp({ ...appData, tunnel: _data } as ApplicationDetail)
     }
   }
@@ -235,7 +235,7 @@ export default function ApplicationDetailPage() {
                     {publicUrls.map(url => (
                       <a
                         key={url}
-                        href={`https://${url}`}
+                        href={`${url}`}
                         target="_blank"
                         className="flex items-center justify-between gap-3 rounded-lg border border-white/10 bg-white/[0.02] px-4 py-3 text-sm text-slate-200 hover:border-[#f38020]/30 hover:text-[#f38020] transition-all"
                       >
@@ -280,26 +280,30 @@ export default function ApplicationDetailPage() {
                   <Waypoints className="w-5 h-5 text-[#f38020]" />
                   <h2 className="text-lg font-semibold text-white">Tunnel</h2>
                 </div>
-                {app.tunnel ? (
-                  <Link href={`/tunnels/${app.tunnel.cfTunnelId}`}>
-                    <div className="rounded-lg border border-white/10 bg-white/[0.02] p-4">
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div>
-                          <p className="text-sm font-semibold text-white">{app.tunnel.name}</p>
-                          <p className="text-xs text-slate-500 font-mono mt-1">{app.tunnel.cfTunnelId || app.tunnel.id}</p>
+                {app.tunnel && app.tunnel.length ? (
+                  app.tunnel.map(tunnel => (
+                    <Link href={`/tunnels/${tunnel.cfTunnelId}`} key={tunnel.cfTunnelId}>
+                      <div className="rounded-lg border border-white/10 bg-white/[0.02] p-4">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div>
+                            <p className="text-sm font-semibold text-white">{tunnel.name}</p>
+                            <p className="text-xs text-slate-500 font-mono mt-1">{tunnel.cfTunnelId || tunnel.id}</p>
+                          </div>
+                          <span className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full border text-xs font-semibold ${tunnel.status === 'CONNECTED' ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300' : 'border-yellow-500/30 bg-yellow-500/10 text-yellow-300'}`}>
+                            <span className={`w-2 h-2 rounded-full ${tunnel.status === 'CONNECTED' ? 'bg-emerald-400' : 'bg-yellow-300'}`} />
+                            {tunnel.status}
+                          </span>
                         </div>
-                        <span className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full border text-xs font-semibold ${app.tunnel.status === 'CONNECTED' ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300' : 'border-yellow-500/30 bg-yellow-500/10 text-yellow-300'}`}>
-                          <span className={`w-2 h-2 rounded-full ${app.tunnel.status === 'CONNECTED' ? 'bg-emerald-400' : 'bg-yellow-300'}`} />
-                          {app.tunnel.status}
-                        </span>
                       </div>
+                    </Link>
+                  ))
+                ) : app.tunnelIds && app.tunnelIds.length ? (
+                  app.tunnelIds.map(tunnel => (
+                    <div className="rounded-lg border border-white/10 bg-white/[0.02] p-4" key={tunnel}>
+                      <p className="text-sm font-semibold text-white">Registered tunnel</p>
+                      <p className="text-xs text-slate-500 font-mono mt-1">{tunnel}</p>
                     </div>
-                  </Link>
-                ) : app.tunnelId ? (
-                  <div className="rounded-lg border border-white/10 bg-white/[0.02] p-4">
-                    <p className="text-sm font-semibold text-white">Registered tunnel</p>
-                    <p className="text-xs text-slate-500 font-mono mt-1">{app.tunnelId}</p>
-                  </div>
+                  ))
                 ) : (
                   <p className="text-sm text-slate-500">No tunnel is registered for this application.</p>
                 )}

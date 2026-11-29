@@ -108,14 +108,14 @@ let SetupService = class SetupService {
         return resetStatus;
     }
     async saveCloudflareConfig(data) {
-        if (!data.globalApiKey || !data.apiToken) {
+        if (!data.globalApiKey) {
             throw new common_1.BadRequestException('API credentials are required');
         }
         await this.setConfigEntries({
             [CONFIG_KEYS.CF_ACCOUNT_ID]: data.accountId,
             [CONFIG_KEYS.CF_EMAIL]: data.email,
             [CONFIG_KEYS.CF_GLOBAL_API_KEY]: (0, crypto_util_1.encrypt)(data.globalApiKey),
-            [CONFIG_KEYS.CF_API_TOKEN]: (0, crypto_util_1.encrypt)(data.apiToken),
+            [CONFIG_KEYS.CF_API_TOKEN]: (0, crypto_util_1.encrypt)(data.apiToken || ''),
             [CONFIG_KEYS.CF_TEAM_NAME]: data.teamName || ''
         });
         return { success: true };

@@ -3,14 +3,13 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
-  ChevronRight, ChevronLeft, ShieldCheck, Hash, Key, Cloud, Server,
+  ChevronRight, ChevronLeft, ShieldCheck, Hash, Cloud, Server,
   CheckCircle, ArrowRight, Check, ExternalLink, AlertCircle, X,
   XCircle
 } from 'lucide-react';
 import {
-  setupAdmin, saveCloudflareConfig, saveSmtpConfig, saveServerProfile, verifySetup,
-  completeSetup,
-  resetSetup
+  setupAdmin, saveCloudflareConfig, saveSmtpConfig, saveServerProfile,
+  completeSetup, getMe, login
 } from '@/lib/api';
 import {
   Select,
@@ -19,7 +18,7 @@ import {
   SelectItem,
   SelectPortal,
 } from '../ui/select';
-import { CloudflareConfigData, SmtpConfigData, ServerProfile, SetupAdminData, SetupVerificationResult } from '@shared/types';
+import { CloudflareConfigData, SmtpConfigData, ServerProfile, SetupAdminData, SetupVerificationResult, User } from '@shared/types';
 
 const STEPS = [
   { id: 1, label: 'Admin Profile' },
@@ -31,6 +30,11 @@ const STEPS = [
   { id: 7, label: 'Verification' },
   { id: 8, label: 'Complete' },
 ];
+
+const CLOUDFLARE_CHECKS = [
+  { key: 'credentials', label: 'Cloudflare Email and Global API Key' },
+  { key: 'account', label: 'Cloudflare Account ID and account details' },
+] as const;
 
 // ─── Inline error banner ──────────────────────────────────────────────────────
 function ErrorBanner({ message, onDismiss }: { message: string; onDismiss: () => void }) {
@@ -60,15 +64,17 @@ function inputCls(hasError: boolean) {
   return `input-glass ${hasError ? 'border-red-500/60 focus:border-red-500 focus:shadow-[0_0_0_1px_rgb(239,68,68,0.6),0_0_15px_rgba(239,68,68,0.15)]' : ''}`;
 }
 
-export default function SetupWizard() {
+export default function SetupWizard({ adminExists }: { adminExists: boolean }) {
   const [step, setStep] = useState(1);
   const [loading, setLoading] = useState(false);
   const [verifyResult, setVerifyResult] = useState<SetupVerificationResult | null>(null);
   const [bannerError, setBannerError] = useState('');
+  const [adminProfile, setAdminProfile] = useState<Pick<User, 'name' | 'email'> | null>(null);
+  const [checkingSession, setCheckingSession] = useState(adminExists);
   const router = useRouter();
 
   // Form state
-  const [admin, setAdmin] = useState<SetupAdminData & { confirm: string }>({ name: '', email: '', password: '', confirm: '' });
+  const [admin, setAdmin] = useState<Required<SetupAdminData> & { confirm: string }>({ name: '', email: '', password: '', confirm: '' });
   const [adminErrors, setAdminErrors] = useState<Record<string, string>>({});
 
   const [cf, setCf] = useState<CloudflareConfigData & { teamName: string }>({ accountId: '', email: '', globalApiKey: '', teamName: '' });
@@ -77,6 +83,31 @@ export default function SetupWizard() {
 
   const progress = ((step - 1) / (STEPS.length - 1)) * 100;
 
+  useEffect(() => {
+    if (!adminExists) return;
+
+    const token = localStorage.getItem('auth_token');
+    if (!token) {
+      setCheckingSession(false);
+      return;
+    }
+
+    let active = true;
+    getMe(true).then(({ data, status }) => {
+      if (!active) return;
+      if (data.success && data.result?.role === 'ADMIN') {
+        setAdminProfile(data.result);
+      } else if (status === 401 && localStorage.getItem('auth_token') === token) {
+        localStorage.removeItem('auth_token');
+      }
+    }).catch(() => {
+      if (active) setBannerError('Could not verify the saved session. Sign in to continue setup.');
+    }).finally(() => {
+      if (active) setCheckingSession(false);
+    });
+
+    return () => { active = false; };
+  }, [adminExists]);
 
   // ── Validation ──────────────────────────────────────────────────────────────
   function validateAdmin(): boolean {
@@ -114,40 +145,58 @@ export default function SetupWizard() {
   // ── handleNext ──────────────────────────────────────────────────────────────
   async function handleNext() {
     setBannerError('');
-    let proceedToNextStage = true;
     // Client-side validation
-    if (step === 1 && !validateAdmin()) return;
-    if (step === 2 && !cf.accountId.trim()) {
-      setBannerError('Account ID is required.');
+    if (step === 1 && !adminProfile) {
+      if (adminExists) {
+        if (!admin.email.trim() || !admin.password) {
+          setBannerError('Enter the admin email and password to continue setup.');
+          return;
+        }
+      } else if (!validateAdmin()) {
+        return;
+      }
+    }
+    if (step === 2 && !/^[a-f0-9]{32}$/i.test(cf.accountId.trim())) {
+      setBannerError('Enter a 32-character hexadecimal Cloudflare Account ID.');
       return;
     }
     if (step === 3) {
-      if (!cf.email.trim() || !cf.globalApiKey?.trim()) {
-        setBannerError('All API credentials are required.');
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cf.email.trim()) || !cf.globalApiKey?.trim()) {
+        setBannerError('Enter a valid Cloudflare email and Global API Key.');
         return;
       }
     }
 
-    // Step 2 is just data collection, we save in Step 3
-    if (step === 2) {
+    if (step === 2 || step === 3) {
       setStep(s => s + 1);
+      return;
+    }
+    if (step === 4 && !cf.teamName.trim()) {
+      setBannerError('Enter your Cloudflare Zero Trust team name.');
       return;
     }
 
     setLoading(true);
     try {
       if (step === 1) {
-        const res = await setupAdmin(admin);
-        if (res.data.result?.access_token) {
-          localStorage.setItem('auth_token', res.data.result.access_token);
+        if (!adminProfile) {
+          const { email, name, password } = admin;
+          const res = adminExists ? await login(email.trim(), password) : await setupAdmin({ email, name, password });
+          const session = res.data.result;
+          if (!res.data.success || !session?.access_token || session.user.role !== 'ADMIN') {
+            setBannerError('Sign in with the local admin account to continue setup.');
+            return;
+          }
+          localStorage.setItem('auth_token', session.access_token);
+          setAdminProfile(session.user);
+          setAdmin({ name: '', email: '', password: '', confirm: '' });
         }
-      } else if (step === 3) {
-        // Step 3 saves both Account ID (from Step 2) and Credentials
+      } else if (step === 4) {
         await saveCloudflareConfig({
           accountId: cf.accountId,
           email: cf.email,
           globalApiKey: cf.globalApiKey,
-          teamName: cf.teamName,
+          teamName: cf.teamName.trim(),
         });
       } else if (step === 5) {
         await saveServerProfile(server);
@@ -158,11 +207,12 @@ export default function SetupWizard() {
         }
         setVerifyResult(null);
       } else if (step === 7) {
-        const res = await verifySetup();
-        setVerifyResult(res.data.result as SetupVerificationResult);
-        if (res.data.success) {
-          const completeRes = await completeSetup();
-          proceedToNextStage = completeRes.data.success;
+        setVerifyResult(null);
+        const { data } = await completeSetup();
+        setVerifyResult(data.result ?? null);
+        if (!data.success || !data.result?.credentials.success || !data.result.account.success) {
+          setBannerError(data.message || 'Cloudflare verification failed. Check your credentials and try again.');
+          return;
         }
       }
 
@@ -170,7 +220,7 @@ export default function SetupWizard() {
         router.replace('/dashboard');
         return;
       }
-      proceedToNextStage && setStep(s => s + 1);
+      setStep(s => s + 1);
 
     } catch (e: any) {
       const msg =
@@ -231,16 +281,28 @@ export default function SetupWizard() {
         {step === 1 && (
           <div className="flex gap-10 items-stretch">
             <div className="flex-1">
-              <h2 className="text-2xl font-bold text-white mb-2">Setup Admin Profile</h2>
-              <p className="text-slate-400 text-sm mb-8">Create the root account for your home server manager.</p>
+              <h2 className="text-2xl font-bold text-white mb-2">{adminExists || adminProfile ? 'Resume Setup' : 'Setup Admin Profile'}</h2>
+              {checkingSession ? <p role="status" className="text-slate-400 text-sm">Checking your admin session…</p> : adminProfile ? (
+                <div className="space-y-2">
+                  <p className="text-slate-400 text-sm">Your admin profile is ready. Continue to Cloudflare setup.</p>
+                  <p className="text-white font-medium">{adminProfile.name || adminProfile.email}</p>
+                  {adminProfile.name && <p className="text-slate-400 text-sm">{adminProfile.email}</p>}
+                </div>
+              ) : (
+              <>
+              <p className="text-slate-400 text-sm mb-8">{adminExists
+                ? 'An admin account already exists. Sign in to finish setting up CloudGate.'
+                : 'Create the root account for your home server manager.'}</p>
               <div className="max-w-md space-y-5">
-                {adminFields.map(f => (
+                {adminFields.filter(f => !adminExists || f.key === 'email' || f.key === 'password').map(f => (
                   <div key={f.key}>
-                    <label className="flex items-center gap-1 text-xs font-semibold text-white mb-1.5 ml-0.5">
+                    <label htmlFor={`setup-admin-${f.key}`} className="flex items-center gap-1 text-xs font-semibold text-white mb-1.5 ml-0.5">
                       {f.label}
                       <span className="text-red-400 ml-0.5">*</span>
                     </label>
                     <input
+                      id={`setup-admin-${f.key}`}
+                      autoComplete={f.key === 'password' && adminExists ? 'current-password' : f.key === 'password' || f.key === 'confirm' ? 'new-password' : f.key}
                       type={f.type}
                       placeholder={f.placeholder}
                       value={admin[f.key]}
@@ -257,6 +319,8 @@ export default function SetupWizard() {
                   <span className="text-red-400">*</span> All fields are required
                 </p>
               </div>
+              </>
+              )}
             </div>
             <div className="w-1/2 flex justify-center items-center shrink-0 hidden md:flex pt-4">
               <div className="relative w-64 h-64">
@@ -334,7 +398,7 @@ export default function SetupWizard() {
                 </div>
               ))}
             </div>
-            <div className="w-80 shrink-0 bg-white/[0.02] border border-[#f38020]/20 rounded-xl p-6">
+            {/* <div className="w-80 shrink-0 bg-white/[0.02] border border-[#f38020]/20 rounded-xl p-6">
               <h4 className="text-sm font-bold text-white mb-3 flex items-center gap-2">
                 <Key className="w-4 h-4 text-[#f38020]" /> Required Token Permissions
               </h4>
@@ -356,7 +420,7 @@ export default function SetupWizard() {
                   </div>
                 ))}
               </div>
-            </div>
+            </div> */}
           </div>
         )}
 
@@ -473,24 +537,24 @@ export default function SetupWizard() {
             <p className="text-slate-400 text-sm mb-8 text-center">We&apos;ll verify your Cloudflare credentials.</p>
             {!verifyResult ? (
               <div className="space-y-4">
-                {['Verify Account ID', 'Verify Global API Key', 'Verify SMTP Config'].map((item) => (
-                  <div key={item} className="flex items-center gap-4 bg-white/[0.02] border border-white/10 rounded-xl p-4">
+                {CLOUDFLARE_CHECKS.map(({ key, label }) => (
+                  <div key={key} className="flex items-center gap-4 bg-white/[0.02] border border-white/10 rounded-xl p-4">
                     <div className="w-8 h-8 rounded-full bg-[#f38020]/10 border border-[#f38020]/30 flex items-center justify-center">
                       <CheckCircle className="w-4 h-4 text-[#f38020]" />
                     </div>
-                    <span className="text-sm text-slate-300">{item}</span>
+                    <span className="text-sm text-slate-300">{label}</span>
                   </div>
                 ))}
                 <p className="text-xs text-slate-500 text-center mt-4 italic">Click &quot;Verify Now&quot; to run all checks.</p>
               </div>
             ) : (
               <div className="space-y-4">
-                {['account', 'apikey', 'smtp'].map((item) => (
-                  <div key={item} className="flex items-center gap-4 bg-white/[0.02] border border-white/10 rounded-xl p-4">
-                    <div className={`w-8 h-8 rounded-full border-2  flex items-center justify-center ${verifyResult[item as keyof SetupVerificationResult]?.success ? 'bg-emerald-500/10 border-emerald-500/40 shadow-[0_0_40px_rgba(16,185,129,0.2)]' : 'bg-red-500/10 border-red-500/40 shadow-[0_0_40px_rgba(239,68,68,0.2)]'}`}>
-                      {verifyResult[item as keyof SetupVerificationResult]?.success ? <CheckCircle className="w-4 h-4 text-emerald-400" /> : <XCircle className="w-4 h-4 text-red-400" />}
+                {CLOUDFLARE_CHECKS.map(({ key }) => (
+                  <div key={key} className="flex items-center gap-4 bg-white/[0.02] border border-white/10 rounded-xl p-4">
+                    <div className={`w-8 h-8 rounded-full border-2 flex items-center justify-center ${verifyResult[key].success ? 'bg-emerald-500/10 border-emerald-500/40' : 'bg-red-500/10 border-red-500/40'}`}>
+                      {verifyResult[key].success ? <CheckCircle className="w-4 h-4 text-emerald-400" /> : <XCircle className="w-4 h-4 text-red-400" />}
                     </div>
-                    <span className={`text-sm ${verifyResult[item as keyof SetupVerificationResult]?.success ? 'text-emerald-400' : 'text-red-400'}`}>{verifyResult[item as keyof SetupVerificationResult]?.message}</span>
+                    <span className={`text-sm ${verifyResult[key].success ? 'text-emerald-400' : 'text-red-400'}`}>{verifyResult[key].message}</span>
                   </div>
                 ))}
               </div>
@@ -506,7 +570,7 @@ export default function SetupWizard() {
             </div>
             <h2 className="text-3xl font-bold text-white mb-4">Setup Complete! 🎉</h2>
             <p className="text-slate-400 leading-relaxed mb-8 italic">
-              Zephra CloudGate is ready. You can now manage your home server infrastructure, expose applications, and control Cloudflare Zero Trust — all from one place.
+              {verifyResult?.accountName ? `Connected to ${verifyResult.accountName}. ` : ''}Zephra CloudGate is ready.
             </p>
             <div className="flex items-center justify-center gap-3 text-sm text-slate-500">
               <CheckCircle className="w-4 h-4 text-emerald-400" /> Admin account created
@@ -520,7 +584,7 @@ export default function SetupWizard() {
         <div className="mt-12 pt-6 border-t border-white/10 flex justify-between items-center">
           <div className="flex gap-4">
             {step > 1 && step < 8 && (
-              <button onClick={() => setStep(s => s - 1)} className="btn-ghost flex items-center gap-2">
+              <button onClick={() => setStep(s => s - 1)} disabled={loading} className="btn-ghost flex items-center gap-2">
                 <ChevronLeft className="w-4 h-4" /> Back
               </button>
             )}
@@ -530,9 +594,11 @@ export default function SetupWizard() {
               </button>
             )}
           </div>
-          <button onClick={handleNext} disabled={loading} className="btn-orange">
+          <button onClick={handleNext} disabled={loading || checkingSession} className="btn-orange">
             {loading ? (
               <span className="w-4 h-4 rounded-full border-2 border-white/50 border-t-white animate-spin" />
+            ) : step === 1 && adminExists && !adminProfile ? (
+              <>Sign In and Continue <ChevronRight className="w-4 h-4" /></>
             ) : step === 7 ? (
               <>Verify Now <ChevronRight className="w-4 h-4" /></>
             ) : step === 8 ? (

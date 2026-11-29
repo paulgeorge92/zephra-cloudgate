@@ -18,6 +18,8 @@ import { DnsModule } from './dns/dns.module';
 import { FirewallModule } from './firewall/firewall.module';
 import { LogsModule } from './logs/logs.module';
 import { CronModule } from './cron/cron.module';
+import { R2Module } from './r2/r2.module';
+import { NotificationsModule } from './notifications/notifications.module';
 
 @Module({
   imports: [
@@ -41,6 +43,9 @@ import { CronModule } from './cron/cron.module';
     FirewallModule,
     LogsModule,
     CronModule,
+    R2Module,
+    // Notifications module
+    NotificationsModule,
   ],
   controllers: [AppController],
   providers: [AppService],

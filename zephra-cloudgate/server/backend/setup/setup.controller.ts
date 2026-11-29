@@ -45,15 +45,14 @@ export class SetupController {
 
   @UseGuards(JwtAuthGuard)
   @Post('complete')
-  async completeSetup(): Promise<RequestResponse<void>> {
-    await this.setupService.completeSetup();
-    return { success: true, result: undefined };
+  async completeSetup(): Promise<RequestResponse<SetupVerificationResult>> {
+    return this.setupService.completeSetup();
   }
 
   @UseGuards(JwtAuthGuard)
   @Post('reset')
   async reset(): Promise<RequestResponse<void>> {
-    let resetStatus = await this.setupService.resetDatabase();
+    const resetStatus = await this.setupService.resetDatabase();
     return { success: resetStatus, result: undefined };
   }
 

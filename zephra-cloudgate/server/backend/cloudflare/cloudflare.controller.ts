@@ -92,7 +92,7 @@ export class CloudflareController {
   }
 
   @Post('import')
-  async importData(): Promise<RequestResponse<{ result: any; logs: string[] }>> {
+  async importData(): Promise<RequestResponse<{ result: { users: number; applications: number }; logs: string[] }>> {
     const logs: string[] = [];
     const originalLog = console.log;
     const originalError = console.error;

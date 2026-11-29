@@ -4,7 +4,7 @@ import { useEffect, useState, useRef } from 'react';
 import { Calendar, Grid, Network, Smartphone, Cloud, HardDrive, Usb, Globe2, Server, Wifi, EthernetPort } from 'lucide-react';
 import AppLayout from '@/components/layout/AppLayout';
 import { DonutChart, MiniCalendar, NetworkSparkline, StorageBar } from '@/components/dashboard/Charts';
-import { getDashboard, getSystemStats, getWeather, getMe, getStorageStats } from '@/lib/api';
+import { getDashboard, getSystemStats, getWeather, getMe, getStorageStats, getUnreadNotifications, markNotificationRead } from '@/lib/api';
 import LoadingScreen from '@/components/common/LoadingScreen';
 import { DashboardSummary, SystemStats, WeatherStats, User as AppUser, DiskStats } from '@shared/types';
 import Link from 'next/link';
@@ -36,6 +36,7 @@ export default function DashboardPage() {
     Array(20).fill({ upload: 0, download: 0 })
   );
   const tickRef = useRef(0);
+  const [notifications, setNotifications] = useState<any[]>([]);
 
 
   useEffect(() => {
@@ -107,6 +108,30 @@ export default function DashboardPage() {
     };
   }, []);
 
+  useEffect(() => {
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const res = await getUnreadNotifications();
+        if (!cancelled) setNotifications(res.data?.result || []);
+      } catch (e) {
+        console.error('Failed to load notifications', e);
+      }
+    };
+    load();
+    const iv = setInterval(load, 10000);
+    return () => { cancelled = true; clearInterval(iv); };
+  }, []);
+
+  const handleClickNotification = async (id: string) => {
+    try {
+      await markNotificationRead(id);
+      setNotifications(prev => prev.filter(n => n.id !== id));
+    } catch (e) {
+      console.error('Failed to mark notification read', e);
+    }
+  };
+
   const formatDate = (d: Date) =>
     d.toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
   const formatTime = (d: Date) =>
@@ -159,6 +184,26 @@ export default function DashboardPage() {
           )}
         </div>
       </header>
+
+      {/* Notifications */}
+      <section className="glass-panel p-4 mb-6">
+        <h3 className="text-xs font-bold text-slate-500 tracking-widest uppercase mb-3">Notifications</h3>
+        {notifications.length === 0 ? (
+          <div className="text-slate-500 text-sm">No new notifications</div>
+        ) : (
+          <div className="divide-y divide-white/5">
+            {notifications.slice(0, 5).map((n: any) => (
+              <button key={n.id} onClick={() => handleClickNotification(n.id)} className="w-full text-left py-2 hover:bg-white/[0.02] flex justify-between items-start">
+                <div>
+                  <div className="text-sm font-medium text-white">{n.title}</div>
+                  <div className="text-xs text-slate-400">{n.message}</div>
+                </div>
+                <div className="text-xs text-slate-400">{new Date(n.createdAt).toLocaleTimeString()}</div>
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
 
       {/* Stat Cards */}
       <section className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5 mb-6">

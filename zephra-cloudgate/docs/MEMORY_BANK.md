@@ -1,0 +1,130 @@
+# Zephra CloudGate memory bank
+
+> Updated 2026-11-29 for administrator, session, and directory changes. Validate this onboarding reference against source when altering a feature. The current worktree contains active uncommitted work.
+
+## Product and boundaries
+
+Zephra CloudGate is a self-hosted Cloudflare Zero Trust control plane for home/server infrastructure. It supplies a dark, single-page-style administration UI for local applications, Cloudflare Tunnels, Access policies/apps, Gateway firewall and reusable lists, devices, DNS/domains, R2 buckets, Cloudflare logs, users, and setup.
+
+Cloudflare remains the remote control-plane source for most infrastructure resources. SQLite owns local credentials/configuration, local application records, local user credentials/mappings, imported traffic logs, import history, and notifications.
+
+## Runtime topology
+
+```text
+Browser (Next.js routes/components)
+  -> src/lib/api.ts (Axios + localStorage JWT)
+  -> /api/v1/*
+Express custom server (`server/index.ts`)
+  -> NestJS feature controllers/services -> Prisma SQLite
+  -> Cloudflare v4 APIs
+  -> /uploads static files
+  -> all remaining requests -> Next.js handler
+```
+
+`server/index.ts` is the production runtime entry point. It prepares Next.js, mounts the NestJS Express adapter at `/api`, and assigns the Nest global prefix `v1`; therefore API URLs are `/api/v1/...`. `server/backend/main.ts` is a standalone two-port bootstrap that is excluded from the server build and is not the normal runtime path.
+
+The default port is `3000` (`PORT`, with legacy `FRONTEND_PORT` fallback). The app uses `HOST` (default `0.0.0.0`). `UPLOADS_DIR` is mounted at `/uploads` by the custom server.
+
+## Code map
+
+| Area | Location | Responsibility |
+| --- | --- | --- |
+| Browser UI | `src/app`, `src/components` | Next.js App Router pages and client components |
+| Client contract | `src/lib/api.ts` | Axios client, JWT attachment/401 redirect, API functions |
+| Shared frontend utilities | `src/lib/types.ts`, `src/lib/utils.ts`, `src/lib/wirefilter.util.ts` | Local UI types/helpers and firewall-expression utilities |
+| Backend utilities | `server/backend/utils/crypto.util.ts`, `server/backend/utils/powershell.ts` | Encryption helpers and safe-process PowerShell execution |
+| API contract | `server/backend/shared/types.ts` | Backend DTOs and `RequestResponse<T>` envelope |
+| Backend features | `server/backend/<feature>` | Nest controllers, modules, services |
+| Persistence | `prisma/schema.prisma`, `prisma/migrations` | Prisma/SQLite schema and migration history |
+| Runtime/tooling | `server/index.ts`, `scripts/*`, Docker files | Hosting, development, initialization, release bundles |
+| Generated output | `dist-server`, `.next` | Build output; never hand edit |
+
+Path aliases: `@/*` maps to `src/*`; `@shared/*` maps to `server/backend/shared/*`; `@cloudflare` maps to the Cloudflare type file.
+
+## UI context and route inventory
+
+`AppLayout` is a client-side auth gate for management pages. It checks `auth_token`, calls `getMe`, fetches server branding, and uses `Sidebar`. The sidebar defines the primary navigation: Dashboard, Users, Tunnels, Applications, Devices, Firewall, Policies, Reusable Lists, R2 Storage, Logs, and Settings. Login/setup entry is at `/` and `/login`.
+
+Feature routes live in `src/app`: dashboard; users; tunnels and tunnel detail; applications and detail; devices; firewall list/create/detail; policies list/create/detail; reusable lists list/create/detail; R2 buckets list/detail; logs; settings. `src/app/api/config` and `src/app/api/application-health` are Next route handlers. Reusable specialised components include `SetupWizard`, `LoginPage`, `AddApplicationModal`, `ExpressionBuilder`, charts, pagination, modal, and select.
+
+Styling is Tailwind CSS v4 with shared global styling in `src/app/globals.css`, Lucide icons, and a dark visual theme. Most pages are client components that fetch via the centralized API layer.
+
+## Backend module map
+
+All management controllers use `JwtAuthGuard` at class level except `AuthController` and public pieces of `SetupController`. Main modules are:
+
+- `auth`: local bcrypt credentials, first-admin creation, seven-day revocable JWTs, and current-password-confirmed profile updates through `PATCH /auth/me`.
+- `setup`: persists Cloudflare, SMTP, and server branding configuration; credentials are encrypted; supports verification, logo upload, completion, reset, and legacy `config.json` migration. Public: status and server profile. Reset deletes data from all non-system SQLite tables.
+- `applications`: local application CRUD plus Cloudflare/DNS/Access orchestration and destination health checks.
+- `cloudflare`: central external API adapter for Access, tunnels, routes, members, DNS, import, logs, and R2. Keep external request composition here rather than controllers.
+- `tunnels`, `domains`, `dns`, `devices`, `policies`, `lists`, `firewall`: authenticated Cloudflare Zero Trust operations, with local application mapping where required.
+- `dashboard`: system, disk, and weather statistics plus dashboard summary.
+- `logs`: proxy access to Cloudflare DNS/network/HTTP log querying. Persisted ingestion is performed separately by cron.
+- `cron`: schedules the 24-hour Cloudflare log import using a lightweight in-house five-field cron parser. Default: `36 16 * * *`, overridable with `CRON_CLOUDFLARE_24HR_LOGS`.
+- `r2`: Cloudflare R2 bucket/object/domain operations.
+- `notifications`: local unread notifications generated by scheduled import outcomes.
+
+Controllers expose `/api/v1/<controller-prefix>`. `HttpExceptionFilter` normalizes errors. The happy-path convention is `RequestResponse<T>` with `success`, `result`, optional `message`, and sometimes `result_info`.
+
+## Data model
+
+Prisma uses SQLite through `@prisma/adapter-better-sqlite3`. `PrismaService` resolves `DATABASE_URL` (default `file:./data/data.db`) relative to the process working directory and creates its parent directory.
+
+| Model | Purpose / key constraints |
+| --- | --- |
+| `LocalAdmin` | Singleton local login with stable ID, normalized email, bcrypt hash, and session version |
+| `User` | Directory users with unique normalized email and nullable unique Cloudflare membership ID |
+| `Application` | Local application state plus public URL, destination/exposure, Tunnel and DNS IDs |
+| `Configuration` | Key/value setup state; values may hold encrypted secrets |
+| `CloudflareDNSLog` | Imported DNS logs; unique `query_id` |
+| `CloudflareNetworkLog` | Imported network/L4 logs; unique `session_id` |
+| `CloudflareHTTPLog` | Imported HTTP logs; unique `request_id` |
+| `LogImportHistory` | Cron execution lifecycle (`STARTED`, `SUCCESS`, `FAILED`) |
+| `Notification` | Local unread/read user-targetable notifications with JSON metadata |
+
+The three log models intentionally preserve a broad Cloudflare payload, with many JSON columns. The cron service maps epoch seconds to JS dates and serializes collections before `createMany`. Unique remote IDs mean duplicate imports can fail unless conflict behavior is deliberately added.
+
+## Authentication and secrets
+
+- Browser JWT is stored as `auth_token` in `localStorage` and appended as a Bearer token by Axios. A 401 clears it and redirects to `/`.
+- Only the singleton `LocalAdmin` can sign in. The JWT guard checks its current session version and profile. Password changes increment the version and revoke access from every previously issued token. Cloudflare directory records have no login credentials.
+- Incomplete setup reports admin existence without exposing profile fields. The wizard uses the existing admin session or asks the admin to sign in before proceeding. Recovery starts at Cloudflare Account after the admin profile.
+- Setup completion requires Cloudflare user details matching the configured email and account details matching the configured Account ID, both authenticated with the Global API Key. The server writes a verified completion marker only after both checks. Legacy completion flags require re-verification and existing records are retained.
+- JWT secret uses `JWT_SECRET`; the code has a development fallback, but production must set a secure secret.
+- Setup writes Cloudflare token/global API key and SMTP password encrypted via `server/backend/utils/crypto.util.ts`; maintain `ENCRYPTION_KEY` compatibility.
+- Required deployment configuration: `PORT`, `HOST`, `DATABASE_URL`, `UPLOADS_DIR`, `JWT_SECRET`, and `ENCRYPTION_KEY`. Optional cron schedule: `CRON_CLOUDFLARE_24HR_LOGS`.
+
+## Platform utility: PowerShell execution
+
+`server/backend/utils/powershell.ts` exports `executePowerShellCommand<T>(command)`, with a default export of the same function. It launches `powershell.exe` on Windows and `pwsh` on other platforms via `child_process.spawn`, using `-NoProfile`, `-NonInteractive`, `-ExecutionPolicy Bypass`, and `-Command`.
+
+The utility captures stdout/stderr, rejects on process launch errors or non-zero exits, and parses trimmed stdout as JSON into `T`. Empty stdout resolves as `null`; non-JSON stdout rejects with a truncated diagnostic. Callers must emit exactly one JSON value (for example, PowerShell `ConvertTo-Json -Compress`) and should treat the supplied `command` as trusted code: it is passed directly to the shell. Never compose it from unvalidated request input. This utility introduces a `pwsh` runtime dependency for non-Windows deployments.
+
+## Build, local run, and deployment
+
+- `npm run dev`: initializes SQLite and starts `server/index.ts` with Node watch plus `ts-node` transpile-only; Next runs through the custom server.
+- `npm run build`: Prisma client generation, Next production build, then `tsc -p tsconfig.server.json` into `dist-server`.
+- `npm start`: runs `dist-server/server/index.js`.
+- `npm run db:init` initializes core tables and applies the identity migration for legacy databases without Prisma migration history. Use `prisma migrate deploy` for Prisma-managed databases. Traffic log, job history, and notification provisioning remains separate.
+- `npm run prisma:push` pushes schema state; prefer committed migrations for durable changes.
+- `npm run release` builds/copies a portable release bundle. Docker uses Node 22, builds the app, persists `./data` to `/app/data`, initializes SQLite, then starts the single-port server.
+
+## Current risks and work-in-progress signals
+
+- The existing `README.md` is still the default Next.js scaffold. This memory bank and `ARCHITECTURE_AND_TDD.md` are more useful technical references.
+- Automated tests cover setup resume and verification, administrator account workflows, and the identity migration. There is no package-wide test command. Lint and build have separate npm scripts.
+- The standalone initializer covers only the core tables. The committed Prisma migration chain also creates traffic log and import-history tables. `Notification` still needs a migration.
+- `SetupController` upload storage is hard-coded to `./uploads`, while the custom server static path honors `UPLOADS_DIR`; align these before relying on a custom upload directory.
+- `executePowerShellCommand` bypasses PowerShell execution policy and accepts raw command text. Restrict future callers to fixed command templates with validated arguments, and do not expose arbitrary command execution through an HTTP API.
+- The current working tree has uncommitted changes in application/dashboard/settings/sidebar/setup/API/Cloudflare/cron/schema areas and untracked R2, import, notification, bucket, and utility source. Treat them as active user work, not historical baseline.
+- Build outputs (`dist-server`) and local SQLite data are currently tracked/modified, so inspect diffs carefully and avoid manual generated-file edits.
+
+## Development decision guide
+
+Use the [feature backlog](../memory-bank/feature-backlog.md) to track implemented capabilities and pending work. Update it alongside feature changes and keep validation evidence with completed items.
+
+1. For a new Cloudflare capability, add types and an adapter method in `cloudflare.service.ts`, expose it via a guarded feature controller/service, add a typed API wrapper, then add a page/component.
+2. For local persistence, update Prisma schema and migration together; update `scripts/init-sqlite.js` if its supported fresh-install contract is retained.
+3. For a user-visible flow, preserve the envelope and Axios handling, authorize it, show failure states, and document the change.
+4. For scheduled import changes, protect against duplicate remote records and record both import history and notifications.
+5. Update `CHANGELOG.md`, append `docs/DEVELOPMENT_ACTIVITY_LOG.md`, and revise this file when architecture changes.

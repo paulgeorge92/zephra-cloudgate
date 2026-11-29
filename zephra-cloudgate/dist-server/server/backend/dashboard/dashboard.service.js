@@ -321,9 +321,6 @@ let DashboardService = class DashboardService {
                     return description;
             }
         };
-        if (os.platform() === 'win32') {
-            return this.getWindowsStorageStats();
-        }
         const disks = await (0, node_disk_info_1.getDiskInfo)();
         return disks
             .filter((d) => {
@@ -342,24 +339,6 @@ let DashboardService = class DashboardService {
                 description: getDiskType(d.filesystem || '')
             };
         });
-    }
-    async getWindowsStorageStats() {
-        const driveRoot = process.env.SYSTEMDRIVE ? `${process.env.SYSTEMDRIVE}\\` : 'C:\\';
-        const stats = await fs.statfs(driveRoot);
-        const total = Number(stats.blocks) * Number(stats.bsize);
-        const free = Number(stats.bavail) * Number(stats.bsize);
-        const used = total - free;
-        const totalGB = total / (1024 * 1024 * 1024);
-        const usedGB = used / (1024 * 1024 * 1024);
-        return [
-            {
-                label: driveRoot,
-                used: usedGB.toFixed(1),
-                total: totalGB.toFixed(1),
-                usedPercent: parseFloat(((usedGB / totalGB) * 100).toFixed(1)),
-                description: 'Internal Storage'
-            }
-        ];
     }
     async getLocationFromIP() {
         try {

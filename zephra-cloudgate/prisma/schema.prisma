@@ -6,13 +6,23 @@ datasource db {
   provider = "sqlite"
 }
 
+model LocalAdmin {
+  slot           Int      @id @default(1)
+  id             String   @unique @default(uuid())
+  email          String
+  name           String
+  password       String?
+  sessionVersion Int      @default(0)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+}
+
 model User {
   id           String   @id @default(uuid())
   email        String   @unique
   name         String
-  role         String   // "ADMIN", "MEMBER", "GUEST"
-  password     String?  // Hashed password for local login (admin)
-  cloudflareId String?  // ID in Cloudflare account members
+  role         String   // "MEMBER", "GUEST", "CLOUDFLARE ADMIN"
+  cloudflareId String?  @unique // ID in Cloudflare account members
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 }
@@ -211,4 +221,15 @@ model LogImportHistory {
   completed_at  DateTime?
   status        String
   message       String?
+}
+
+model Notification {
+  id        String   @id @default(uuid())
+  title     String
+  message   String
+  type      String?
+  userId    String?
+  read      Boolean  @default(false)
+  metadata  Json?
+  createdAt DateTime @default(now())
 }

@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { LayoutDashboard, Grid, Network, Users, Shield, Activity, Settings, Cloud, LogOut, HardDrive, Flame, List } from 'lucide-react';
+import { LayoutDashboard, Grid, Network, Users, Shield, Activity, Settings, Cloud, LogOut, HardDrive, Flame, List, Database } from 'lucide-react';
 
 const navItems = [
   { href: '/dashboard', icon: LayoutDashboard, label: 'Dashboard', order: 1 },
@@ -13,7 +13,8 @@ const navItems = [
   { href: '/firewall', icon: Flame, label: 'Firewall', order: 6 },
   { href: '/policies', icon: Shield, label: 'Policies', order: 7 },
   { href: '/lists', icon: List, label: 'Reusable Lists', order: 8 },
-  { href: '/logs', icon: Activity, label: 'Logs', order: 9 },
+  {href: '/buckets', icon: Database, label: 'R2 Storage', order: 9},
+  { href: '/logs', icon: Activity, label: 'Logs', order: 10 },
 ];
 
 export default function Sidebar({ serverName, logoUrl }: { serverName?: string; logoUrl?: string }) {

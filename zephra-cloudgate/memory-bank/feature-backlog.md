@@ -1,0 +1,163 @@
+# Zephra CloudGate feature backlog
+
+Baseline reviewed on 2026-11-29. CloudGate serves one local administrator, one Cloudflare account and Zero Trust team, and the Cloudflare Free plan. It runs as a single instance with an internal API and SQLite. Target deployments are Windows 10/11, Linux, and Docker Compose on x64/amd64 with Node 22 or later. Access is through a Cloudflare Access-protected hostname, WARP, or localhost.
+
+A checked item means the stated capability is wired in the current checkout. It may have separate hardening or release work. **Partial** means a screen, endpoint, or local path exists and the item describes what remains. Unchecked items without a label are planned work. **Needs decision** means scope or behavior still needs approval. The owner performs live Cloudflare mutation testing and approves product behavior and releases.
+
+Update this checklist in the same change that adds, develops, or completes a feature. Give new items a stable ID in the relevant section, retain completed items, and record validation or link to the relevant change before checking off a feature. Put outstanding follow-up on an unchecked item. The [changelog](changelog.md) records changes, the [gap audit](gaps.md) describes technical defects, and the [discovery answers](open-questions.md) provide requirement context.
+
+## Console and first run
+
+[Wizard](../src/components/setup/SetupWizard.tsx), [shell](../src/components/layout/AppLayout.tsx), [auth](../server/backend/auth), [setup](../server/backend/setup), [settings](../src/app/settings/page.tsx).
+
+- [x] **ONB-01** Create the first local administrator with a bcrypt password and issue a session. An existing administrator prevents ordinary second-account creation.
+- [x] **ONB-02** Resume incomplete setup with a valid saved session or existing admin sign-in. Show the authenticated profile before continuing to Cloudflare Account.
+- [x] **ONB-03** Collect Account ID, Cloudflare email, Global API Key, Zero Trust team name, server branding, and optional SMTP configuration.
+- [x] **ONB-04** Verify the authenticated Cloudflare email and fetch the matching account before saving setup completion. Surface the failing check, provider error details, or connection error. Setup regression tests cover valid and invalid responses.
+- [x] **ONB-05** Provide login/logout, a profile endpoint, seven-day bearer tokens, first-run routing, and a signed-in management shell.
+- [x] **ONB-06** Show configured server name and logo in the app shell and sign-in flow, with fallback branding.
+- [x] **ONB-07** Edit the signed-in administrator's email and password in Settings after confirming the current password. The profile reads current SQLite data. [API regression coverage](../server/backend/auth/admin-account.spec.ts).
+- [ ] **ONB-08** **Partial.** Upload, replace, and remove the server logo. Align upload and serving directories, fix relative URL handling, and enforce safe file types and sizes.
+- [ ] **ONB-09** **Partial.** Authentication only accepts the singleton local admin. The browser shell checks setup completion. Enforce the setup-completion boundary on management APIs.
+- [ ] **ONB-10** **Needs decision.** Specify which Zero Trust team or capability checks should gate setup and which should disable individual features. Account verification already works independently.
+- [x] **ONB-11** Revoke all sessions on password change and enforce seven-day expiry. Reject stale tokens and prevent competing first-admin inserts. [API regression coverage](../server/backend/auth/admin-account.spec.ts).
+- [ ] **ONB-12** Add an explicit restart for unfinished setup that clears only incomplete local setup state when chosen. Resume remains available.
+- [ ] **ONB-13** Add forgot-password recovery for the local administrator as future work.
+- [ ] **ONB-14** **Partial.** A low-level reset endpoint exists. Deliver a supported, confirmed local factory reset with backup and restore. Scope the wipe and preserve migration bookkeeping and Cloudflare resources.
+- [ ] **ONB-15** Evaluate and migrate eligible integrations to scoped Cloudflare credentials. The Global API Key remains the active method.
+
+## Cloudflare users and import
+
+[Users](../src/app/users/page.tsx), [user service](../server/backend/users/users.service.ts), [import action](../src/app/settings/page.tsx), [Cloudflare adapter](../server/backend/cloudflare/cloudflare.service.ts).
+
+- [x] **USR-01** List and paginate local Cloudflare user and guest projections. Hide the local admin from the Users page.
+- [ ] **USR-02** **Partial.** Add and edit users. Local mutations and best-effort member sync exist. Verify Cloudflare role mapping, editable fields, and local-only guest behavior without granting console access.
+- [ ] **USR-03** **Partial.** Delete a Cloudflare user. The current flow confirms deletion and attempts membership removal. Show affected policies and lists, confirm, remove the email references and membership, and surface partial failures without silently deleting the local record.
+- [ ] **USR-04** **Partial.** Import users and apps from Settings. Counts and reconciliation exist. Add a warning and confirmation, read all required pages, preserve the local admin and local-only apps, and prune linked records only after a complete fetch confirms absence.
+- [x] **USR-05** Keep the local admin separate from directory users sharing its email. Normalize directory email and reconcile imported memberships by Cloudflare member ID. [Migration and API regression coverage](../server/backend/auth/admin-account.spec.ts).
+
+## Applications and publication
+
+[App list](../src/app/applications/page.tsx), [app detail](../src/app/applications/%5Bid%5D/page.tsx), [create wizard](../src/components/applications/AddApplicationModal.tsx), [orchestration](../server/backend/applications/applications.service.ts).
+
+- [x] **APP-01** Browse application cards and details showing the local app, origin, public URLs, exposure, and available provider policy or tunnel data.
+- [ ] **APP-02** **Partial.** Create an independent local app with an optional Cloudflare Access link. SQLite stores app records, but the create service currently always creates an Access resource.
+- [ ] **APP-03** **Partial.** Publish public apps using DNS and tunnel ingress. Make the launcher bookmark selectable and off by default. The current public path creates it automatically.
+- [ ] **APP-04** **Partial.** Publish protected apps with DNS, ingress, and a Cloudflare Access app bound to an explicit policy. Complete policy validation and multi-host destination handling.
+- [ ] **APP-05** **Partial.** Publish private WARP apps using a private route and optional Access policy. The existing branch assembles an Access app but does not provision a private route.
+- [ ] **APP-06** **Partial.** Publish several hostnames across zones for one app. The UI collects multiple hosts. Persist the correct zone, DNS record, and ingress mapping for each.
+- [ ] **APP-07** **Partial.** Validate each wizard step and check hostname ownership before advancing. Continue when the app already owns the hostname. Otherwise require a new hostname or explicit confirmation before removing the old hostname/DNS and reassigning it.
+- [ ] **APP-08** **Partial.** Support provider-compatible origin protocols and address formats, including IPv6 and private routes. The current form accepts URI/IP input and the health check supports HTTP and HTTPS.
+- [ ] **APP-09** **Partial.** Show origin reachability, external availability, and tunnel status separately. Distinguish unavailable, unsupported, protected, and failed checks. Restrict server-side probes to permitted destinations.
+- [ ] **APP-10** **Partial.** Edit metadata, origins, exposure, hostnames, policies, and tunnel references. The update endpoint changes SQLite. Add UI and provider synchronization, retaining the Access application where possible.
+- [ ] **APP-11** **Partial.** Unpublish and delete owned DNS, ingress, Access app, private routes where applicable, and dedicated custom policies. Delete a tunnel only when dedicated to the app and unused elsewhere. The current delete removes only the local record.
+- [ ] **APP-12** **Partial.** Roll back local and Cloudflare changes on intermediate failure. Creation has compensation code. Cover all resources, failed cleanup, and an actionable recovery state.
+- [ ] **APP-13** Email Cloudflare users when access to an app or service is granted, once SMTP delivery is configured.
+
+## Tunnels zones and DNS
+
+[Tunnel UI](../src/app/tunnels), [tunnel service](../server/backend/tunnels/tunnels.service.ts), [domains API](../server/backend/domains), [DNS API](../server/backend/dns).
+
+- [x] **TUN-01** List, create, rename, and delete tunnels. Show overview, connection status, ingress, and private routes.
+- [x] **TUN-02** Retrieve and copy connector tokens and show cloudflared setup guidance.
+- [x] **TUN-03** List, add, and remove private network routes.
+- [ ] **TUN-04** **Partial.** Enable ingress editing in the UI. The backend accepts config writes. Preserve existing tunnel settings and catch-all ordering.
+- [ ] **TUN-05** Rotate tunnel tokens and explain the impact on connectors.
+- [ ] **TUN-06** **Partial.** Show tunnel health on application details and count apps using local associations. Current counts mix ingress and local references.
+- [x] **DNS-01** List Cloudflare zones for application hostname selection.
+- [ ] **DNS-02** **Partial.** Manage app DNS records. Create and delete paths exist. Align browser and API payloads, add ownership lookup, and update or replace records as appropriate when moving hostnames.
+- [ ] **DNS-03** Build zone management for supported create and update operations. Require two explicit confirmations for zone deletion.
+
+## Access policies Gateway rules and lists
+
+[Access policies](../src/app/policies), [Gateway rules](../src/app/firewall), [Gateway service](../server/backend/firewall/firewall.service.ts), [Wirefilter](../src/lib/wirefilter.util.ts), [lists](../src/app/lists).
+
+- [x] **POL-01** List, create, view, and delete reusable Access policies. Display associated applications and resolve available group, list, and posture metadata.
+- [x] **POL-02** Build Access policies with the currently implemented Include, Require, and Exclude selectors, decisions, session duration, and approval or justification controls.
+- [ ] **POL-03** **Partial.** Manage Access policies independently and inside application workflows. Apps can select an existing policy. Add app-specific policy creation, policy editing, and preservation of order and associations.
+- [ ] **POL-04** Cover supported Access selectors, identity providers, and posture options. Preserve fields from provider-created policies that the UI cannot represent.
+- [ ] **POL-05** **Needs decision.** Show linked apps and dependent rules before deletion. Confirm how blocking or replacing referenced policies and lists should work.
+- [x] **GW-01** Browse Gateway rules by DNS, network, and HTTP layer, inspect statements and settings, and delete rules.
+- [ ] **GW-02** **Partial.** Create Gateway rules with metadata-backed traffic and identity conditions. The wizard serializes the expressions on submit, but the API currently drops identity on create. Complete expression coverage and round-trip preservation.
+- [ ] **GW-03** Require explicit traffic and identity conditions. Offer All identities wherever Cloudflare supports it.
+- [ ] **GW-04** Edit, reorder, enable or disable, clone, and review Gateway rules. The provider update method exists. The management workflow remains unwired.
+- [x] **LST-01** List, search, and filter reusable lists. Create typed lists, edit metadata, add or remove entries, and delete lists.
+- [ ] **LST-02** Validate list entries by type and protect downstream policy references during changes.
+- [ ] **LST-03** Add CSV-only bulk list import if prioritized later.
+
+## Devices and posture
+
+[Devices UI](../src/app/devices/page.tsx), [device service](../server/backend/devices/devices.service.ts), [device API](../server/backend/devices/devices.controller.ts).
+
+- [x] **DEV-01** Display device name, OS, model, assigned user, and last-seen information. Retrieve posture metadata for policy selection.
+- [ ] **DEV-02** **Partial.** Connect device search and distinguish recently seen, stale, and unknown status. The current UI labels a fixed last-seen window as online.
+- [ ] **DEV-03** Add posture editing, profile assignment, registration revocation, and device grouping as later work.
+
+## R2 storage
+
+[Bucket list](../src/app/buckets/page.tsx), [object browser](../src/app/buckets/%5Bbucket%5D/page.tsx), [R2 controller](../server/backend/r2/r2.controller.ts).
+
+- [x] **R2-01** Browse bucket cards and details and access create and delete controls.
+- [ ] **R2-02** **Partial.** Browse objects and folders and show all provider-supported metadata. Preserve exact keys, recognize folder markers, and fix MIME-based folder classification.
+- [ ] **R2-03** **Partial.** Upload and download files through the existing UI and API. Verify binary bodies, MIME handling, nested and Unicode keys, pagination, and failure feedback.
+- [ ] **R2-04** **Partial.** Create folders and delete objects. Support empty-folder deletion, block non-empty folder or bucket deletion, and reject duplicate names or keys on create.
+- [ ] **R2-05** **Partial.** Preview supported files and copy public links only when a confirmed enabled domain exists. Explain unsafe or unsupported previews. Remove fabricated links for private buckets.
+- [ ] **R2-06** Edit objects and metadata using supported Cloudflare operations. Defer moving objects between folders.
+- [ ] **R2-07** Add upload progress, cancellation, multipart uploads, and streamed downloads where feasible.
+
+## Traffic logs jobs and notifications
+
+[Logs screen](../src/app/logs/page.tsx), [live proxy](../server/backend/logs), [cron importer](../server/backend/cron/cron.service.ts), [notifications](../server/backend/notifications), [schema](../prisma/schema.prisma).
+
+- [x] **LOG-01** Expose guarded Cloudflare DNS, network, and HTTP traffic proxy endpoints and a combined 24-hour fetch.
+- [ ] **LOG-02** **Partial.** Import logs to SQLite on a schedule. A rolling 24-hour importer and storage models exist. Add bounded pagination, idempotent ingestion, and reliable database provisioning.
+- [ ] **LOG-03** Use Indian Standard Time for scheduling and log displays. Track the last successful fetch separately for DNS, network, and HTTP.
+- [ ] **LOG-04** Retry a failed time window on the next run. Record a skipped window on the second failure and preserve successful categories.
+- [ ] **LOG-05** Keep traffic logs for one year and prune expired records. Confirm which sensitive fields the UI should expose.
+- [ ] **LOG-06** **Partial.** Replace the fixture Logs screen with operational DNS, network, and HTTP views using the existing proxy or persisted records as appropriate.
+- [ ] **LOG-07** Show top DNS names, blocked-query counts, and unique hosts accessed by users.
+- [ ] **LOG-08** Add allowed, blocked, and overridden status filters, user and date filters, and grouping by hostname or domain.
+- [ ] **LOG-09** **Partial.** Expose a job history and status view. SQLite tracks start, success, and failure. Show the timeline and include skipped windows.
+- [x] **NTF-01** Show unread notifications on the dashboard and mark them read when the notification table is available.
+- [ ] **NTF-02** **Partial.** Send job completion and failure emails. SMTP settings are stored. Add connection checks, delivery, and actionable failure feedback.
+- [ ] **NTF-03** Add optional Telegram bot token and destination chat setup with a test action. Send notifications only when Telegram is configured.
+- [ ] **NTF-04** Send weekly DNS, network, and HTTP insights. Add service-down alerts as later work.
+- [ ] **NTF-05** **Needs decision.** Confirm the scope of traffic export, including allowed fields, date ranges, and data-size limits. The existing export button is a placeholder.
+
+## Dashboard and experience
+
+[Dashboard UI](../src/app/dashboard/page.tsx), [metrics service](../server/backend/dashboard/dashboard.service.ts), [shared UI](../src/components/ui), [styles](../src/app/globals.css).
+
+- [x] **DASH-01** Show time and greeting, app/user/tunnel/device counts, CPU, memory, network activity, uptime, storage, and weather.
+- [ ] **DASH-02** **Partial.** Distinguish zero, unavailable, and stale counts, show refresh time, and refresh after Cloudflare results arrive.
+- [ ] **DASH-03** **Partial.** Verify Windows, Linux, and container telemetry. Label Docker metrics according to what the container can observe.
+- [x] **UX-01** Provide the dark admin console, orange accent, shared panels, forms, selects, modals, loading, pagination, and navigation.
+- [ ] **UX-02** **Partial.** Standardize loading, empty, retry, and provider-error states. Replace misleading empty results and console-only errors with operator-facing messages.
+- [ ] **UX-03** Run browser acceptance with Firefox first, followed by Edge and Chrome. Verify keyboard access, dialogs, responsive layouts, and consistent labels.
+
+## Persistence security and release readiness
+
+[Gap audit](gaps.md), [release runbook](release.md), [package scripts](../package.json), [release generator](../scripts/create-release.js), [Docker Compose](../docker-compose.yml).
+
+- [x] **OPS-01** Serve Next.js and the internal Nest API through a single port, backed by SQLite and local upload storage.
+- [x] **OPS-02** Provide development, lint, production build, startup, portable bundle generation, Dockerfile, and Compose tooling.
+- [ ] **OPS-03** **Partial.** Align clean initialization, committed migrations, and upgrade paths, including Notification. Test empty databases and existing installations.
+- [ ] **OPS-04** **Partial.** Protect Cloudflare and SMTP secrets. Encryption at rest exists. Remove decrypted secrets from browser responses, require secure deployment keys, and keep credentials out of diagnostics and artifacts.
+- [ ] **OPS-05** Add GitHub Actions CI on pushes to build and test, scan for secrets, and produce validated x64/amd64 artifacts.
+- [ ] **OPS-06** Add a separate GitHub release workflow triggered by an approved version tag. Produce reproducible Windows and Linux x64/amd64 artifacts for Node 22 or later. Authenticate private release downloads.
+- [ ] **OPS-07** Provide Windows PowerShell and Linux first-install scripts that download verified release artifacts and provision a clean installation.
+- [ ] **OPS-08** Add Settings release discovery and a confirmed native update flow with artifact integrity checks and recovery on failure.
+- [ ] **OPS-09** Verify deployment and updates on amd64 Docker Compose. Operator-run image updates are the current proposal.
+- [ ] **OPS-10** Review Git history for database files, secrets, and generated output before any public repository switch. Exclude local databases, config, and uploads from release artifacts.
+- [ ] **OPS-11** **Needs decision.** Approve backup cadence, retention, restore expectations, and allowable data loss. Daily local backup plus a pre-upgrade backup is the current proposal.
+- [ ] **OPS-12** **Partial.** Expand unit, API, SQLite, browser, and release verification. The setup regressions run through Node's test runner. Cloudflare mutation acceptance remains an owner-run activity.
+- [ ] **OPS-13** Add readiness checks, graceful shutdown, request correlation, safe provider timeouts, and consistent error reporting across features.
+- [ ] **OPS-14** Resolve lint and release blockers and verify clean install, upgrade, and rollback on supported targets before release.
+
+## Deferred or outside current scope
+
+- Multi-account and multi-tenant management, SaaS deployment, delegated console administrators, and a public API.
+- Cloudflared installation and upgrades from the app.
+- Public R2 domain configuration, which stays in the Cloudflare portal. Moving objects between folders is deferred.
+- Manual backfill of skipped traffic windows and a separate application administration audit-log screen.
+- Automated live Cloudflare mutation checks.

@@ -372,7 +372,6 @@ Recommended coverage focus:
 - Single-process custom server is easy to deploy, but mixes frontend and backend hosting.
 - The app currently relies on SQLite and local uploads, which is fine for small deployments.
 - Cloudflare integration is central; those external APIs should be mocked heavily in tests.
-- Only one existing test exists, so the test coverage baseline is very low.
 
 ### 9.2 Risks
 

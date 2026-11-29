@@ -1,8 +1,7 @@
 import { Controller, Get, Delete, Param, UseGuards, Query } from '@nestjs/common';
 import { PoliciesService } from './policies.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import { AccessApp, AccessCondition, AccessPolicy, RequestResponse } from '../shared/types';
-import { CloudflareAccessApplication } from '../cloudflare/cloudflare.types';
+import { AccessApp, AccessPolicy, RequestResponse } from '../shared/types';
 
 @UseGuards(JwtAuthGuard)
 @Controller('policies')

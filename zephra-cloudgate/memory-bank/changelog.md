@@ -1,0 +1,91 @@
+# Zephra CloudGate consolidated changelog
+
+This is the durable feature/change ledger requested for the memory bank. Dates reflect repository history where committed. Items under **Unreleased working tree** describe the checked-out source and may not yet belong to a release commit.
+
+## Unreleased working tree — snapshot 2026-11-29
+
+### Fixed
+
+- An existing local admin can resume interrupted first-run setup without creating a second account.
+- Verification blocks setup completion until Cloudflare confirms the email and key and returns the requested account.
+- Setup verification shows the failing Cloudflare check, provider response details, or connection error.
+
+### Added
+
+- Current-password-confirmed administrator profile edits, session revocation after password changes, and separate local and Cloudflare identities (`ONB-07`, `ONB-11`, `USR-05`).
+- R2 Storage backend module and UI for bucket creation/deletion, bucket detail, object browsing, upload, preview, download, public-domain discovery, and object deletion.
+- Local notification model, guarded notification API, dashboard unread-notification display, and cron success/failure notifications.
+- Import feature source for manual log ranges and Cloudflare reconciliation; it is not registered in the application module and is not release-ready.
+- Reusable cross-platform PowerShell execution utility with JSON output parsing.
+- Extended application creation/import behavior for multiple public URLs and multi-resource Cloudflare reconciliation.
+- Expanded dashboard behavior including cached Cloudflare counts, platform network sampling, storage caching, weather caching, and PowerShell-assisted host integration.
+- Developer governance files: contributor instructions, existing technical memory bank, activity log, root changelog, and this six-document `memory-bank/` set.
+
+### Changed
+
+- Setup/configuration state is stored in SQLite with legacy `config.json` migration and duplicate-key cleanup.
+- Server configuration/profile and Cloudflare settings are surfaced in setup and settings UI.
+- Navigation includes R2 Storage and dashboard notifications.
+- Shared API/contracts contain R2, notification, expanded setup verification, application, firewall, device, and telemetry shapes.
+- Prisma schema includes `Notification`; no matching committed migration exists yet.
+
+### Known incomplete behavior
+
+- Fresh schema setup is not aligned: `db:init` creates only three core tables and migrations do not create `Notification`.
+- Logs UI is static sample data even though live log APIs and persisted cron imports exist.
+- Application update/delete do not fully synchronize/clean up Cloudflare resources.
+- Manual `ImportModule` is inactive and currently has import/provider issues.
+- Automated test coverage and test scripts are minimal.
+
+## 2026-06-28 — Cloudflare log import
+
+### Added
+
+- Five-field scheduled cron runner for 24-hour Cloudflare Gateway log imports.
+- Broad SQLite models/tables for DNS, network, and HTTP traffic logs.
+- `LogImportHistory` lifecycle records.
+- Cloudflare Gateway analytics pagination and combined 24-hour log retrieval.
+- Portable release-bundle generator with Unix and PowerShell run/start scripts.
+- Architecture and TDD reference document.
+
+### Changed
+
+- Application module registers cron processing.
+- Package scripts include release generation.
+
+## 2026-06-26 — Single-port application
+
+### Added
+
+- Unified custom server hosting Next.js and NestJS on one HTTP port.
+- `/api/v1` API mounting and `/uploads` static serving.
+- Dockerfile, Docker Compose, shared environment example, development watcher, and SQLite initializer.
+- Unified root package/lockfile, TypeScript build configuration, and Prisma configuration.
+- Server-side logs proxy endpoints and frontend audit-log route shell.
+
+### Changed
+
+- Previously separate `frontend/` and `backend/` applications were consolidated into the current `zephra-cloudgate/` source tree.
+- Frontend and backend contracts/import paths were adjusted for the combined repository.
+- Dashboard host/network behavior and application integration were adapted to the unified runtime.
+
+## 2026-06-07 — Initial product baseline
+
+### Added
+
+- Next.js/React dark administration UI with setup, login, dashboard, users, tunnels, applications, devices, firewall, policies, reusable lists, settings, and route-specific detail/create screens.
+- NestJS feature modules for authentication, setup, applications, Cloudflare, dashboard, users, tunnels, devices, DNS/domains, firewall, policies, and lists.
+- Prisma/SQLite models for users, applications, and configuration.
+- Local administrator creation, bcrypt authentication, JWT guard/strategy, and `/auth/me` validation.
+- Cloudflare account member, tunnel, route, DNS, Access app/policy/group, device/posture, Gateway list/rule/metadata, verification, and import integrations.
+- Application health checking and detail page.
+- Metadata-driven Gateway wirefilter expression builder/parser.
+- Tailwind/Base UI/shadcn-style visual primitives, glass-panel theme, charts, modals, pagination, and loading screen.
+- Initial repository, lint, TypeScript, and editor configuration.
+
+### Changed (same-day follow-up)
+
+- Removed accidentally tracked database/build helper artifacts through `.gitignore` updates.
+- Added the Next application-health route and application detail page.
+- Expanded application creation/detail behavior and related shared types.
+

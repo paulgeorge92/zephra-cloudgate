@@ -139,7 +139,14 @@ function ApplicationsContent() {
                 </div>
 
                 <div className="bg-black/20 rounded-lg px-3 py-2 mb-4">
-                  <p className="text-xs text-slate-500 font-mono truncate">{app.destinationUrl || '—'}</p>
+                  {
+                    app.destinationUrl ? 
+                      <a href={app.destinationUrl} className="text-xs text-slate-400 hover:text-[#f38020] flex items-center gap-1 mt-0.5 transition-colors truncate">
+                        {app.destinationUrl}
+                        <ExternalLink className="w-3 h-3 shrink-0" />
+                      </a> :
+                    <p className="text-xs text-slate-500 font-mono truncate">-</p>
+                  }
                 </div>
 
                 {app.tunnel && (

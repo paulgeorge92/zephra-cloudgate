@@ -1,8 +1,9 @@
-import { Injectable, BadRequestException } from '@nestjs/common';
+import { Injectable, BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma.service';
 import { CreateUserData, UpdateUserData, User, UserRole } from '../shared/types';
-import * as bcrypt from 'bcrypt';
 import { CloudflareService } from '../cloudflare/cloudflare.service';
+import { requireEmail } from './identity.util';
 
 @Injectable()
 export class UsersService {
@@ -26,22 +27,11 @@ export class UsersService {
           createdAt: true,
           updatedAt: true,
         },
-        where: {
-          role: {
-            not: 'ADMIN',
-          },
-        },
         skip,
         take,
         orderBy: { createdAt: 'desc' }
       }),
-      this.prisma.user.count({
-        where: {
-          role: {
-            not: 'ADMIN',
-          },
-        },
-      })
+      this.prisma.user.count()
     ]);
 
     return {
@@ -57,7 +47,7 @@ export class UsersService {
   }
 
   async findOne(id: string): Promise<User> {
-    const user = await this.prisma.user.findUniqueOrThrow({
+    const user = await this.prisma.user.findUnique({
       where: { id },
       select: {
         id: true,
@@ -69,6 +59,7 @@ export class UsersService {
         updatedAt: true,
       },
     });
+    if (!user) throw new NotFoundException('Directory user not found.');
     return {
       ...user,
       role: user.role as UserRole,
@@ -79,17 +70,15 @@ export class UsersService {
   }
 
   async create(data: CreateUserData): Promise<User> {
-    const hashedPassword = data.password
-      ? await bcrypt.hash(data.password, 10)
-      : null;
-    const user = await this.prisma.user.create({
+    this.validateDirectoryRole(data?.role);
+    const email = requireEmail(data.email);
+    const user = await this.writeDirectoryUser(() => this.prisma.user.create({
       data: {
         name: data.name,
-        email: data.email,
+        email,
         role: data.role,
-        password: hashedPassword,
       },
-    });
+    }));
 
     // Sync to Cloudflare if user is a MEMBER
     if (user.role === 'MEMBER') {
@@ -119,42 +108,21 @@ export class UsersService {
   }
 
   async update(id: string, data: UpdateUserData): Promise<User> {
-    const { currentPassword, ...updateData } = data;
-    const prismaData: Record<string, string | undefined | null> = {
-      name: updateData.name,
-      email: updateData.email,
-      role: updateData.role,
-    };
-
-    if (updateData.password) {
-      if (!currentPassword) {
-        throw new BadRequestException(
-          'Current password is required to change password',
-        );
-      }
-      const user = await this.prisma.user.findUniqueOrThrow({ where: { id } });
-      if (
-        !user.password ||
-        !(await bcrypt.compare(currentPassword, user.password))
-      ) {
-        throw new BadRequestException('Invalid current password');
-      }
-      prismaData.password = await bcrypt.hash(updateData.password, 10);
-      delete prismaData.confirm; // Ensure frontend confirm field doesn't leak
-    }
-    const userBefore = await this.prisma.user.findUniqueOrThrow({ where: { id } });
-
-    const updated = await this.prisma.user.update({
+    const userBefore = await this.prisma.user.findUnique({ where: { id } });
+    if (!userBefore) throw new NotFoundException('Directory user not found.');
+    if (data.role !== undefined && data.role !== userBefore.role) this.validateDirectoryRole(data.role);
+    const email = data.email === undefined ? undefined : requireEmail(data.email);
+    const updated = await this.writeDirectoryUser(() => this.prisma.user.update({
       where: { id },
-      data: prismaData,
-    });
+      data: { name: data.name, email, role: data.role },
+    }));
 
-    // Sync to Cloudflare if not Admin
-    if (userBefore.role !== 'ADMIN' && updateData.role && updateData.role !== 'ADMIN') {
+    // Setting a directory role never grants console access.
+    if (data.role === 'MEMBER' && userBefore.role !== data.role) {
       try {
         await this.cloudflare.updateAccountMemberRoleByEmail(
           updated.email,
-          updateData.role as 'ADMIN' | 'MEMBER',
+          data.role,
           updated.cloudflareId || undefined,
         );
       } catch (e) {
@@ -174,7 +142,8 @@ export class UsersService {
 
   async delete(id: string): Promise<void> {
     const user = await this.prisma.user.findUnique({ where: { id } });
-    if (user && user.role !== 'ADMIN') {
+    if (!user) throw new NotFoundException('Directory user not found.');
+    if (user.role !== 'GUEST' || user.cloudflareId) {
       try {
         await this.cloudflare.deleteAccountMemberByEmail(user.email, user.cloudflareId || undefined);
       } catch (e) {
@@ -182,5 +151,22 @@ export class UsersService {
       }
     }
     await this.prisma.user.delete({ where: { id } });
+  }
+
+  private validateDirectoryRole(role: unknown) {
+    if (role !== 'MEMBER' && role !== 'GUEST') {
+      throw new BadRequestException('Choose a valid directory role.');
+    }
+  }
+
+  private async writeDirectoryUser<T>(write: () => Promise<T>): Promise<T> {
+    try {
+      return await write();
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw new ConflictException('A directory account already uses this email.');
+      }
+      throw error;
+    }
   }
 }

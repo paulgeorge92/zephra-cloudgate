@@ -19,6 +19,9 @@
 
 # production
 /build
+/dist-server
+/.vscode
+/data
 
 # misc
 .DS_Store

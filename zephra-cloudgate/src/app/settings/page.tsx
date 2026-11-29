@@ -1,13 +1,16 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { isAxiosError } from 'axios';
 import { Save, Cloud, Server, Mail, ShieldCheck, Hash, AlertCircle, CheckCircle, File, X, Download } from 'lucide-react';
 import AppLayout from '@/components/layout/AppLayout';
-import { getCloudflareConfig, getSmtpConfig, getServerProfile, saveCloudflareConfig, saveSmtpConfig, saveServerProfile, getMe, updateUser, uploadLogo, importCloudflareData, default as api } from '@/lib/api';
+import { getCloudflareConfig, getSmtpConfig, getServerProfile, saveCloudflareConfig, saveSmtpConfig, saveServerProfile, getMe, updateAdminProfile, uploadLogo, importCloudflareData, default as api } from '@/lib/api';
 import { Select, SelectTrigger, SelectContent, SelectItem, SelectPortal } from '@/components/ui/select';
 import { CloudflareConfigData, SmtpConfigData, ServerProfile } from '@shared/types';
 
 export default function SettingsPage() {
+  const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -23,22 +26,30 @@ export default function SettingsPage() {
     host: '', port: 587, username: '', password: '', encryption: 'TLS'
   });
   const [account, setAccount] = useState({
-    id: '', email: '', currentPassword: '', password: '', confirm: ''
+    email: '', currentPassword: '', password: '', confirm: ''
   });
+  const [savedAdminEmail, setSavedAdminEmail] = useState<string | null>(null);
+  const accountChanged = savedAdminEmail !== null &&
+    (account.email.trim().toLowerCase() !== savedAdminEmail || !!account.password || !!account.confirm);
+  const savingAccount = saving === 'account';
 
   useEffect(() => {
     const loadData = async () => {
       try {
-        const [cfRes, smtpRes, serverRes, meRes] = await Promise.all([
+        const [cfRes, smtpRes, serverRes, meRes] = await Promise.allSettled([
           getCloudflareConfig(),
           getSmtpConfig(),
           getServerProfile(),
           getMe()
         ]);
-        if (cfRes.data) setCf(prev => ({ ...prev, ...cfRes.data.result }));
-        if (smtpRes.data) setSmtp(prev => ({ ...prev, ...smtpRes.data.result }));
-        if (serverRes.data) setServer(prev => ({ ...prev, ...serverRes.data.result }));
-        if (meRes.data?.result) setAccount(prev => ({ ...prev, id: meRes.data.result!.id, email: meRes.data.result!.email }));
+        if (cfRes.status === 'fulfilled') setCf(prev => ({ ...prev, ...cfRes.value.data.result }));
+        if (smtpRes.status === 'fulfilled') setSmtp(prev => ({ ...prev, ...smtpRes.value.data.result }));
+        if (serverRes.status === 'fulfilled') setServer(prev => ({ ...prev, ...serverRes.value.data.result }));
+        const profile = meRes.status === 'fulfilled' ? meRes.value.data.result : null;
+        if (profile?.role === 'ADMIN') {
+          setAccount(prev => ({ ...prev, email: profile.email }));
+          setSavedAdminEmail(profile.email);
+        }
       } catch (err) {
         console.error('Failed to load settings:', err);
       } finally {
@@ -86,8 +97,8 @@ export default function SettingsPage() {
   const handleImportCf = async () => {
     setSaving('import');
     try {
-      const res = await importCloudflareData();
-      const { users, applications } = res.data.result;
+      const result = (await importCloudflareData())?.data.result?.result;
+      const { users, applications } = result || { users: 0, applications: 0 }
       setMessage({
         type: 'success',
         text: `Import completed: ${users} users and  ${applications} applications synced.`
@@ -124,29 +135,38 @@ export default function SettingsPage() {
     }
   };
 
-  const handleSaveAccount = async () => {
-    if (account.password) {
-      if (!account.currentPassword) {
-        setMessage({ type: 'error', text: 'Existing password is required to set a new one.' });
-        return;
-      }
-      if (account.password !== account.confirm) {
-        setMessage({ type: 'error', text: 'Passwords do not match.' });
-        return;
-      }
+  const handleSaveAccount = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (saving || !accountChanged) return;
+    if (account.password !== account.confirm) {
+      setMessage({ type: 'error', text: 'Passwords do not match.' });
+      return;
     }
+    if (account.password && (account.password.length < 8 || new TextEncoder().encode(account.password).length > 72)) {
+      setMessage({ type: 'error', text: 'Use a password with at least 8 characters and at most 72 UTF-8 bytes.' });
+      return;
+    }
+    setMessage(null);
     setSaving('account');
     try {
-      const data: Record<string, string> = { email: account.email };
-      if (account.password) {
-        data.password = account.password;
-        data.currentPassword = account.currentPassword;
+      const email = account.email.trim().toLowerCase();
+      const { data } = await updateAdminProfile({
+        currentPassword: account.currentPassword,
+        ...(email !== savedAdminEmail && { email }),
+        ...(account.password && { password: account.password }),
+      });
+      if (!data.success || !data.result) throw new Error(data.message || 'Failed to update account.');
+      setSavedAdminEmail(data.result.user.email);
+      setAccount({ email: data.result.user.email, currentPassword: '', password: '', confirm: '' });
+      if (data.result.signInRequired) {
+        localStorage.removeItem('auth_token');
+        router.replace('/login');
+        return;
       }
-      await updateUser(account.id, data as any);
       setMessage({ type: 'success', text: 'Admin account updated successfully.' });
-      setAccount({ ...account, currentPassword: '', password: '', confirm: '' });
-    } catch (err: any) {
-      setMessage({ type: 'error', text: err.response?.data?.message || 'Failed to update account.' });
+    } catch (error) {
+      const text = isAxiosError<{ message?: string }>(error) ? error.response?.data?.message : undefined;
+      setMessage({ type: 'error', text: text || 'Failed to update account.' });
     } finally {
       setSaving(null);
     }
@@ -269,7 +289,7 @@ export default function SettingsPage() {
             </section>
 
             {/* Admin Account Section */}
-            <section id="account" className="glass-panel p-8">
+            <form id="account" onSubmit={handleSaveAccount} className="glass-panel p-8">
               <div className="flex items-center gap-3 mb-6">
                 <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center">
                   <ShieldCheck className="w-5 h-5 text-emerald-400" />
@@ -278,40 +298,42 @@ export default function SettingsPage() {
                   <h2 className="text-lg font-bold text-white">Admin Account</h2>
                   <p className="text-xs text-slate-500 uppercase tracking-wider font-bold">Security & Access</p>
                 </div>
-                <button onClick={handleSaveAccount} disabled={!!saving} className="ml-auto btn-orange !py-2 !px-4 text-sm flex items-center gap-2">
+                <button type="submit" disabled={!!saving || !accountChanged} className="ml-auto btn-orange !py-2 !px-4 text-sm flex items-center gap-2 disabled:opacity-50">
                   {saving === 'account' ? <span className="w-4 h-4 rounded-full border-2 border-white/50 border-t-white animate-spin" /> : <Save className="w-4 h-4" />}
                   Save Changes
                 </button>
               </div>
 
-              <div className="space-y-5">
+              {savedAdminEmail === null && <p role="alert" className="text-sm text-red-400 mb-4">Could not load the admin account. Reload Settings to try again.</p>}
+              <fieldset disabled={savedAdminEmail === null || savingAccount} className="space-y-5">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-xs font-semibold text-white mb-2 ml-0.5">Admin Email</label>
-                    <input type="email" value={account.email} onChange={e => setAccount({ ...account, email: e.target.value })}
+                    <label htmlFor="admin-email" className="block text-xs font-semibold text-white mb-2 ml-0.5">Admin Email</label>
+                    <input id="admin-email" type="email" required autoComplete="username" value={account.email} onChange={e => setAccount({ ...account, email: e.target.value })}
                       className="input-glass font-mono text-sm" />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-white mb-2 ml-0.5 text-[#f38020]">Existing Password</label>
-                    <input type="password" value={account.currentPassword} onChange={e => setAccount({ ...account, currentPassword: e.target.value })}
-                      placeholder="Required for password changes" className="input-glass font-mono text-sm border-[#f38020]/20" />
+                    <label htmlFor="admin-current-password" className="block text-xs font-semibold text-white mb-2 ml-0.5 text-[#f38020]">Current Password</label>
+                    <input id="admin-current-password" type="password" required autoComplete="current-password" value={account.currentPassword} onChange={e => setAccount({ ...account, currentPassword: e.target.value })}
+                      placeholder="Required for account changes" className="input-glass font-mono text-sm border-[#f38020]/20" />
                   </div>
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-white/5">
                   <div>
-                    <label className="block text-xs font-semibold text-white mb-2 ml-0.5">New Password</label>
-                    <input type="password" value={account.password} onChange={e => setAccount({ ...account, password: e.target.value })}
+                    <label htmlFor="admin-new-password" className="block text-xs font-semibold text-white mb-2 ml-0.5">New Password</label>
+                    <input id="admin-new-password" type="password" autoComplete="new-password" value={account.password} onChange={e => setAccount({ ...account, password: e.target.value })}
                       placeholder="Leave blank to keep current" className="input-glass font-mono text-sm" />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-white mb-2 ml-0.5">Confirm Password</label>
-                    <input type="password" value={account.confirm} onChange={e => setAccount({ ...account, confirm: e.target.value })}
+                    <label htmlFor="admin-confirm-password" className="block text-xs font-semibold text-white mb-2 ml-0.5">Confirm Password</label>
+                    <input id="admin-confirm-password" type="password" autoComplete="new-password" value={account.confirm} onChange={e => setAccount({ ...account, confirm: e.target.value })}
                       placeholder="Confirm new password" className="input-glass font-mono text-sm" />
                   </div>
                 </div>
-              </div>
-            </section>
+                {account.password && <p className="text-sm text-slate-400">Changing your password signs you out on all devices.</p>}
+              </fieldset>
+            </form>
 
             {/* Cloudflare Section */}
             <section id="cloudflare" className="glass-panel p-8">

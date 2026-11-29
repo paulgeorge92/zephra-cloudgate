@@ -4,6 +4,7 @@ import { CloudflareService } from '../cloudflare/cloudflare.service';
 import { PrismaService } from '../prisma.service';
 import { cronJobDefinitions } from './cron.jobs';
 import { CloudflareDNSLog, CloudflareHTTPLog, CloudflareNetworkLog } from '../cloudflare/cloudflare.types';
+import { NotificationsService } from '../notifications/notifications.service';
 
 @Injectable()
 export class CronService implements OnModuleInit {
@@ -13,7 +14,8 @@ export class CronService implements OnModuleInit {
   constructor(
     private readonly configService: ConfigService,
     private readonly cloudflareService: CloudflareService,
-    private readonly prisma: PrismaService
+    private readonly prisma: PrismaService,
+    private readonly notificationsService: NotificationsService,
   ) {}
 
   onModuleInit() {
@@ -110,6 +112,18 @@ export class CronService implements OnModuleInit {
             message: errorMessage,
           },
         });
+        // Create a notification for the failure
+        try {
+          await this.notificationsService.create({
+            title: 'Cloudflare logs import failed',
+            message: errorMessage,
+            type: 'cron',
+            metadata: { job: cronJobDefinitions.cloudflare24HrLogs.name }
+          });
+        } catch (e) {
+          this.logger.error('Failed to create failure notification', e as Error);
+        }
+
         this.logger.error(errorMessage);
         return;
       }
@@ -117,6 +131,10 @@ export class CronService implements OnModuleInit {
       await this.storeDNSLogs(result.result.dns);
       await this.storeNetworkLogs(result.result.l4);
       await this.storeHTTPLogs(result.result.http);
+
+      const dnsCount = result.result.dns?.length || 0;
+      const l4Count = result.result.l4?.length || 0;
+      const httpCount = result.result.http?.length || 0;
 
       await this.prisma.logImportHistory.update({
         where: { id: history.id },
@@ -126,6 +144,18 @@ export class CronService implements OnModuleInit {
           message: 'Import successful',
         },
       });
+
+      // Create a success notification summarizing import counts
+      try {
+        await this.notificationsService.create({
+          title: 'Cloudflare logs import completed',
+          message: `Imported ${dnsCount} DNS, ${l4Count} Network, ${httpCount} HTTP logs`,
+          type: 'cron',
+          metadata: { job: cronJobDefinitions.cloudflare24HrLogs.name, counts: { dns: dnsCount, l4: l4Count, http: httpCount } }
+        });
+      } catch (e) {
+        this.logger.error('Failed to create success notification', e as Error);
+      }
 
       this.logger.log('Cloudflare 24-hour logs import completed');
     } catch (error) {
@@ -138,6 +168,18 @@ export class CronService implements OnModuleInit {
           message: errorMessage,
         },
       });
+      // Notify about the exception
+      try {
+        await this.notificationsService.create({
+          title: 'Cloudflare logs import failed',
+          message: errorMessage,
+          type: 'cron',
+          metadata: { job: cronJobDefinitions.cloudflare24HrLogs.name }
+        });
+      } catch (e) {
+        this.logger.error('Failed to create exception notification', e as Error);
+      }
+
       this.logger.error(errorMessage);
     }
   }

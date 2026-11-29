@@ -169,6 +169,27 @@ let CloudflareService = class CloudflareService {
         }
     }
     //#endregion
+    //#region Helper Functions
+    formatUrl(url) {
+        if (!url)
+            return '';
+        const protocolRegex = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//;
+        if (protocolRegex.test(url)) {
+            return url;
+        }
+        return `https://${url}`;
+    }
+    handleError(method, e) {
+        console.error(`Cloudflare API Error [${method}]:`, {
+            message: e.message,
+            name: e.name,
+            stack: e.stack,
+            status: e.status,
+            error: e.error
+        });
+        throw e;
+    }
+    //#endregion
     //#region Member API Requests
     async getAccountMembers(page, per_page) {
         const { accountId } = await this.getClient();
@@ -526,6 +547,119 @@ let CloudflareService = class CloudflareService {
         return this.apiRequest('GET', `/accounts/${accountId}/dlp/filetypes?legacy=false`);
     }
     //#endregion
+    //#region Logs API Requests
+    async getDNSLogs(query) {
+        const { accountId } = await this.getClient();
+        return this.apiRequest('GET', `/accounts/${accountId}/gateway-analytics/activities${query ? `?${query}` : ''}`);
+    }
+    async getNetworkLogs(query) {
+        const { accountId } = await this.getClient();
+        return this.apiRequest('GET', `/accounts/${accountId}/gateway-analytics/activities/l4${query ? `?${query}` : ''}`);
+    }
+    async getHTTPLogs(query) {
+        const { accountId } = await this.getClient();
+        return await this.apiRequest('GET', `/accounts/${accountId}/gateway-analytics/activities/http${query ? `?${query}` : ''}`);
+    }
+    async fetchPaginatedLogs(logFn, query) {
+        let page = 0;
+        let res;
+        const allLogs = [];
+        do {
+            res = await logFn(`${query ? `${query}&` : '?'}page=${++page}&limit=100`);
+            allLogs.push(...(res.result.logs || []));
+        } while (res.result.logs.length > 0);
+        return allLogs;
+    }
+    async getTrafficLogs(dnsQuery, l4Query, httpQuery) {
+        try {
+            const [dns, l4, http] = await Promise.all([this.fetchPaginatedLogs(this.getDNSLogs.bind(this), dnsQuery), this.fetchPaginatedLogs(this.getNetworkLogs.bind(this), l4Query), this.fetchPaginatedLogs(this.getHTTPLogs.bind(this), httpQuery)]);
+            return {
+                success: true,
+                messages: [],
+                errors: [],
+                result: { dns: dns, l4: l4, http: http }
+            };
+        }
+        catch (e) {
+            return {
+                success: false,
+                messages: [e instanceof Error ? e.message : 'An error occurred while fetching logs'],
+                errors: [{ code: 500, message: e instanceof Error ? e.message : 'An error occurred while fetching logs' }],
+                result: { dns: [], l4: [], http: [] }
+            };
+        }
+    }
+    async get24HrLogs() {
+        const to = parseInt((new Date().getTime() / 1000).toString());
+        const from = to - 24 * 60 * 60;
+        const query = `from=${from}&to=${to}`;
+        return await this.getTrafficLogs(query, query, query);
+    }
+    //#endregion
+    //#region Cloudflare Verification Requests
+    async verifyCredentials(token, email, accountId, apiKey) {
+        //verify token
+        const result = {
+            token: { success: false, message: 'API Token Not Verified' },
+            account: { success: false, message: 'Account ID Not Verified' },
+            apikey: { success: false, message: 'Global API Key Not Verified' }
+        };
+        try {
+            const res = await axios_1.default.get(`https://api.cloudflare.com/client/v4/accounts/${accountId}/tokens/verify`, {
+                headers: { Authorization: `Bearer ${token}` }
+            });
+            if (res.data.success) {
+                result.token = { success: true, message: 'Valid API Token' };
+                result.account = { success: true, message: 'Valid Account ID' };
+            }
+        }
+        catch (error) {
+            const errorData = error.response?.data;
+            if (errorData?.errors && Array.isArray(errorData.errors)) {
+                const message = errorData?.errors?.[0].message || '';
+                if (message == 'Invalid format for Authorization header' || message == 'Invalid API Token' || message == 'Invalid request headers') {
+                    result.token = { success: false, message: 'Invalid API Token' };
+                    result.account = { success: true, message: 'Valid Account ID' };
+                }
+                else if (message.includes('perhaps your object identifier is invalid?', 0)) {
+                    result.account = { success: false, message: 'Invalid Account ID' };
+                }
+            }
+        }
+        //verify global api key and email
+        try {
+            const res = await axios_1.default.get(`https://api.cloudflare.com/client/v4/accounts/${accountId}/members`, {
+                headers: { 'x-auth-key': apiKey, 'x-auth-email': email }
+            });
+            if (res.data.success) {
+                result.apikey = { success: true, message: 'Valid User EMail and Global API Key' };
+            }
+        }
+        catch (error) {
+            const errorData = error.response?.data;
+            if (errorData?.errors && Array.isArray(errorData.errors)) {
+                const message = errorData?.errors?.[0].message || '';
+                result.apikey.success = false;
+                if (message == 'Authentication error') {
+                    result.apikey.message = 'Invalid Cloudflare Email';
+                }
+                else if (message === 'Authentication failed (status: 400)') {
+                    result.apikey.message = 'Invalid Global API Key';
+                }
+                else {
+                    result.apikey.message = 'Invalid Cloudflare Email or Global API Key';
+                }
+            }
+        }
+        return {
+            errors: [],
+            messages: [],
+            success: result.token.success && result.account.success && result.apikey.success,
+            result
+        };
+    }
+    //#endregion
+    //#region Other Requests
     async importData() {
         console.log('Starting Cloudflare data import...');
         const db = this.prisma;
@@ -607,20 +741,28 @@ let CloudflareService = class CloudflareService {
                 for (const cfApp of appsRes.result) {
                     fetchedAppIds.add(cfApp.id || '');
                     let publicUrl = '';
+                    let publicUrls = [];
                     let destinationType = '';
                     let destinationUrl = '';
                     let exposureType = '';
+                    let dnsRecordIds = [];
                     let dnsRecordId = '';
+                    let tunnelIds = [];
                     let tunnelId = '';
                     if (cfApp?.destinations?.[0]?.type === 'public' || cfApp.type === 'bookmark' || cfApp.type === 'warp') {
-                        publicUrl = (cfApp?.destinations?.[0]?.type === 'public' ? cfApp?.destinations?.[0]?.uri : cfApp.domain) || '';
+                        publicUrls = (cfApp?.destinations?.map((url) => (url.type === 'public' ? this.formatUrl(url.uri) : this.formatUrl(cfApp.domain))) || [this.formatUrl(cfApp.domain)]).filter((url) => url !== null && url !== undefined && url !== '');
+                        publicUrl = JSON.stringify(publicUrls.filter((url) => !!url));
                         exposureType = cfApp?.policies && Array.isArray(cfApp.policies) && cfApp.policies.length > 0 ? types_1.ApplicationExposureTypeEnum.PUBLIC_WITH_ACCESS : types_1.ApplicationExposureTypeEnum.PUBLIC;
                         //Set DNS Record
-                        dnsRecordId = dnsRecords.find(dns => dns.name.toLowerCase() === publicUrl.toLowerCase())?.id || '';
+                        dnsRecordIds = publicUrls.map((url) => dnsRecords.find((dns) => dns.name.toLowerCase() === new URL(url).host.toLowerCase())?.id || '');
+                        dnsRecordId = JSON.stringify(dnsRecordIds.filter((id) => !!id));
                         //Set TunnelId
-                        tunnelId = dnsRecords.find(dns => dns.name.toLowerCase() === publicUrl.toLowerCase())?.content?.split('.cfargotunnel.com')[0] || '';
-                        // Set Destination URL
-                        destinationUrl = tunnelConfigurations.find(config => config.hostname?.toLowerCase() === publicUrl.toLowerCase())?.service || '';
+                        //tunnelId = dnsRecords.find((dns) => dns.name.toLowerCase() === publicUrl.toLowerCase())?.content?.split('.cfargotunnel.com')[0] || '';
+                        tunnelIds = publicUrls.map((url) => dnsRecords.find((dns) => dns.name.toLowerCase() === new URL(url).host.toLowerCase())?.content?.split('.cfargotunnel.com')[0] || '');
+                        tunnelId = JSON.stringify(tunnelIds.filter((id) => !!id));
+                        // Set Destination URL using the first tunnel configuration that matches any public URL hostname
+                        const matchingTunnelConfig = tunnelConfigurations.find((config) => publicUrls.some((url) => config.hostname?.toLowerCase() === new URL(url).host.toLowerCase()));
+                        destinationUrl = matchingTunnelConfig?.service || '';
                         destinationType = 'URI';
                     }
                     else if (cfApp?.destinations?.[0]?.type === 'private') {
@@ -675,125 +817,212 @@ let CloudflareService = class CloudflareService {
             throw e;
         }
     }
-    async getDNSLogs(query) {
+    //#endregion
+    //#region R2 Storage Requests
+    async getBuckets() {
         const { accountId } = await this.getClient();
-        return this.apiRequest('GET', `/accounts/${accountId}/gateway-analytics/activities${query ? `?${query}` : ''}`);
-    }
-    async getNetworkLogs(query) {
-        const { accountId } = await this.getClient();
-        return this.apiRequest('GET', `/accounts/${accountId}/gateway-analytics/activities/l4${query ? `?${query}` : ''}`);
-    }
-    async getHTTPLogs(query) {
-        const { accountId } = await this.getClient();
-        return await this.apiRequest('GET', `/accounts/${accountId}/gateway-analytics/activities/http${query ? `?${query}` : ''}`);
-    }
-    async fetchPaginatedLogs(logFn, query) {
-        let page = 0;
-        let res;
-        const allLogs = [];
-        do {
-            res = await logFn(`${query ? `${query}&` : '?'}page=${++page}&limit=100`);
-            allLogs.push(...(res.result.logs || []));
-        } while (res.result.logs.length > 0);
-        return allLogs;
-    }
-    async getTrafficLogs(dnsQuery, l4Query, httpQuery) {
         try {
-            const [dns, l4, http] = await Promise.all([this.fetchPaginatedLogs(this.getDNSLogs.bind(this), dnsQuery), this.fetchPaginatedLogs(this.getNetworkLogs.bind(this), l4Query), this.fetchPaginatedLogs(this.getHTTPLogs.bind(this), httpQuery)]);
+            const res = await this.apiRequest('GET', `/accounts/${accountId}/r2/buckets`);
             return {
+                result: res.result.buckets,
                 success: true,
                 messages: [],
-                errors: [],
-                result: { dns: dns, l4: l4, http: http }
+                errors: []
             };
         }
         catch (e) {
+            this.handleError('getBuckets', e);
             return {
+                result: [],
                 success: false,
-                messages: [e instanceof Error ? e.message : 'An error occurred while fetching logs'],
-                errors: [{ code: 500, message: e instanceof Error ? e.message : 'An error occurred while fetching logs' }],
-                result: { dns: [], l4: [], http: [] }
+                errors: [{ code: 500, message: e.message }],
+                messages: [e.message || 'An error occurred while fetching R2 Object Storages']
             };
         }
     }
-    async get24HrLogs() {
-        const to = parseInt((new Date().getTime() / 1000).toString());
-        const from = to - 24 * 60 * 60;
-        const query = `from=${from}&to=${to}`;
-        return await this.getTrafficLogs(query, query, query);
-    }
-    //#region Cloudflare Verification Requests
-    async verifyCredentials(token, email, accountId, apiKey) {
-        //verify token
-        const result = {
-            token: { success: false, message: 'API Token Not Verified' },
-            account: { success: false, message: 'Account ID Not Verified' },
-            apikey: { success: false, message: 'Global API Key Not Verified' }
-        };
+    async getBucket(bucket) {
+        const { accountId } = await this.getClient();
         try {
-            const res = await axios_1.default.get(`https://api.cloudflare.com/client/v4/accounts/${accountId}/tokens/verify`, {
-                headers: { Authorization: `Bearer ${token}` }
-            });
-            if (res.data.success) {
-                result.token = { success: true, message: 'Valid API Token' };
-                result.account = { success: true, message: 'Valid Account ID' };
-            }
+            const res = await this.apiRequest('GET', `/accounts/${accountId}/r2/buckets/${bucket}`);
+            return {
+                result: res.result,
+                success: true,
+                messages: [],
+                errors: []
+            };
         }
-        catch (error) {
-            const errorData = error.response?.data;
-            if (errorData?.errors && Array.isArray(errorData.errors)) {
-                const message = errorData?.errors?.[0].message || '';
-                if (message == 'Invalid format for Authorization header' || message == 'Invalid API Token' || message == 'Invalid request headers') {
-                    result.token = { success: false, message: 'Invalid API Token' };
-                    result.account = { success: true, message: 'Valid Account ID' };
-                }
-                else if (message.includes('perhaps your object identifier is invalid?', 0)) {
-                    result.account = { success: false, message: 'Invalid Account ID' };
-                }
-            }
+        catch (e) {
+            this.handleError('getBucket', e);
+            return {
+                result: {},
+                success: false,
+                errors: [{ code: 500, message: e.message }],
+                messages: [e.message || 'An error occurred while fetching R2 Object Storage']
+            };
         }
-        //verify global api key and email
-        try {
-            const res = await axios_1.default.get(`https://api.cloudflare.com/client/v4/accounts/${accountId}/members`, {
-                headers: { 'x-auth-key': apiKey, 'x-auth-email': email }
-            });
-            if (res.data.success) {
-                result.apikey = { success: true, message: 'Valid User EMail and Global API Key' };
-            }
-        }
-        catch (error) {
-            const errorData = error.response?.data;
-            if (errorData?.errors && Array.isArray(errorData.errors)) {
-                const message = errorData?.errors?.[0].message || '';
-                result.apikey.success = false;
-                if (message == 'Authentication error') {
-                    result.apikey.message = 'Invalid Cloudflare Email';
-                }
-                else if (message === 'Authentication failed (status: 400)') {
-                    result.apikey.message = 'Invalid Global API Key';
-                }
-                else {
-                    result.apikey.message = 'Invalid Cloudflare Email or Global API Key';
-                }
-            }
-        }
-        return {
-            errors: [],
-            messages: [],
-            success: result.token.success && result.account.success && result.apikey.success,
-            result
-        };
     }
-    //#endregion
-    handleError(method, e) {
-        console.error(`Cloudflare API Error [${method}]:`, {
-            message: e.message,
-            name: e.name,
-            stack: e.stack,
-            status: e.status,
-            error: e.error
-        });
-        throw e;
+    async createBucket(bucket) {
+        const { accountId } = await this.getClient();
+        return this.apiRequest('POST', `/accounts/${accountId}/r2/buckets`, { name: bucket, storageClass: 'Standard' });
+    }
+    async deleteBucket(bucket) {
+        const { accountId } = await this.getClient();
+        return this.apiRequest('DELETE', `/accounts/${accountId}/r2/buckets/${bucket}`);
+    }
+    async getBucketCustomDomains(bucket) {
+        const { accountId } = await this.getClient();
+        try {
+            const res = await this.apiRequest('GET', `/accounts/${accountId}/r2/buckets/${bucket}/domains/custom`);
+            return {
+                result: res.result.domains.map((domain) => ({
+                    domain: domain.domain,
+                    enabled: !!domain.enabled,
+                    id: domain.zoneId,
+                    status: {
+                        ssl: domain.status.ssl,
+                        ownership: domain.status.ownership
+                    }
+                })),
+                success: true,
+                messages: [],
+                errors: []
+            };
+        }
+        catch (e) {
+            this.handleError('getBucketCustomDomain', e);
+            return {
+                result: [],
+                success: false,
+                errors: [{ code: 500, message: e.message }],
+                messages: [e.message || 'An error occurred while fetching R2 Bucket Domain']
+            };
+        }
+    }
+    async getBucketDevDomain(bucket) {
+        const { accountId } = await this.getClient();
+        try {
+            const res = await this.apiRequest('GET', `/accounts/${accountId}/r2/buckets/${bucket}/domains/custom`);
+            const data = res.result;
+            return {
+                result: {
+                    domain: data.domain,
+                    id: data.bucketId,
+                    enabled: !!data.enabled
+                },
+                success: true,
+                messages: [],
+                errors: []
+            };
+        }
+        catch (e) {
+            this.handleError('getBucketCustomDomain', e);
+            return {
+                result: {},
+                success: false,
+                errors: [{ code: 500, message: e.message }],
+                messages: [e.message || 'An error occurred while fetching R2 Bucket Domain']
+            };
+        }
+    }
+    async getR2Objects(bucket) {
+        const { accountId } = await this.getClient();
+        try {
+            const res = await this.apiRequest('GET', `/accounts/${accountId}/r2/buckets/${bucket}/objects`);
+            return {
+                result: res.result.map((object) => ({
+                    key: object.key,
+                    etag: object.etag,
+                    http_metadata: object.http_metadata,
+                    last_modified: object.last_modified,
+                    size: object.size,
+                    storage_class: object.storage_class
+                })),
+                success: true,
+                messages: [],
+                errors: []
+            };
+        }
+        catch (e) {
+            this.handleError('getR2Objects', e);
+            return {
+                result: [],
+                success: false,
+                errors: [{ code: 500, message: e.message }],
+                messages: [e.message || 'An error occurred while fetching R2 Objects']
+            };
+        }
+    }
+    async deleteR2Object(bucket, objectKey) {
+        const { accountId } = await this.getClient();
+        try {
+            return await this.apiRequest('DELETE', `/accounts/${accountId}/r2/buckets/${bucket}/objects/${encodeURIComponent(objectKey)}`);
+        }
+        catch (e) {
+            this.handleError('deleteR2Object', e);
+            return {
+                result: null,
+                success: false,
+                errors: [{ code: 500, message: e.message }],
+                messages: [e.message || 'An error occurred while deleting R2 Object']
+            };
+        }
+    }
+    async createR2Object(bucket, objectKey, data) {
+        const { accountId } = await this.getClient();
+        try {
+            const res = await this.apiRequest('PUT', `/accounts/${accountId}/r2/buckets/${bucket}/objects/${objectKey}`, data);
+            const r2Object = res.result;
+            return {
+                result: {
+                    key: objectKey,
+                    etag: r2Object?.etag || '',
+                    http_metadata: r2Object?.http_metadata || {},
+                    last_modified: r2Object?.last_modified || '',
+                    size: r2Object?.size || 0,
+                    storage_class: r2Object?.storage_class || ''
+                },
+                success: true,
+                messages: [],
+                errors: []
+            };
+        }
+        catch (e) {
+            this.handleError('createR2Object', e);
+            return {
+                result: {},
+                success: false,
+                errors: [{ code: 500, message: e.message }],
+                messages: [e.message || 'An error occurred while creating R2 Object']
+            };
+        }
+    }
+    async getR2Object(bucket, objectKey) {
+        const { accountId } = await this.getClient();
+        try {
+            return await this.apiRequest('GET', `/accounts/${accountId}/r2/buckets/${bucket}/objects/${encodeURIComponent(objectKey)}`);
+        }
+        catch (e) {
+            this.handleError('getR2Object', e);
+            return null;
+        }
+    }
+    async getR2ObjectContent(bucket, objectKey) {
+        const { accountId, headers } = await this.getClient();
+        try {
+            const response = await (0, axios_1.default)({
+                method: 'GET',
+                url: `${this.BASE_URL}/accounts/${accountId}/r2/buckets/${bucket}/objects/${encodeURIComponent(objectKey)}`,
+                headers: { ...headers, Accept: '*/*' },
+                responseType: 'arraybuffer'
+            });
+            const contentType = response.headers['content-type'] || 'application/octet-stream';
+            const buffer = Buffer.isBuffer(response.data) ? response.data : Buffer.from(response.data);
+            return { data: buffer, contentType };
+        }
+        catch (e) {
+            this.handleError('getR2ObjectContent', e);
+            return { data: Buffer.from(''), contentType: 'application/octet-stream' };
+        }
     }
 };
 exports.CloudflareService = CloudflareService;

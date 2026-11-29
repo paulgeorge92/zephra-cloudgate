@@ -1,7 +1,9 @@
-import { Injectable, BadRequestException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import { Prisma, type LocalAdmin } from '@prisma/client';
 import { PrismaService } from '../prisma.service';
-import { User, SetupAdminData } from '../shared/types';
+import type { AuthResponse, SetupAdminData, UpdateAdminProfileData, UpdateAdminProfileResult, User } from '../shared/types';
+import { normalizeEmail, requireEmail } from '../users/identity.util';
 import * as bcrypt from 'bcrypt';
 
 @Injectable()
@@ -11,55 +13,102 @@ export class AuthService {
     private jwtService: JwtService,
   ) {}
 
-  async validateUser(email: string, pass: string): Promise<User | null> {
-    const user = await this.prisma.user.findUnique({ where: { email } });
-    if (user && user.password && (await bcrypt.compare(pass, user.password))) {
-      const { ...result } = user;
-      return {
-        ...result,
-        role: result.role as User['role'],
-        createdAt: result.createdAt.toISOString(),
-        updatedAt: result.updatedAt.toISOString(),
-      };
+  async login(email: unknown, password: unknown): Promise<AuthResponse> {
+    const admin = await this.prisma.localAdmin.findUnique({ where: { slot: 1 } });
+    if (!admin?.password || typeof email !== 'string' || normalizeEmail(email) !== normalizeEmail(admin.email) ||
+        typeof password !== 'string' || !(await bcrypt.compare(password, admin.password))) {
+      throw new UnauthorizedException('Invalid credentials');
     }
-    return null;
+    return this.createSession(admin);
   }
 
-  login(user: Pick<User, 'id' | 'email' | 'role' | 'name'>) {
-    const payload = { email: user.email, sub: user.id, role: user.role, name: user.name };
+  async createAdmin(data: SetupAdminData): Promise<AuthResponse> {
+    const email = requireEmail(data?.email);
+    const name = typeof data?.name === 'string' ? data.name.trim() : '';
+    if (!name) throw new BadRequestException('Name is required.');
+    const password = this.requireNewPassword(data.password);
+
+    try {
+      const admin = await this.prisma.localAdmin.create({
+        data: { slot: 1, email, name, password: await bcrypt.hash(password, 10) },
+      });
+      return this.createSession(admin);
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw new ConflictException('Admin already exists');
+      }
+      throw error;
+    }
+  }
+
+  async getSessionUser(id: string, version: number): Promise<User> {
+    const admin = await this.prisma.localAdmin.findUnique({ where: { slot: 1, id } });
+    if (!admin?.password || admin.sessionVersion !== version) {
+      throw new UnauthorizedException('Session expired. Sign in again.');
+    }
+    return this.profile(admin);
+  }
+
+  async updateAdminProfile(id: string, data: UpdateAdminProfileData): Promise<UpdateAdminProfileResult> {
+    if (typeof data?.currentPassword !== 'string' || !data.currentPassword) {
+      throw new BadRequestException('Current password is required to update the admin account.');
+    }
+    const email = data.email === undefined ? undefined : requireEmail(data.email);
+    const newPassword = data.password === undefined ? undefined : this.requireNewPassword(data.password);
+
+    const admin = await this.prisma.localAdmin.findUnique({ where: { slot: 1, id } });
+    if (!admin?.password || !(await bcrypt.compare(data.currentPassword, admin.password))) {
+      throw new BadRequestException('Incorrect current password.');
+    }
+
+    const emailChanged = email !== undefined && email !== admin.email;
+    if (!emailChanged && newPassword === undefined) {
+      return { user: this.profile(admin), signInRequired: false };
+    }
+    if (newPassword !== undefined && await bcrypt.compare(newPassword, admin.password)) {
+      throw new BadRequestException('Choose a new password different from your current password.');
+    }
+    const password = newPassword === undefined ? undefined : await bcrypt.hash(newPassword, 10);
+    try {
+      const updated = await this.prisma.localAdmin.update({
+        where: { slot: 1, id, sessionVersion: admin.sessionVersion, email: admin.email },
+        data: {
+          email: emailChanged ? email : undefined,
+          password,
+          sessionVersion: password === undefined ? undefined : { increment: 1 },
+        },
+      });
+      return { user: this.profile(updated), signInRequired: password !== undefined };
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+        throw new ConflictException('The admin account changed. Reload or sign in again before retrying.');
+      }
+      throw error;
+    }
+  }
+
+  private requireNewPassword(password: unknown): string {
+    if (typeof password !== 'string' || password.length < 8 || Buffer.byteLength(password, 'utf8') > 72) {
+      throw new BadRequestException('Use a password with at least 8 characters and at most 72 UTF-8 bytes.');
+    }
+    return password;
+  }
+
+  private createSession(admin: LocalAdmin): AuthResponse {
     return {
-      access_token: this.jwtService.sign(payload),
-      user,
+      access_token: this.jwtService.sign({ sub: admin.id, ver: admin.sessionVersion }),
+      user: this.profile(admin),
     };
   }
 
-  // Used for first-time setup
-  async createAdmin(data: SetupAdminData) {
-    const existingAdmins = await this.prisma.user.count({
-      where: { role: 'ADMIN' },
-    });
-    if (existingAdmins > 0) {
-      throw new BadRequestException('Admin already exists');
-    }
-
-    if (!data.password) {
-      throw new BadRequestException('Password is required for setup');
-    }
-
-    const hashedPassword = await bcrypt.hash(data.password, 10);
-    const user = await this.prisma.user.create({
-      data: {
-        name: data.name,
-        email: data.email,
-        password: hashedPassword,
-        role: 'ADMIN',
-      },
-    });
-
-    const { ...rest } = user;
-    return this.login({
-      ...rest,
-      role: rest.role as User['role'],
-    });
+  private profile(admin: LocalAdmin): User {
+    return {
+      id: admin.id,
+      email: admin.email,
+      name: admin.name,
+      role: 'ADMIN',
+      createdAt: admin.createdAt.toISOString(),
+      updatedAt: admin.updatedAt.toISOString(),
+    };
   }
 }

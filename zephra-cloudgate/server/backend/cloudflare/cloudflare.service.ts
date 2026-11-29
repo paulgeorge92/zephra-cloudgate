@@ -2,10 +2,11 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
 import { decrypt } from '../utils/crypto.util';
-import axios, { AxiosError, AxiosResponse } from 'axios';
+import { normalizeEmail, requireEmail } from '../users/identity.util';
+import axios, { AxiosResponse } from 'axios';
 
-import { CloudflareTunnelConfig, CloudflareAccessApplication, CloudflareMember, CloudflareResponse, CloudflareNetworkRoute, CloudflareAccountRole, CloudflareZone, CloudflareTunnelWithToken, CloudflareTunnel, CloudflareDevice, CloudflareTunnelConnectionDetail, CloudflareDNSRecord, CloudflareAccessPolicy, CloudflareContentCategory, CloudflareDevicePostureRule, CloudflareGatewayRule, CloudflareVerificationResult, CloudflareTrafficLog, CloudflareHTTPLog, CloudflareDNSLog, CloudflareNetworkLog, CloudflareIngressRule } from './cloudflare.types';
-import { ApplicationExposureTypeEnum, FirewallAppType, ReusableList } from '../shared/types';
+import { CloudflareTunnelConfig, CloudflareAccessApplication, CloudflareMember, CloudflareResponse, CloudflareNetworkRoute, CloudflareAccountRole, CloudflareZone, CloudflareTunnelWithToken, CloudflareTunnel, CloudflareDevice, CloudflareTunnelConnectionDetail, CloudflareDNSRecord, CloudflareAccessPolicy, CloudflareContentCategory, CloudflareDevicePostureRule, CloudflareGatewayRule, CloudflareTrafficLog, CloudflareHTTPLog, CloudflareDNSLog, CloudflareNetworkLog, CloudflareIngressRule, CloudflareR2ObjectStorage, CloudflareR2BucketDomain, CloudflareR2Object } from './cloudflare.types';
+import { ApplicationExposureTypeEnum, FirewallAppType, ReusableList, SetupVerificationResult } from '../shared/types';
 
 const CONFIG_KEYS = {
   CF_ACCOUNT_ID: 'cf_account_id',
@@ -148,11 +149,36 @@ export class CloudflareService {
 
   //#endregion
 
+  //#region Helper Functions
+  private formatUrl(url: string | undefined): string {
+    if (!url) return '';
+    const protocolRegex = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//;
+    if (protocolRegex.test(url)) {
+      return url;
+    }
+    return `https://${url}`;
+  }
+
+  private handleError(method: string, e: Error) {
+    console.error(`Cloudflare API Error [${method}]:`, {
+      message: e.message,
+      name: e.name,
+      stack: e.stack,
+      status: (e as any).status,
+      error: (e as any).error
+    });
+    throw e;
+  }
+
+  //#endregion
+
   //#region Member API Requests
 
   async getAccountMembers(page?: number, per_page?: number): Promise<CloudflareResponse<CloudflareMember[]>> {
     const { accountId } = await this.getClient();
-    return this.apiRequest<CloudflareMember[]>('GET', `/accounts/${accountId}/members`, null, { page: page || 1, per_page: per_page || 5000 });
+    return this.apiRequest<CloudflareMember[]>('GET', `/accounts/${accountId}/members`, null, {
+      page: page || 1, per_page: Math.min(50, Math.max(5, Number(per_page) || 50)),
+    });
   }
 
   async addAccountMember(name: string, email: string, roles: string[]): Promise<CloudflareResponse<CloudflareMember>> {
@@ -209,7 +235,7 @@ export class CloudflareService {
 
       if (!memberId) {
         const membersRes = await this.getAccountMembers(1, 100);
-        const member = membersRes.result?.find((m: CloudflareMember) => m.user.email === email || m.email === email);
+        const member = membersRes.result?.find(m => normalizeEmail(m.user?.email || m.email || '') === normalizeEmail(email));
         if (!member) {
           console.warn(`Member with email ${email} not found in Cloudflare`);
           return;
@@ -230,7 +256,7 @@ export class CloudflareService {
 
       if (!memberId) {
         const membersRes = await this.getAccountMembers(1, 100);
-        const member = membersRes.result?.find((m: CloudflareMember) => m.user.email === email || m.email === email);
+        const member = membersRes.result?.find(m => normalizeEmail(m.user?.email || m.email || '') === normalizeEmail(email));
         if (!member) {
           console.warn(`Member with email ${email} not found in Cloudflare`);
           return;
@@ -397,7 +423,7 @@ export class CloudflareService {
     return this.apiRequest<CloudflareAccessApplication[]>('GET', `/accounts/${accountId}/access/apps`, null, { per_page: 100 });
   }
 
-  async getAccessApp(id: string): Promise<CloudflareResponse<CloudflareAccessApplication>>{
+  async getAccessApp(id: string): Promise<CloudflareResponse<CloudflareAccessApplication>> {
     const { accountId } = await this.getClient();
     return this.apiRequest<CloudflareAccessApplication>('GET', `/accounts/${accountId}/access/apps/${id}`);
   }
@@ -572,6 +598,204 @@ export class CloudflareService {
   }
   //#endregion
 
+  //#region Logs API Requests
+  async getDNSLogs(query: string): Promise<CloudflareResponse<CloudflareTrafficLog<CloudflareDNSLog>>> {
+    const { accountId } = await this.getClient();
+    return this.apiRequest<CloudflareTrafficLog<CloudflareDNSLog>>('GET', `/accounts/${accountId}/gateway-analytics/activities${query ? `?${query}` : ''}`);
+  }
+
+  async getNetworkLogs(query: string): Promise<CloudflareResponse<CloudflareTrafficLog<CloudflareNetworkLog>>> {
+    const { accountId } = await this.getClient();
+    return this.apiRequest<CloudflareTrafficLog<CloudflareNetworkLog>>('GET', `/accounts/${accountId}/gateway-analytics/activities/l4${query ? `?${query}` : ''}`);
+  }
+
+  async getHTTPLogs(query: string): Promise<CloudflareResponse<CloudflareTrafficLog<CloudflareHTTPLog>>> {
+    const { accountId } = await this.getClient();
+    return await this.apiRequest<CloudflareTrafficLog<CloudflareHTTPLog>>('GET', `/accounts/${accountId}/gateway-analytics/activities/http${query ? `?${query}` : ''}`);
+  }
+
+  async fetchPaginatedLogs(logFn: Function, query: string): Promise<CloudflareDNSLog[] | CloudflareNetworkLog[] | CloudflareHTTPLog[]> {
+    let page = 0;
+    let res;
+    const allLogs: any[] = [];
+    do {
+      res = await logFn(`${query ? `${query}&` : '?'}page=${++page}&limit=5000`);
+      allLogs.push(...(res.result.logs || []));
+    } while (res.result.logs.length > 0);
+    return allLogs;
+  }
+
+  async getTrafficLogs(dnsQuery: string, l4Query: string, httpQuery: string): Promise<CloudflareResponse<{ dns: CloudflareDNSLog[]; l4: CloudflareNetworkLog[]; http: CloudflareHTTPLog[] }>> {
+    try {
+      const [dns, l4, http] = await Promise.all([this.fetchPaginatedLogs(this.getDNSLogs.bind(this), dnsQuery), this.fetchPaginatedLogs(this.getNetworkLogs.bind(this), l4Query), this.fetchPaginatedLogs(this.getHTTPLogs.bind(this), httpQuery)]);
+      return {
+        success: true,
+        messages: [],
+        errors: [],
+        result: { dns: dns as CloudflareDNSLog[], l4: l4 as CloudflareNetworkLog[], http: http as CloudflareHTTPLog[] }
+      };
+    } catch (e: unknown) {
+      return {
+        success: false,
+        messages: [e instanceof Error ? e.message : 'An error occurred while fetching logs'],
+        errors: [{ code: 500, message: e instanceof Error ? e.message : 'An error occurred while fetching logs' }],
+        result: { dns: [], l4: [], http: [] }
+      };
+    }
+  }
+
+  async get24HrLogs(): Promise<CloudflareResponse<{ dns: CloudflareDNSLog[]; l4: CloudflareNetworkLog[]; http: CloudflareHTTPLog[] }>> {
+    const to = parseInt((new Date().getTime() / 1000).toString());
+    const from = to - 24 * 60 * 60;
+    const query = `from=${from}&to=${to}`;
+    return await this.getTrafficLogs(query, query, query);
+  }
+  //#endregion
+
+  //#region Cloudflare Verification Requests
+  async verifyCredentials(email: string, accountId: string, apiKey: string): Promise<SetupVerificationResult> {
+    const validAccountId = /^[a-f0-9]{32}$/i.test(accountId);
+    const result: SetupVerificationResult = {
+      credentials: { success: false, message: 'Enter a valid Cloudflare email and Global API Key.' },
+      account: {
+        success: false,
+        message: validAccountId ? 'Cloudflare account has not been verified.' : 'Enter a 32-character hexadecimal Cloudflare Account ID.'
+      }
+    };
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !apiKey || /\s/.test(apiKey)) return result;
+
+    const options = {
+      headers: { 'X-Auth-Email': email, 'X-Auth-Key': apiKey },
+      timeout: 8000,
+      maxRedirects: 0,
+      validateStatus: () => true,
+    };
+    try {
+      const { data, status } = await axios.get<CloudflareResponse<{ email?: string }>>(`${this.BASE_URL}/user`, options);
+      if (status !== 200 || data?.success !== true) {
+        result.credentials.message = this.verificationResponseError('User details', status, data, apiKey);
+        return result;
+      }
+      if (typeof data.result?.email !== 'string' || data.result.email.toLowerCase() !== email.toLowerCase()) {
+        result.credentials.message = 'Cloudflare user details did not contain an email matching the supplied email.';
+        return result;
+      }
+    } catch (error) {
+      result.credentials.message = this.verificationConnectionError(error, 'User details');
+      return result;
+    }
+    result.credentials = { success: true, message: 'Cloudflare email and Global API Key verified.' };
+    if (!validAccountId) return result;
+
+    try {
+      const { data, status } = await axios.get<CloudflareResponse<{ id?: string; name?: string }>>(
+        `${this.BASE_URL}/accounts/${accountId}`, options,
+      );
+      if (status !== 200 || data?.success !== true) {
+        result.account.message = this.verificationResponseError('Account details', status, data, apiKey);
+      } else if (typeof data.result?.id === 'string' && data.result.id.toLowerCase() === accountId.toLowerCase()) {
+        result.account = { success: true, message: 'Cloudflare account details fetched and Account ID verified.' };
+        result.accountName = data.result.name;
+      } else {
+        result.account.message = 'Cloudflare did not return details for the specified Account ID.';
+      }
+    } catch (error) {
+      result.account.message = this.verificationConnectionError(error, 'Account details');
+    }
+    return result;
+  }
+
+  private verificationResponseError(stage: string, status: number, data: { errors?: unknown } | null, apiKey: string): string {
+    const errors = Array.isArray(data?.errors) ? data.errors.slice(0, 3) : [];
+    const details = errors.flatMap((error: { code?: unknown; message?: unknown } | null) => {
+      if (typeof error?.message !== 'string') return [];
+      const message = error.message.replaceAll(apiKey, '[redacted]').replace(/\s+/g, ' ').trim().slice(0, 240);
+      if (!message) return [];
+      return [Number.isInteger(error.code) ? `Cloudflare ${error.code}: ${message}` : message];
+    });
+    return `${stage} (HTTP ${status}): ${details.join('; ') || 'Cloudflare returned no error details.'}`;
+  }
+
+  private verificationConnectionError(error: unknown, stage: string): string {
+    const code = axios.isAxiosError(error) ? error.code : undefined;
+    if (code === 'ECONNABORTED' || code === 'ETIMEDOUT') {
+      return `${stage}: Cloudflare request timed out (${code}). Try again.`;
+    }
+    if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') {
+      return `${stage}: The CloudGate server could not resolve api.cloudflare.com (${code}).`;
+    }
+    const safeCode = code && /^[A-Z][A-Z0-9_]{1,63}$/.test(code) ? ` (${code})` : '';
+    return `${stage}: The CloudGate server could not connect to api.cloudflare.com${safeCode}. Check outbound HTTPS access and try again.`;
+  }
+  //#endregion
+
+  //#region Other Requests
+  async importAccountMembers(): Promise<number> {
+    const pageSize = 50;
+    const members = new Map<string, { email: string; name: string; role: string }>();
+    let expectedPages = 1;
+    let expectedCount: number | undefined;
+    let receivedPageSize = pageSize;
+    for (let page = 1; page <= expectedPages; page++) {
+      const response = await this.getAccountMembers(page, pageSize);
+      if (!response.success || !Array.isArray(response.result)) {
+        throw new Error('Cloudflare member import failed. No directory records were changed.');
+      }
+      const info = response.result_info;
+      if (page === 1 && info?.total_count !== undefined) {
+        expectedCount = info.total_count;
+        receivedPageSize = info.per_page ?? pageSize;
+        expectedPages = Math.max(1, Math.ceil(expectedCount / receivedPageSize));
+        if (!Number.isSafeInteger(expectedCount) || expectedCount < 0 ||
+            !Number.isSafeInteger(receivedPageSize) || receivedPageSize < 1 || expectedPages > 1000) {
+          throw new Error('Cloudflare returned invalid member pagination.');
+        }
+      }
+      if (expectedCount !== undefined && (!info || (info.page ?? page) !== page ||
+          (info.per_page ?? receivedPageSize) !== receivedPageSize || info.total_count !== expectedCount)) {
+        throw new Error('Cloudflare member pages changed during import. Try again.');
+      }
+      for (const member of response.result) {
+        const id = member.id?.trim();
+        if (!id || members.has(id)) throw new Error('Cloudflare returned a missing or duplicate member ID.');
+        const user = member.user;
+        const email = requireEmail(user?.email || member.email);
+        const name = [user?.first_name, user?.last_name].filter(Boolean).join(' ').trim() ||
+          user?.name?.trim() || email.split('@')[0];
+        const groups = [...(member.roles ?? []), ...(member.policies ?? []).flatMap(policy => policy.permission_groups ?? [])];
+        const role = groups.some(({ name }) => name === 'Super Administrator - All Privileges')
+          ? 'CLOUDFLARE ADMIN' : 'MEMBER';
+        members.set(id, { email, name, role });
+      }
+    }
+    if (expectedCount !== undefined && members.size !== expectedCount) {
+      throw new Error('Cloudflare returned an incomplete member list. Try again.');
+    }
+
+    await this.prisma.$transaction(async (db) => {
+      for (const [id, member] of members) {
+        const byId = await db.user.findUnique({ where: { cloudflareId: id } });
+        const byEmail = await db.user.findUnique({ where: { email: member.email } });
+        if (byEmail && (byId ? byEmail.id !== byId.id : byEmail.cloudflareId !== null)) {
+          throw new Error('Cloudflare member email conflicts with an existing directory identity.');
+        }
+        const existing = byId ?? byEmail;
+        if (existing) {
+          await db.user.update({ where: { id: existing.id }, data: { ...member, cloudflareId: id } });
+        } else {
+          await db.user.create({ data: { ...member, cloudflareId: id } });
+        }
+      }
+      if (expectedCount !== undefined) {
+        const ids = [...members.keys()];
+        await db.user.deleteMany({
+          where: { cloudflareId: { not: null, ...(ids.length ? { notIn: ids } : {}) } },
+        });
+      }
+    });
+    return members.size;
+  }
+
   async importData(): Promise<{ users: number; applications: number }> {
     console.log('Starting Cloudflare data import...');
     const db = this.prisma;
@@ -581,53 +805,7 @@ export class CloudflareService {
     };
 
     try {
-      // 1. Import Users (Account Members)
-      console.log('Fetching account members...');
-      const membersRes = await this.getAccountMembers(1, 100);
-      if (membersRes?.result) {
-        const fetchedUserEmails = new Set<string>();
-        console.log(`Found ${membersRes.result.length} members. Upserting to database...`);
-        for (const member of membersRes.result) {
-          const cfUser = member.user;
-          const name =
-            `${cfUser?.first_name || ''} ${cfUser?.last_name || ''}`.trim() ||
-            cfUser?.email
-              ?.split('@')[0]
-              .split(/[._-]+/)
-              .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
-              .join(' ') ||
-            'Unknown';
-
-          if (cfUser && cfUser.email) {
-            fetchedUserEmails.add(cfUser.email);
-            await db.user.upsert({
-              where: { email: cfUser.email },
-              update: { cloudflareId: member.id },
-              create: {
-                email: cfUser.email,
-                name,
-                cloudflareId: member.id,
-                role: member.roles?.some((r) => r.name === 'Super Administrator - All Privileges') ? 'CLOUDFLARE ADMIN' : 'MEMBER'
-              }
-            });
-            results.users++;
-          }
-        }
-
-        const localUsers = await db.user.findMany({
-          where: { role: { not: 'ADMIN' } },
-          select: { email: true }
-        });
-
-        const orphansToDelete = localUsers.filter((u) => !fetchedUserEmails.has(u.email)).map((u) => u.email);
-
-        if (orphansToDelete.length > 0) {
-          console.log(`Cleaning up ${orphansToDelete.length} orphan users...`);
-          await db.user.deleteMany({
-            where: { email: { in: orphansToDelete } }
-          });
-        }
-      }
+      results.users = await this.importAccountMembers();
 
       //Read DNS Records
       const zones = await this.getZones();
@@ -646,7 +824,7 @@ export class CloudflareService {
       if (tunnels.result) {
         for (const tunnel of tunnels.result) tunnelConfigRequests.push(this.getTunnelConfig(tunnel.id));
         const tunnelConfigRes = await Promise.all(tunnelConfigRequests);
-        for(const tunnelConfig of tunnelConfigRes) tunnelConfigurations.splice(tunnelConfigurations.length, 0, ...(tunnelConfig.result?.config?.ingress || []))
+        for (const tunnelConfig of tunnelConfigRes) tunnelConfigurations.splice(tunnelConfigurations.length, 0, ...(tunnelConfig.result?.config?.ingress || []));
       }
 
       // 2. Import Applications (Access Applications)
@@ -658,23 +836,32 @@ export class CloudflareService {
         for (const cfApp of appsRes.result) {
           fetchedAppIds.add(cfApp.id || '');
           let publicUrl = '';
+          let publicUrls: string[] = [];
           let destinationType = '';
           let destinationUrl = '';
           let exposureType = '';
+          let dnsRecordIds: string[] = [];
           let dnsRecordId = '';
+          let tunnelIds: string[] = [];
           let tunnelId = '';
           if (cfApp?.destinations?.[0]?.type === 'public' || cfApp.type === 'bookmark' || cfApp.type === 'warp') {
-            publicUrl = (cfApp?.destinations?.[0]?.type === 'public' ? cfApp?.destinations?.[0]?.uri : cfApp.domain) || '';
-            exposureType = cfApp?.policies && Array.isArray(cfApp.policies) && cfApp.policies.length > 0 ? ApplicationExposureTypeEnum.PUBLIC_WITH_ACCESS : ApplicationExposureTypeEnum.PUBLIC;
-            
-            //Set DNS Record
-            dnsRecordId = dnsRecords.find(dns=>dns.name.toLowerCase() === publicUrl.toLowerCase())?.id || '';
-            
-            //Set TunnelId
-            tunnelId = dnsRecords.find(dns=>dns.name.toLowerCase() === publicUrl.toLowerCase())?.content?.split('.cfargotunnel.com')[0] || ''
+            publicUrls = (cfApp?.destinations?.map((url) => (url.type === 'public' ? this.formatUrl(url.uri) : this.formatUrl(cfApp.domain))) || [this.formatUrl(cfApp.domain)]).filter((url): url is string => url !== null && url !== undefined && url !== '');
 
-            // Set Destination URL
-            destinationUrl = tunnelConfigurations.find(config=>config.hostname?.toLowerCase() === publicUrl.toLowerCase())?.service || ''
+            publicUrl = JSON.stringify(publicUrls.filter((url) => !!url));
+            exposureType = cfApp?.policies && Array.isArray(cfApp.policies) && cfApp.policies.length > 0 ? ApplicationExposureTypeEnum.PUBLIC_WITH_ACCESS : ApplicationExposureTypeEnum.PUBLIC;
+
+            //Set DNS Record
+            dnsRecordIds = publicUrls.map((url) => dnsRecords.find((dns) => dns.name.toLowerCase() === new URL(url).host.toLowerCase())?.id || '');
+            dnsRecordId = JSON.stringify(dnsRecordIds.filter((id) => !!id));
+
+            //Set TunnelId
+            //tunnelId = dnsRecords.find((dns) => dns.name.toLowerCase() === publicUrl.toLowerCase())?.content?.split('.cfargotunnel.com')[0] || '';
+            tunnelIds = publicUrls.map((url) => dnsRecords.find((dns) => dns.name.toLowerCase() === new URL(url).host.toLowerCase())?.content?.split('.cfargotunnel.com')[0] || '');
+            tunnelId = JSON.stringify(tunnelIds.filter((id) => !!id));
+
+            // Set Destination URL using the first tunnel configuration that matches any public URL hostname
+            const matchingTunnelConfig = tunnelConfigurations.find((config) => publicUrls.some((url) => config.hostname?.toLowerCase() === new URL(url).host.toLowerCase()));
+            destinationUrl = matchingTunnelConfig?.service || '';
 
             destinationType = 'URI';
           } else if (cfApp?.destinations?.[0]?.type === 'private') {
@@ -733,129 +920,204 @@ export class CloudflareService {
       throw e;
     }
   }
-
-  async getDNSLogs(query: string): Promise<CloudflareResponse<CloudflareTrafficLog<CloudflareDNSLog>>> {
-    const { accountId } = await this.getClient();
-    return this.apiRequest<CloudflareTrafficLog<CloudflareDNSLog>>('GET', `/accounts/${accountId}/gateway-analytics/activities${query ? `?${query}` : ''}`);
-  }
-
-  async getNetworkLogs(query: string): Promise<CloudflareResponse<CloudflareTrafficLog<CloudflareNetworkLog>>> {
-    const { accountId } = await this.getClient();
-    return this.apiRequest<CloudflareTrafficLog<CloudflareNetworkLog>>('GET', `/accounts/${accountId}/gateway-analytics/activities/l4${query ? `?${query}` : ''}`);
-  }
-
-  async getHTTPLogs(query: string): Promise<CloudflareResponse<CloudflareTrafficLog<CloudflareHTTPLog>>> {
-    const { accountId } = await this.getClient();
-    return await this.apiRequest<CloudflareTrafficLog<CloudflareHTTPLog>>('GET', `/accounts/${accountId}/gateway-analytics/activities/http${query ? `?${query}` : ''}`);
-  }
-
-  async fetchPaginatedLogs(logFn: Function, query: string): Promise<CloudflareDNSLog[] | CloudflareNetworkLog[] | CloudflareHTTPLog[]> {
-    let page = 0;
-    let res;
-    const allLogs: any[] = [];
-    do {
-      res = await logFn(`${query ? `${query}&` : '?'}page=${++page}&limit=100`);
-      allLogs.push(...(res.result.logs || []));
-    } while (res.result.logs.length > 0);
-    return allLogs;
-  }
-
-  async getTrafficLogs(dnsQuery: string, l4Query: string, httpQuery: string): Promise<CloudflareResponse<{ dns: CloudflareDNSLog[]; l4: CloudflareNetworkLog[]; http: CloudflareHTTPLog[] }>> {
-    try {
-      const [dns, l4, http] = await Promise.all([this.fetchPaginatedLogs(this.getDNSLogs.bind(this), dnsQuery), this.fetchPaginatedLogs(this.getNetworkLogs.bind(this), l4Query), this.fetchPaginatedLogs(this.getHTTPLogs.bind(this), httpQuery)]);
-      return {
-        success: true,
-        messages: [],
-        errors: [],
-        result: { dns: dns as CloudflareDNSLog[], l4: l4 as CloudflareNetworkLog[], http: http as CloudflareHTTPLog[] }
-      };
-    } catch (e: unknown) {
-      return {
-        success: false,
-        messages: [e instanceof Error ? e.message : 'An error occurred while fetching logs'],
-        errors: [{ code: 500, message: e instanceof Error ? e.message : 'An error occurred while fetching logs' }],
-        result: { dns: [], l4: [], http: [] }
-      };
-    }
-  }
-
-  async get24HrLogs(): Promise<CloudflareResponse<{ dns: CloudflareDNSLog[]; l4: CloudflareNetworkLog[]; http: CloudflareHTTPLog[] }>> {
-    const to = parseInt((new Date().getTime() / 1000).toString());
-    const from = to - 24 * 60 * 60;
-    const query = `from=${from}&to=${to}`;
-    return await this.getTrafficLogs(query, query, query);
-  }
-
-  //#region Cloudflare Verification Requests
-  async verifyCredentials(token: string, email: string, accountId: string, apiKey: string): Promise<CloudflareResponse<CloudflareVerificationResult>> {
-    //verify token
-    const result: CloudflareVerificationResult = {
-      token: { success: false, message: 'API Token Not Verified' },
-      account: { success: false, message: 'Account ID Not Verified' },
-      apikey: { success: false, message: 'Global API Key Not Verified' }
-    };
-    try {
-      const res = await axios.get(`https://api.cloudflare.com/client/v4/accounts/${accountId}/tokens/verify`, {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      if (res.data.success) {
-        result.token = { success: true, message: 'Valid API Token' };
-        result.account = { success: true, message: 'Valid Account ID' };
-      }
-    } catch (error) {
-      const errorData: any = (error as AxiosError).response?.data;
-      if (errorData?.errors && Array.isArray(errorData.errors)) {
-        const message: string = errorData?.errors?.[0].message || '';
-        if (message == 'Invalid format for Authorization header' || message == 'Invalid API Token' || message == 'Invalid request headers') {
-          result.token = { success: false, message: 'Invalid API Token' };
-          result.account = { success: true, message: 'Valid Account ID' };
-        } else if (message.includes('perhaps your object identifier is invalid?', 0)) {
-          result.account = { success: false, message: 'Invalid Account ID' };
-        }
-      }
-    }
-
-    //verify global api key and email
-    try {
-      const res = await axios.get(`https://api.cloudflare.com/client/v4/accounts/${accountId}/members`, {
-        headers: { 'x-auth-key': apiKey, 'x-auth-email': email }
-      });
-
-      if (res.data.success) {
-        result.apikey = { success: true, message: 'Valid User EMail and Global API Key' };
-      }
-    } catch (error) {
-      const errorData: any = (error as AxiosError).response?.data;
-      if (errorData?.errors && Array.isArray(errorData.errors)) {
-        const message: string = errorData?.errors?.[0].message || '';
-        result.apikey.success = false;
-        if (message == 'Authentication error') {
-          result.apikey.message = 'Invalid Cloudflare Email';
-        } else if (message === 'Authentication failed (status: 400)') {
-          result.apikey.message = 'Invalid Global API Key';
-        } else {
-          result.apikey.message = 'Invalid Cloudflare Email or Global API Key';
-        }
-      }
-    }
-
-    return {
-      errors: [],
-      messages: [],
-      success: result.token.success && result.account.success && result.apikey.success,
-      result
-    };
-  }
   //#endregion
 
-  private handleError(method: string, e: Error) {
-    console.error(`Cloudflare API Error [${method}]:`, {
-      message: e.message,
-      name: e.name,
-      stack: e.stack,
-      status: (e as any).status,
-      error: (e as any).error
-    });
-    throw e;
+  //#region R2 Storage Requests
+  async getBuckets(): Promise<CloudflareResponse<CloudflareR2ObjectStorage[]>> {
+    const { accountId } = await this.getClient();
+    try {
+      const res = await this.apiRequest('GET', `/accounts/${accountId}/r2/buckets`);
+      return {
+        result: (res.result as any).buckets as CloudflareR2ObjectStorage[],
+        success: true,
+        messages: [],
+        errors: []
+      };
+    } catch (e: unknown) {
+      this.handleError('getBuckets', e as Error);
+      return {
+        result: [],
+        success: false,
+        errors: [{ code: 500, message: (e as Error).message }],
+        messages: [(e as Error).message || 'An error occurred while fetching R2 Object Storages']
+      };
+    }
   }
+
+  async getBucket(bucket: string): Promise<CloudflareResponse<CloudflareR2ObjectStorage>> {
+    const { accountId } = await this.getClient();
+    try {
+      const res = await this.apiRequest('GET', `/accounts/${accountId}/r2/buckets/${bucket}`);
+      return {
+        result: res.result as CloudflareR2ObjectStorage,
+        success: true,
+        messages: [],
+        errors: []
+      };
+    } catch (e: unknown) {
+      this.handleError('getBucket', e as Error);
+      return {
+        result: {} as CloudflareR2ObjectStorage,
+        success: false,
+        errors: [{ code: 500, message: (e as Error).message }],
+        messages: [(e as Error).message || 'An error occurred while fetching R2 Object Storage']
+      };
+    }
+  }
+
+  async createBucket(bucket: string) {
+    const { accountId } = await this.getClient();
+    return this.apiRequest('POST', `/accounts/${accountId}/r2/buckets`, { name: bucket, storageClass: 'Standard' });
+  }
+
+  async deleteBucket(bucket: string) {
+    const { accountId } = await this.getClient();
+    return this.apiRequest('DELETE', `/accounts/${accountId}/r2/buckets/${bucket}`);
+  }
+
+  async getBucketCustomDomains(bucket: string): Promise<CloudflareResponse<CloudflareR2BucketDomain[]>> {
+    const { accountId } = await this.getClient();
+    try {
+      const res = await this.apiRequest('GET', `/accounts/${accountId}/r2/buckets/${bucket}/domains/custom`);
+      return {
+        result: (res.result as any).domains.map(
+          (domain): CloudflareR2BucketDomain => ({
+            domain: domain.domain,
+            enabled: !!domain.enabled,
+            id: domain.zoneId,
+            status: {
+              ssl: domain.status.ssl,
+              ownership: domain.status.ownership
+            }
+          })
+        ),
+        success: true,
+        messages: [],
+        errors: []
+      };
+    } catch (e: unknown) {
+      this.handleError('getBucketCustomDomain', e as Error);
+      return {
+        result: [],
+        success: false,
+        errors: [{ code: 500, message: (e as Error).message }],
+        messages: [(e as Error).message || 'An error occurred while fetching R2 Bucket Domain']
+      };
+    }
+  }
+
+  async getBucketDevDomain(bucket: string): Promise<CloudflareResponse<CloudflareR2BucketDomain>> {
+    const { accountId } = await this.getClient();
+    try {
+      const res = await this.apiRequest('GET', `/accounts/${accountId}/r2/buckets/${bucket}/domains/custom`);
+      const data = res.result as any;
+      return {
+        result: {
+          domain: data.domain,
+          id: data.bucketId,
+          enabled: !!data.enabled
+        },
+        success: true,
+        messages: [],
+        errors: []
+      };
+    } catch (e: unknown) {
+      this.handleError('getBucketCustomDomain', e as Error);
+      return {
+        result: {} as CloudflareR2BucketDomain,
+        success: false,
+        errors: [{ code: 500, message: (e as Error).message }],
+        messages: [(e as Error).message || 'An error occurred while fetching R2 Bucket Domain']
+      };
+    }
+  }
+
+  async getR2Objects(bucket: string): Promise<CloudflareResponse<CloudflareR2Object[]>> {
+    const { accountId } = await this.getClient();
+    try {
+      const res = await this.apiRequest('GET', `/accounts/${accountId}/r2/buckets/${bucket}/objects`);
+      return {
+        result: (res.result as any[]).map(
+          (object): CloudflareR2Object => ({
+            key: object.key,
+            etag: object.etag,
+            http_metadata: object.http_metadata,
+            last_modified: object.last_modified,
+            size: object.size,
+            storage_class: object.storage_class
+          })
+        ),
+        success: true,
+        messages: [],
+        errors: []
+      };
+    } catch (e: unknown) {
+      this.handleError('getR2Objects', e as Error);
+      return {
+        result: [],
+        success: false,
+        errors: [{ code: 500, message: (e as Error).message }],
+        messages: [(e as Error).message || 'An error occurred while fetching R2 Objects']
+      };
+    }
+  }
+
+  async deleteR2Object(bucket: string, objectKey: string): Promise<CloudflareResponse<null>> {
+    const { accountId } = await this.getClient();
+    try {
+      return await this.apiRequest('DELETE', `/accounts/${accountId}/r2/buckets/${bucket}/objects/${encodeURIComponent(objectKey)}`);
+    } catch (e: unknown) {
+      this.handleError('deleteR2Object', e as Error);
+      return {
+        result: null,
+        success: false,
+        errors: [{ code: 500, message: (e as Error).message }],
+        messages: [(e as Error).message || 'An error occurred while deleting R2 Object']
+      };
+    }
+  }
+
+  async createR2Object(bucket: string, objectKey: string, data: Buffer | ReadableStream | Blob): Promise<CloudflareResponse<CloudflareR2Object>> {
+    const { accountId } = await this.getClient();
+    try {
+      const res = await this.apiRequest('PUT', `/accounts/${accountId}/r2/buckets/${bucket}/objects/${objectKey}`, data);
+      const r2Object = res.result as any;
+      return {
+        result: {
+          key: objectKey,
+          etag: r2Object?.etag || '',
+          http_metadata: r2Object?.http_metadata || {},
+          last_modified: r2Object?.last_modified || '',
+          size: r2Object?.size || 0,
+          storage_class: r2Object?.storage_class || ''
+        },
+        success: true,
+        messages: [],
+        errors: []
+      };
+    } catch (e: unknown) {
+      this.handleError('createR2Object', e as Error);
+      return {
+        result: {} as CloudflareR2Object,
+        success: false,
+        errors: [{ code: 500, message: (e as Error).message }],
+        messages: [(e as Error).message || 'An error occurred while creating R2 Object']
+      };
+    }
+  }
+
+  async getR2Object(bucket: string, objectKey: string): Promise<any> {
+    const { headers, accountId } = await this.getClient();
+    try {
+      const url = `${this.BASE_URL}/accounts/${accountId}/r2/buckets/${bucket}/objects/${objectKey}`;
+      const res = await axios.get(url, { headers: { ...headers }, responseType: 'arraybuffer' });
+      const buffer = Buffer.from(res.data);
+      return buffer;
+    } catch (e: unknown) {
+      this.handleError('getR2Object', e as Error);
+      return null;
+    }
+  }
+
+  //#endregion
 }

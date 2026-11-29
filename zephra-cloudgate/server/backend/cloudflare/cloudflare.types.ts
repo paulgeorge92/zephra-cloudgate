@@ -383,9 +383,10 @@ export interface CloudflareIngressRule {
 export interface CloudflareMember {
   id: string;
   email?: string;
-  roles: { id: string; name: string }[];
+  roles?: { id: string; name: string }[];
+  policies?: { permission_groups?: { id: string; name?: string }[] }[];
   status: string;
-  user: {
+  user?: {
     id: string;
     email: string;
     first_name?: string;
@@ -471,6 +472,36 @@ export interface CloudflareOriginRequest {
   tlsTimeout?: number;
 }
 
+export interface CloudflareR2BucketDomain {
+  domain: string;
+  status?: {
+    ssl: string;
+    ownership: string;
+  };
+  id: string;
+  enabled: boolean;
+  zoneName?:string;
+  minTLS?: string;
+}
+export interface CloudflareR2ObjectStorage {
+  name: string;
+  creation_date: string;
+  location?:string;
+  storage_class?: string;
+  jurisdiction?: string;
+}
+
+export interface CloudflareR2Object {
+  key: string;
+  etag: string;
+  last_modified: string;
+  size: number;
+  http_metadata: {
+    contentType: string;
+  };
+  storage_class?: string;
+  custom_metadata?: Record<string, string>;
+}
 export interface CloudflareResponse<T> {
   result: T;
   success: boolean;
@@ -650,19 +681,4 @@ export interface CloudflareGatewayRule {
   created_at?: string;
   updated_at?: string;
   deleted_at?: string;
-}
-
-export interface CloudflareVerificationResult {
-  token: {
-    success: boolean;
-    message: string;
-  };
-  account: {
-    success: boolean;
-    message: string;
-  };
-  apikey: {
-    success: boolean;
-    message: string;
-  };
 }

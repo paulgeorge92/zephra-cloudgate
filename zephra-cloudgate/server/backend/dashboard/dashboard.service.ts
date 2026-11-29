@@ -7,6 +7,7 @@ import * as fs from 'fs/promises';
 import * as si from 'systeminformation';
 import { getDiskInfo } from 'node-disk-info';
 import { IPAPIJsonResponse, WeatherAPIResponse } from './dashboard.types';
+import { executePowerShellCommand } from '../utils/powershell';
 
 @Injectable()
 export class DashboardService {
@@ -302,13 +303,21 @@ export class DashboardService {
           return description;
       }
     };
-
+    let disks: any = undefined;
     if (os.platform() === 'win32') {
-      return this.getWindowsStorageStats();
-    }
+      const disksInfo = await executePowerShellCommand('Get-CimInstance Win32_LogicalDisk | ConvertTo-Json');
+      return Array.isArray(disksInfo) ? disksInfo.filter(d=>d.Size > 0).map((disk):DiskStats=>({
+        label: disk.VolumeName || disk.DeviceID,
+        used: ((disk.Size - disk.FreeSpace) / (1024 * 1024 * 1024)).toFixed(1),
+        total: (disk.Size / (1024 * 1024 * 1024)).toFixed(1),
+        usedPercent: ((disk.Size - disk.FreeSpace) / disk.Size) * 100,
+        description: disk.Description
+      })) : [];
 
-    const disks = await getDiskInfo();
-    return disks
+      
+    } else {
+      disks = await getDiskInfo();
+      return disks
       .filter((d) => {
         const totalGB = d.blocks / (1024 * 1024 * 1024);
         return totalGB >= 1;
@@ -325,26 +334,9 @@ export class DashboardService {
           description: getDiskType(d.filesystem || '')
         };
       });
-  }
+    }
 
-  private async getWindowsStorageStats(): Promise<DiskStats[]> {
-    const driveRoot = process.env.SYSTEMDRIVE ? `${process.env.SYSTEMDRIVE}\\` : 'C:\\';
-    const stats = await fs.statfs(driveRoot);
-    const total = Number(stats.blocks) * Number(stats.bsize);
-    const free = Number(stats.bavail) * Number(stats.bsize);
-    const used = total - free;
-    const totalGB = total / (1024 * 1024 * 1024);
-    const usedGB = used / (1024 * 1024 * 1024);
-
-    return [
-      {
-        label: driveRoot,
-        used: usedGB.toFixed(1),
-        total: totalGB.toFixed(1),
-        usedPercent: parseFloat(((usedGB / totalGB) * 100).toFixed(1)),
-        description: 'Internal Storage'
-      }
-    ];
+    
   }
 
   async getLocationFromIP() {

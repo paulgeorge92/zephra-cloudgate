@@ -1,6 +1,7 @@
 import axios from 'axios';
-import { User, Application, DashboardSummary, SystemStats, WeatherStats, Tunnel, TunnelDetail, Device, FirewallPolicy, SetupStatus, ServerProfile, SetupAdminData, CloudflareConfigData, SmtpConfigData, CreateApplicationData, CreateUserData, UpdateUserData, IngressRule, AuthResponse, RequestResponse, AccessApp, DevicePostureRule, FirewallContentCategory, ReusableList, DiskStats, SetupVerificationResult } from '@shared/types';
+import { User, Application, DashboardSummary, SystemStats, WeatherStats, Tunnel, TunnelDetail, Device, FirewallPolicy, SetupStatus, ServerProfile, SetupAdminData, CloudflareConfigData, SmtpConfigData, CreateApplicationData, CreateUserData, UpdateUserData, IngressRule, AuthResponse, RequestResponse, AccessApp, DevicePostureRule, FirewallContentCategory, ReusableList, DiskStats, SetupVerificationResult, R2Object, R2Bucket, R2BucketURL } from '@shared/types';
 import {CloudflareAccessApplication} from '@cloudflare'
+import type { UpdateAdminProfileData, UpdateAdminProfileResult } from '@shared/types';
 const api = axios.create({
   headers: { 'Content-Type': 'application/json' }
 });
@@ -29,7 +30,7 @@ if (typeof window !== 'undefined') {
     },
     (err) => {
       // Handle the standardized error format from the Exception Filter
-      if (err.response?.status === 401) {
+      if (err.response?.status === 401 && err.config?.url !== '/api/v1/auth/login') {
         localStorage.removeItem('auth_token');
         window.location.href = '/';
       }
@@ -44,7 +45,10 @@ export default api;
 //#region Auth API requests
 export const login = (email: string, password: string) => api.post<RequestResponse<AuthResponse>>('/api/v1/auth/login', { email, password });
 export const setupAdmin = (data: SetupAdminData) => api.post<RequestResponse<AuthResponse>>('/api/v1/auth/setup', data);
-export const getMe = () => api.get<RequestResponse<User>>('/api/v1/auth/me');
+export const getMe = (allowUnauthorized = false) => api.get<RequestResponse<User>>('/api/v1/auth/me',
+  allowUnauthorized ? { validateStatus: (status) => status === 200 || status === 401 } : undefined);
+export const updateAdminProfile = (data: UpdateAdminProfileData) =>
+  api.patch<RequestResponse<UpdateAdminProfileResult>>('/api/v1/auth/me', data);
 //#endregion
 
 //#region Setup API requests
@@ -64,7 +68,7 @@ export const uploadLogo = (file: File) => {
     headers: { 'Content-Type': 'multipart/form-data' }
   });
 };
-export const completeSetup = () => api.post<RequestResponse<void>>('/api/v1/setup/complete');
+export const completeSetup = () => api.post<RequestResponse<SetupVerificationResult>>('/api/v1/setup/complete');
 //#endregion
 
 //#region Dashboard API requests
@@ -75,6 +79,12 @@ export const getWeather = (lat?: number, lon?: number) => {
   const query = lat !== undefined && lon !== undefined ? `?lat=${lat}&lon=${lon}` : '';
   return api.get<RequestResponse<WeatherStats>>(`/api/v1/dashboard/weather${query}`);
 };
+
+// Notifications API
+export const getUnreadNotifications = () => api.get<RequestResponse<any[]>>('/api/v1/notifications/unread');
+export const markNotificationRead = (id: string) => api.post<RequestResponse<void>>('/api/v1/notifications/mark-read', { id });
+export const createNotification = (data: { title: string; message: string; type?: string; userId?: string; metadata?: any }) => api.post<RequestResponse<any>>('/api/v1/notifications', data);
+
 //#endregion
 
 //#region Local Applications API requests
@@ -151,5 +161,17 @@ export const createCfAccessApp = (data: any) => api.post<void>('/api/v1/cloudfla
 export const getDomains = () => api.get<RequestResponse<any[]>>('/api/v1/domains');
 export const getCfAccessGroups = () => api.get<RequestResponse<any[]>>('/api/v1/cloudflare/access/groups');
 export const createDns = (zoneId: string, data: any) => api.post<void>('/api/v1/dns', { zoneId, data });
-export const importCloudflareData = () => api.post<{ result: { users: any; applications: any }; logs: string[]; success: boolean }>('/api/v1/cloudflare/import');
+export const importCloudflareData = () => api.post<RequestResponse<{result: { users: number; applications: number }; logs: string[]}>>('/api/v1/cloudflare/import');
+//#endregion
+
+//#region R2 Storage API requests
+export const getR2Buckets = () => api.get<RequestResponse<R2Bucket[]>>('/api/v1/r2');
+export const getR2Bucket = (name: string) => api.get<RequestResponse<R2Bucket>>(`/api/v1/r2/${encodeURIComponent(name)}`);
+export const createR2Bucket = (name: string) => api.post<RequestResponse<R2Bucket>>(`/api/v1/r2/${encodeURIComponent(name)}`);
+export const deleteR2Bucket = (name: string) => api.delete<RequestResponse<void>>(`/api/v1/r2/${encodeURIComponent(name)}`);
+export const getR2BucketDomain = (name: string) => api.get<RequestResponse<R2BucketURL>>(`/api/v1/r2/${encodeURIComponent(name)}/domain`);
+export const getR2BucketObjects = (name: string) => api.get<RequestResponse<R2Object[]>>(`/api/v1/r2/${encodeURIComponent(name)}/objects`);
+export const createR2Object = (bucket: string, key: string, body: Uint8Array, contentType: string = 'application/octet-stream') => api.post<RequestResponse<R2Object>>(`/api/v1/r2/${encodeURIComponent(bucket)}/objects/${encodeURIComponent(key)}`, body, {headers: { 'Content-Type': contentType }});
+export const previewR2Object = (bucket: string, key: string, contentType: string) => api.get<Blob>(`/api/v1/r2/${encodeURIComponent(bucket)}/objects/${encodeURIComponent(key)}`, {headers: { Accept: contentType, 'Content-Type': contentType }, responseType: 'blob'});
+export const deleteR2Object = (bucket: string, key: string) => api.delete<RequestResponse<void>>(`/api/v1/r2/${encodeURIComponent(bucket)}/objects/${encodeURIComponent(key)}`);
 //#endregion

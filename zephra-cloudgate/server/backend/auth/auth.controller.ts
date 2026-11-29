@@ -4,14 +4,14 @@ import {
   Body,
   HttpCode,
   HttpStatus,
-  UnauthorizedException,
   Get,
   Request,
+  Patch,
   UseGuards,
 } from '@nestjs/common';
 import { AuthService } from './auth.service';
 import { JwtAuthGuard } from './jwt-auth.guard';
-import { LoginData, RequestResponse, SetupAdminData, User, AuthResponse } from '../shared/types';
+import { LoginData, RequestResponse, SetupAdminData, User, AuthResponse, UpdateAdminProfileData, UpdateAdminProfileResult } from '../shared/types';
 
 @Controller('auth')
 export class AuthController {
@@ -20,11 +20,7 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   @Post('login')
   async login(@Body() body: LoginData): Promise<RequestResponse<AuthResponse>> {
-    const user = await this.authService.validateUser(body.email, body.password);
-    if (!user) {
-      throw new UnauthorizedException('Invalid credentials');
-    }
-    const result = await this.authService.login(user);
+    const result = await this.authService.login(body?.email, body?.password);
     return { success: true, result: result };
   }
 
@@ -38,5 +34,15 @@ export class AuthController {
   @Get('me')
   getProfile(@Request() req: { user: User }): RequestResponse<User> {
     return { success: true, result: req.user };
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Patch('me')
+  async updateProfile(
+    @Request() req: { user: User },
+    @Body() body: UpdateAdminProfileData,
+  ): Promise<RequestResponse<UpdateAdminProfileResult>> {
+    const result = await this.authService.updateAdminProfile(req.user.id, body);
+    return { success: true, result };
   }
 }

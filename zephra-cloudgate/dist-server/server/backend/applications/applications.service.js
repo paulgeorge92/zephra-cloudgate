@@ -119,7 +119,7 @@ let ApplicationsService = class ApplicationsService {
             destinationType: app.destinationType,
             destinationUrl: app.destinationUrl,
             exposureType: app.exposureType,
-            tunnelId: app.tunnelId ?? undefined,
+            tunnelIds: app.tunnelId ? JSON.parse(app.tunnelId || '[]') : '[]',
             health,
             createdAt: app.createdAt.toISOString(),
             updatedAt: app.updatedAt.toISOString()
@@ -153,7 +153,7 @@ let ApplicationsService = class ApplicationsService {
             // 2. Create Access App if WARP or Public with Access
             const appConfig = {
                 name: rest.name,
-                type: 'self_hosted',
+                type: rest.exposureType == types_1.ApplicationExposureTypeEnum.PUBLIC ? 'bookmark' : 'self_hosted',
                 destinations: [],
                 allow_iframe: false,
                 app_launcher_visible: true,

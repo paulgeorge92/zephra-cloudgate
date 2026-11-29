@@ -2,8 +2,8 @@
  * Shared data models and interfaces for Zephra CloudGate
  */
 
-export type UserRole = 'ADMIN' | 'MEMBER' | 'GUEST';
 
+export type UserRole = 'ADMIN' | 'MEMBER' | 'GUEST' | 'CLOUDFLARE ADMIN';
 
 export enum ApplicationExposureTypeEnum {
   PUBLIC = 'PUBLIC',
@@ -93,6 +93,7 @@ export interface Application extends CreateApplicationData {
   createdAt: string;
   updatedAt: string;
   health: HealthStatus;
+  tunnelIds?: string[];
 }
 
 export interface ApplicationPolicy {
@@ -105,6 +106,17 @@ export interface AuthResponse {
   user: User;
 }
 
+export interface UpdateAdminProfileData {
+  email?: string;
+  password?: string;
+  currentPassword: string;
+}
+
+export interface UpdateAdminProfileResult {
+  user: User;
+  signInRequired: boolean;
+}
+
 export interface CloudflareConfigData {
   accountId: string;
   email: string;
@@ -114,22 +126,9 @@ export interface CloudflareConfigData {
 }
 
 export interface SetupVerificationResult {
-  token: {
-    success: boolean;
-    message: string;
-  };
-  account: {
-    success: boolean;
-    message: string;
-  };
-  apikey: {
-    success: boolean;
-    message: string;
-  };
-  smtp: {
-    success: boolean;
-    message: string;
-  };
+  credentials: { success: boolean; message: string };
+  account: { success: boolean; message: string };
+  accountName?: string;
 }
 
 export interface CreateApplicationData {
@@ -148,7 +147,6 @@ export interface CreateUserData {
   email: string;
   name: string;
   role: UserRole;
-  password?: string;
 }
 
 export interface CpuStats {
@@ -374,6 +372,27 @@ export interface NetworkStats {
   };
 }
 
+export interface R2Bucket {
+  name: string;
+  creation_date: string;
+  storage_class?: string;
+  location?: string;
+}
+
+export interface R2BucketURL {
+  domain: string;
+  isDevURL: boolean;
+}
+
+export interface R2Object{
+  key: string;
+  name: string;
+  size: number;
+  last_modified: string;
+  contentType: string;
+  custom_metadata?: Record<string, string>;
+}
+
 export interface RequestResponse<T> {
   result?: T | null;
   success: boolean;
@@ -412,6 +431,7 @@ export interface SetupAdminData {
 
 export interface SetupStatus {
   setupComplete: boolean;
+  adminExists: boolean;
 }
 
 export interface SmtpConfigData {
@@ -464,9 +484,7 @@ export interface TunnelStatus {
   connections: any[];
 }
 
-export interface UpdateUserData extends Partial<CreateUserData> {
-  currentPassword?: string;
-}
+export type UpdateUserData = Partial<CreateUserData>;
 
 export interface User {
   id: string;
@@ -476,6 +494,17 @@ export interface User {
   cloudflareId?: string | null;
   createdAt?: string;
   updatedAt?: string;
+}
+
+export interface Notification {
+  id: string;
+  title: string;
+  message: string;
+  type?: string;
+  userId?: string | null;
+  read: boolean;
+  metadata?: any;
+  createdAt: string;
 }
 
 export interface WeatherStats {

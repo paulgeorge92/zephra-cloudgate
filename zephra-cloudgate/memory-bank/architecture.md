@@ -1,0 +1,150 @@
+# Zephra CloudGate architecture
+
+> Current implementation snapshot: 2026-11-28. This document describes the checked-out working tree, including uncommitted source. Generated `.next/` and `dist-server/` output is not authoritative.
+
+## 1. System purpose and boundaries
+
+Zephra CloudGate is a self-hosted administration application for Cloudflare Zero Trust and a small home/server environment. It combines a browser UI, a local management API, SQLite application state, host telemetry, and Cloudflare's v4 API in one Node.js deployment.
+
+Cloudflare is the source of truth for tunnels, tunnel routes/configuration, DNS zones and records, Access applications and policies, Gateway rules and lists, devices/posture, account members, traffic logs, and R2. SQLite is authoritative for local users, local application projections, configuration/secrets, imported traffic logs, import history, and notifications.
+
+## 2. Technology stack
+
+| Layer | Technology | Current role |
+| --- | --- | --- |
+| Web framework | Next.js 16 App Router, React 19, TypeScript 5 | Routes, client-rendered management screens, two Next route handlers |
+| UI | Tailwind CSS 4, Base UI, shadcn configuration, Lucide icons | Dark glass-panel design system and accessible primitives |
+| API framework | NestJS 11 on Express 5 | Controllers, guards, services, feature modules |
+| Unified host | Custom Express/HTTP server | Serves `/uploads`, mounts Nest at `/api`, sends everything else to Next |
+| Persistence | Prisma 7, `@prisma/adapter-better-sqlite3`, SQLite | Local state and imported logs |
+| Authentication | Passport JWT, `@nestjs/jwt`, bcrypt | Seven-day bearer tokens and password hashes |
+| External I/O | Axios | Browser-to-local API and server-to-Cloudflare/health/weather/IP APIs |
+| Host telemetry | Node `os`, `systeminformation`, `node-disk-info`, OS commands/files | CPU, memory, network, disk, uptime |
+| Tooling | ESLint 9, Node watch + ts-node, TypeScript compiler | Development, linting, frontend/backend production builds |
+| Packaging | Docker, Compose, custom release bundler | Container and portable directory bundle |
+
+Node 22 is the container baseline. The generated release scripts currently state Node 18+, but Node 22 is the safest supported production target because that is what the Docker image and current dependency set use.
+
+## 3. Runtime topology
+
+```text
+Browser
+  |
+  | Next pages and client components
+  v
+src/lib/api.ts (Axios, localStorage JWT)
+  |
+  | same-origin /api/v1/*
+  v
+server/index.ts (one HTTP port)
+  +-- /uploads/* ------> static UPLOADS_DIR
+  +-- /api/* ----------> NestJS Express adapter
+  |                       +-- JwtAuthGuard
+  |                       +-- controller -> service
+  |                       +-- Prisma SQLite
+  |                       +-- Cloudflare v4 / weather / IP APIs
+  +-- all other paths --> Next.js request handler
+```
+
+`server/index.ts` is the production and normal development entry point. It loads `.env` from the current directory and its parent, prepares Next, creates Nest with an Express adapter, sets Nest's prefix to `v1`, mounts that adapter at `/api`, and listens on one port. Therefore Nest controllers are exposed at `/api/v1/...`.
+
+`server/backend/main.ts` is a legacy standalone bootstrap for a separate backend port (`BACKEND_PORT`, default `5000`). It is excluded from `tsconfig.server.json` and is not part of the normal build or deployment architecture.
+
+## 4. Repository structure
+
+| Path | Responsibility |
+| --- | --- |
+| `src/app/` | Next App Router pages, root layout, CSS, and Next-only route handlers |
+| `src/components/` | Layout, setup/auth, feature, chart, and reusable UI components |
+| `src/lib/api.ts` | Sole intended browser-to-Nest API boundary |
+| `src/lib/wirefilter.util.ts` | Gateway expression parsing, serialization, selectors, and labels |
+| `src/lib/firewall-config.json` | UI metadata for Gateway fields, operators, actions, and field types |
+| `server/index.ts` | Single-port production/custom server |
+| `server/backend/app.module.ts` | Nest module composition root |
+| `server/backend/<feature>/` | Feature controller, service, and module |
+| `server/backend/cloudflare/` | Cloudflare types and the central v4 API adapter |
+| `server/backend/shared/types.ts` | Shared browser/server contract types and response envelope |
+| `server/backend/utils/` | AES-GCM secret encryption and JSON-returning PowerShell execution |
+| `prisma/` | Prisma schema and committed migrations |
+| `scripts/` | Development watcher, SQLite initializer, release bundler |
+| `public/` | Static public assets |
+| `data/`, `uploads/` | Runtime state; never source or release history |
+| `.next/`, `dist-server/` | Generated frontend/server output; never edit manually |
+
+Aliases are configured as `@/* -> src/*`, `@shared/* -> server/backend/shared/*`, and `@cloudflare -> server/backend/cloudflare/cloudflare.types.ts`. The backend compiler separately maps `src/*` to `server/backend/*` for existing server imports.
+
+## 5. Frontend architecture
+
+Most pages are client components. `AppLayout` is the management-shell auth gate: it requires `auth_token`, calls `/auth/me`, loads the public server profile, and redirects failures to `/`. `Sidebar` provides the feature navigation and logout by removing the token.
+
+The entry route `/` calls public setup status. An incomplete setup renders the eight-step `SetupWizard`; a complete setup renders `LoginPage`. `/login` is a compatibility login route that redirects authenticated users to `/dashboard`.
+
+`src/lib/api.ts` centralizes all Axios calls. Its request interceptor attaches the bearer token. Its response interceptor preserves the `RequestResponse<T>` object in `response.data`; paginated responses additionally retain `result_info`. A 401 removes the token and navigates to `/`.
+
+The frontend uses local component state and `useEffect`; there is no global state manager, server-action layer, or query cache. Pages explicitly reload data after mutations. Destructive actions generally use the shared modal, though error handling is inconsistent and some flows only log to the console.
+
+## 6. Backend architecture
+
+The Nest composition root imports global configuration and Prisma plus these active feature modules:
+
+| Module | Local persistence | External/system responsibility |
+| --- | --- | --- |
+| `auth` | Reads and updates singleton `LocalAdmin` | Credential verification, JWT issuance, and session revocation |
+| `setup` | `Configuration`, database reset | Cloudflare verification, branding, SMTP placeholder, logo upload |
+| `dashboard` | Counts `Application`/`User` | Host metrics, Cloudflare counts, IP geolocation, Open-Meteo weather |
+| `applications` | CRUD/projected `Application` | DNS, tunnel ingress, Access app orchestration, destination health |
+| `tunnels` | Reads local applications for counts | Tunnel CRUD/status/token/config/routes |
+| `users` | CRUD `User` | Best-effort Cloudflare account-member synchronization |
+| `cloudflare` | Reads configuration; imports users/apps | Central Cloudflare API adapter and import endpoint |
+| `devices` | None | Device and posture reads |
+| `policies` | None | Access policy reads/create-through-cloudflare/delete and app lookup |
+| `lists` | None | Gateway list CRUD |
+| `domains` / `dns` | None | Zone reads and DNS mutation |
+| `firewall` | None | Gateway rule CRUD and UI metadata |
+| `logs` | None | Live Gateway analytics proxy |
+| `cron` | Log tables/history/notifications | Scheduled 24-hour traffic-log import |
+| `r2` | None | R2 bucket/object/domain proxy |
+| `notifications` | `Notification` | Unread list, create, mark read |
+
+Controllers should remain thin: parse HTTP inputs, call a service, return the shared envelope. Services own orchestration and adapters own external request details. All management controllers are protected at class level by `JwtAuthGuard`. Auth login/setup and setup status/server profile are intentionally public; setup mutation/config-read endpoints are guarded.
+
+`HttpExceptionFilter` emits `{ success: false, response: null, message }`. Successful controllers normally emit `{ success: true, result, result_info? }`. There are several nested-envelope inconsistencies in the current code, especially Cloudflare, logs, DNS, list creation, and R2 paths; new work should normalize rather than copy them.
+
+## 7. Cloudflare integration
+
+`CloudflareService` is the integration hub. It reads encrypted global API key plus email and account ID from `Configuration`, builds `X-Auth-Key`/`X-Auth-Email` headers, and sends requests to `https://api.cloudflare.com/client/v4`. Although an API token is stored and verified during setup, normal adapter calls currently use the global API key, not the token.
+
+The adapter covers account members/roles, Cloudflare Tunnels, private network routes, zones/DNS, Access applications/policies/groups, devices/posture, Gateway lists/rules/metadata, Gateway analytics logs, data import, and R2 endpoints. It also migrates an old `config.json` when no database configuration exists.
+
+Application creation is a multi-system, non-transactional saga: create DNS records, alter tunnel ingress, create an Access app, then insert a local application. The catch path attempts compensating DNS, ingress, and Access deletion. Application update only changes SQLite; deletion currently only deletes SQLite and has a TODO for remote cleanup.
+
+## 8. Background processing
+
+`CronService` implements a small five-field cron matcher with `setTimeout`; it does not use `@nestjs/schedule`. At module initialization it schedules the Cloudflare 24-hour log import using `CRON_CLOUDFLARE_24HR_LOGS`, default `36 16 * * *`, in the server process's local timezone.
+
+Each run creates `LogImportHistory`, fetches all paginated DNS/L4/HTTP activity, serializes array/object fields, bulk-inserts the three log tables, marks success/failure, and creates a notification. Duplicate remote IDs can make `createMany` fail because the schema has unique log identifiers and no skip/upsert strategy is used.
+
+An additional `server/backend/import/` feature contains manual range/data-import logic, but it is not imported by `AppModule`; its current absolute imports and `Console` injection also require correction before activation.
+
+## 9. Security architecture
+
+- JWTs are signed with `JWT_SECRET` and expire in seven days. A hard-coded development fallback exists and must never be relied on in production.
+- The browser stores the bearer token in `localStorage`; this is simple but exposes the token to successful XSS. There is no refresh-token or revocation mechanism.
+- Passwords use bcrypt with cost 10.
+- Cloudflare global key/API token and SMTP password are encrypted with AES-256-GCM. `ENCRYPTION_KEY` is read at module load and must be exactly 32 bytes; changing it makes stored secrets unreadable.
+- Setup reset is destructive: it disables foreign keys and deletes all rows from every non-system SQLite table.
+- Logo upload currently has no documented MIME/size validation and writes to hard-coded `./uploads`, while serving uses `UPLOADS_DIR`.
+- `executePowerShellCommand` runs trusted raw commands with execution-policy bypass and expects exactly one JSON value. Never expose user-composed command text to it.
+- Application health checks are server-side requests to stored destinations. Treat destination input as an SSRF boundary and validate allowed networks/protocols before expanding this behavior.
+
+## 10. Current architectural gaps
+
+- `db:init` initializes `LocalAdmin`, `User`, `Application`, and `Configuration`. Traffic logs and import history require the full migration chain, and `Notification` still needs its own migration.
+- No formal Prisma relations exist. IDs connecting applications to Cloudflare resources and notification users are plain strings.
+- `Configuration.name` is not unique at the database level; services deduplicate rows in application code.
+- The logs page displays hard-coded example events and does not consume the live or persisted log data.
+- R2 is implemented as Cloudflare v4 HTTP paths through the same adapter; verify endpoint support and binary-body handling before production reliance.
+- Test coverage is effectively one scaffold controller test and no configured `test` script.
+- `server/backend/main.ts`, `src/app/api/config`, and `src/app/api/application-health` overlap older architecture and are not the normal typed API path.
+- The working tree contains active uncommitted features. Future work must inspect diffs before changing overlapping files.
+
