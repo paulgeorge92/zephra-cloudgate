@@ -33,6 +33,10 @@ npm run dev
 
 `npm run dev` first runs `scripts/init-sqlite.js`, then starts `server/index.ts` under Node watch with `ts-node/register/transpile-only`. The watcher observes `server/`; Next handles frontend development behavior within the custom server. Default URL is `http://localhost:3000`.
 
+Set `DATABASE_URL` in the shell, the app directory's `.env`, or the parent directory's `.env`. The launcher checks those locations in that order and defaults to `file:./data/data.db`. Both the initializer and the app receive the same value.
+
+If startup reports a `NODE_MODULE_VERSION` mismatch for `better-sqlite3`, use the terminal with the same Node.js version as the dev launcher and run `npm --prefix node_modules/better-sqlite3 run install`. This runs only the SQLite addon's install script. Run `npm run dev` again once it finishes. Keep separate dependency installations if you regularly use different Node.js major versions.
+
 Important: the initializer is currently incomplete for log/history/notification tables. Use a disposable database and apply the full Prisma schema/migrations when exercising those features.
 
 ## 4. Validation pipeline
@@ -64,6 +68,8 @@ For database changes, create a disposable SQLite database, apply committed migra
 The current Prisma schema includes `Notification`, which has no committed migration. `db:init` provisions the core application and identity tables. It omits traffic log, job history, and notification tables.
 
 For the admin identity upgrade, stop the app and back up SQLite first. Use `prisma migrate deploy` on a Prisma-managed database, or `npm run db:init` on a legacy database without Prisma migration history. The identity migration preserves the admin ID and password hash and moves linked Cloudflare membership into the directory. Conflicting legacy identities abort the migration so they can be reconciled before retrying. Sign in after upgrade because previous JWTs lack the new session version.
+
+If `npm run dev` reports that the database is managed by Prisma, run `npx prisma migrate deploy` from the app directory with the same `DATABASE_URL` the app uses, then restart. On Windows, a file URL such as `file:C:/path/to/data/data.db` makes the target explicit.
 
 A correct release workflow should be one of:
 

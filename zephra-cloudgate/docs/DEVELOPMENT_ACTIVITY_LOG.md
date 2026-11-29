@@ -90,3 +90,18 @@ This is an append-only operational record for meaningful repository work. It com
 - Implemented ONB-07, ONB-11, and USR-05. Settings verifies the current password for account edits. Password changes revoke issued sessions, JWTs expire after seven days, and concurrent bootstrap permits one administrator.
 - Added a SQLite migration that preserves the administrator ID and credential hash and separates Cloudflare directory membership. Imports match provider member IDs before normalized email and prune linked members only after a complete snapshot.
 - Validation passed for 12 regression tests, the production frontend build, backend TypeScript checking, and repeated initialization of a disposable SQLite database. SQLite migration SQL and the Nest API passed against disposable databases. Prisma CLI migration deployment returned an empty schema-engine error. Repository lint reports 15 existing errors. Browser and live-provider flows were outside the executed checks.
+
+## 2026-11-29 — Windows dev startup with Node 24
+
+- Reinstalled the local `better-sqlite3` native addon for Node 24.22.1, ABI 137. The previous addon was built for ABI 127. npm 12 skipped its lifecycle script during a plain rebuild, so the SQLite package's install script was invoked directly.
+- Verified an in-memory SQLite query, `npm run dev` startup on a disposable database, HTTP 200 from the setup status endpoint, and all 12 regression tests on Node 24. Recorded the targeted reinstall command in the release notes.
+
+## 2026-11-29 — Upgrade the existing Prisma-managed dev database
+
+- Tested the pending administrator identity migration on a SQLite backup of the existing dev database. The Prisma CLI applied the migration and retained the administrator ID and password hash and the existing application, configuration, log, and notification row counts.
+- Made a separate pre-upgrade backup and applied the migration to the working database. Verified SQLite integrity, the applied migration record, and an HTTP 200 setup status response from `npm run dev` against the upgraded database. No application source changes were needed.
+
+## 2026-11-29 — Use one database target throughout dev startup
+
+- Loaded the app and parent `.env` before launching either subprocess, preserving shell precedence. Passed the same `DATABASE_URL` to SQLite initialization and the watched server. Added explicit subprocess launch errors and preserved nonzero startup exit statuses.
+- Added launcher regression coverage for default, parent, app, and shell database selection and initializer failure. The test and scoped lint passed. `npm run db:init` passed on a disposable database. An isolated `npm run dev` returned HTTP 200 using the database selected by `.env` and did not create a default database.

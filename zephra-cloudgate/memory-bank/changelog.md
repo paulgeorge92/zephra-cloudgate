@@ -6,6 +6,7 @@ This is the durable feature/change ledger requested for the memory bank. Dates r
 
 ### Fixed
 
+- Development startup uses the same database target for initialization and the server when `DATABASE_URL` is configured in `.env`.
 - An existing local admin can resume interrupted first-run setup without creating a second account.
 - Verification blocks setup completion until Cloudflare confirms the email and key and returns the requested account.
 - Setup verification shows the failing Cloudflare check, provider response details, or connection error.

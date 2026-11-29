@@ -11,6 +11,7 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Fixed
 
+- Use the same SQLite database for development initialization and the running server when `DATABASE_URL` is set in `.env`.
 - Resume interrupted first-run setup with the existing local administrator and continue to Cloudflare configuration.
 - Require Cloudflare to authenticate the email and Global API Key and return the matching account before first-run setup can complete.
 - Show Cloudflare verification error details and connection failures on the setup screen.

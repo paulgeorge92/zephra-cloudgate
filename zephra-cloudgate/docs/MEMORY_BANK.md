@@ -102,7 +102,7 @@ The utility captures stdout/stderr, rejects on process launch errors or non-zero
 
 ## Build, local run, and deployment
 
-- `npm run dev`: initializes SQLite and starts `server/index.ts` with Node watch plus `ts-node` transpile-only; Next runs through the custom server.
+- `npm run dev`: resolves `DATABASE_URL` from the shell, app `.env`, parent `.env`, or default in that order. The initializer and the `server/index.ts` watcher receive the same database URL. Next runs through the custom server.
 - `npm run build`: Prisma client generation, Next production build, then `tsc -p tsconfig.server.json` into `dist-server`.
 - `npm start`: runs `dist-server/server/index.js`.
 - `npm run db:init` initializes core tables and applies the identity migration for legacy databases without Prisma migration history. Use `prisma migrate deploy` for Prisma-managed databases. Traffic log, job history, and notification provisioning remains separate.
