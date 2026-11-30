@@ -103,7 +103,7 @@ When adding a test framework, separate service unit tests, controller/API integr
 ## 11. Documentation and change tracking
 
 - Check the [feature backlog](feature-backlog.md) before implementing requested functionality. Match by task ID or scope, and update the existing item if the request changes its scope. Add an unchecked item with a stable ID when no item covers the request.
-- Begin the requested implementation after recording the scope. Follow any explicit approval or backlog-only instructions and clarify material ambiguity before implementing. Update the item after verification and record evidence for completed work.
+- For a request to implement a backlog feature, explain the proposed implementation and wait for explicit approval before changing code or backlog status. For a partial feature, list the functionality that already exists and the pending functionality alongside the plan. Once approved, record the scope and start implementation. Follow backlog-only instructions and clarify material ambiguity before implementation. Update the item after verification and record evidence for completed work.
 - Update root `CHANGELOG.md` for user-facing or release-relevant changes.
 - Append a factual entry to `docs/DEVELOPMENT_ACTIVITY_LOG.md` for every meaningful development activity.
 - Update `docs/MEMORY_BANK.md` and relevant `memory-bank/*.md` when architecture, data, integrations, release procedures, design conventions, or known constraints change.

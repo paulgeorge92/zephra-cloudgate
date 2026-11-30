@@ -136,6 +136,12 @@ Application import uses matching DNS CNAMEs and exact public ingress rules in re
 
 `Application.nameManagedLocally` and `Application.logoManagedLocally` track which display fields CloudGate owns. Import seeds new projections with provider-managed fields and preserves fields the user later changes, including a null logo. The migration marks existing presentation as CloudGate-owned. When import consolidates duplicate projections, it preserves local presentation and retains a separate record when collapsing it would discard a conflicting local value.
 
+`UnpublishedTunnelHostname` stores exact hostnames removed or renamed through tunnel management and the time each was removed. Import omits those names from Access projections until a snapshot started after the removal verifies matching tunnel DNS and ingress.
+
+`Application.sharedPublicHostnames` records public hostnames adopted from existing tunnel routes. Add and Edit reject new assignments of a public hostname or origin host and port that another CloudGate record already uses. Existing duplicate assignments from imports or earlier releases can be left in place during an edit or removed. App edits keep DNS and ingress for adopted hostnames and for hostnames still used by another CloudGate application. Import preserves separately saved application references.
+
+WARP application records store the configured origin and tunnel and can optionally store a Cloudflare Access application ID. Cloudflare owns private route IDs and routing. Import retains route-only records and preserves the configured origin and tunnel on reconciled WARP records.
+
 ### Scheduled log import
 
 The cron creates history, fetches paginated 24-hour logs, maps epoch seconds to `Date`, serializes structured fields, performs three `createMany` calls, updates history, and creates a notification. There is no database transaction across these steps, so partial category imports are possible.

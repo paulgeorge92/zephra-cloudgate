@@ -5,17 +5,16 @@ import { PrismaService } from '../prisma.service';
 import { CloudflareService } from '../cloudflare/cloudflare.service';
 import { CreateApplicationData, Application, ApplicationAccessOption, ApplicationPolicyOption, ApplicationExposureTypeEnum, HealthStatus, UpdateApplicationData } from '../shared/types';
 import { normalizeServerLogoUrl } from '../shared/server-branding';
-import { CloudflareAccessApplication } from '../cloudflare/cloudflare.types';
-import { DnsService } from '../dns/dns.service';
 import { getPrivateAccessDestination, parseStoredList, validateLocalDestination } from './application-fields';
-import { ApplicationEditService } from './application-edit.service';
+import { ApplicationEditService, type AccessPlan } from './application-edit.service';
+import { readLoginMethods } from './application-login-methods';
+import { assertApplicationAssignmentsAvailable, newApplicationAssignments } from './application-assignments';
 
 @Injectable()
 export class ApplicationsService {
   constructor(
     private prisma: PrismaService,
     private cloudflare: CloudflareService,
-    private dns: DnsService,
     private edit: ApplicationEditService,
   ) {}
 
@@ -107,6 +106,7 @@ export class ApplicationsService {
       name: app.name,
       logoUrl: app.logoUrl ?? undefined,
       publicUrl: parseStoredList(app.publicUrl),
+      sharedPublicHostnames: parseStoredList(app.sharedPublicHostnames),
       destinationType: app.destinationType as Application['destinationType'],
       destinationUrl: app.destinationUrl,
       exposureType: app.exposureType as Application['exposureType'],
@@ -143,6 +143,21 @@ export class ApplicationsService {
     }
   }
 
+  async getLoginMethodOptions() {
+    return this.cloudflare.getAllAccessIdentityProviders().catch(() => {
+      throw new BadGatewayException('Could not load login methods from Cloudflare.');
+    });
+  }
+
+  async getAccessLoginMethods(id: string) {
+    if (!/^[\w-]{1,64}$/.test(id)) throw new BadRequestException('Choose a valid Cloudflare Access application.');
+    const selected = await this.cloudflare.getAccessApp(id).catch(() => {
+      throw new BadGatewayException('Could not read login methods from Cloudflare.');
+    });
+    if (!selected.success || selected.result?.id !== id) throw new BadGatewayException('Could not read login methods from Cloudflare.');
+    return readLoginMethods(selected.result);
+  }
+
   private async createLocal(data: CreateApplicationData): Promise<Application> {
     const name = typeof data.name === 'string' ? data.name.trim() : '';
     const destinationUrl = typeof data.destinationUrl === 'string' ? data.destinationUrl.trim() : '';
@@ -161,8 +176,10 @@ export class ApplicationsService {
     if (data.accessDestination !== undefined && (!provisionAccess || typeof data.accessDestination !== 'string')) {
       throw new BadRequestException('Enter an Access destination when creating an Access application.');
     }
+    const assignments = newApplicationAssignments(destinationUrl, []);
+    await assertApplicationAssignmentsAvailable(this.prisma, assignments);
     const existingAccessId = data.accessAppId;
-    let accessAppId = existingAccessId;
+    const accessPlan: AccessPlan = { id: existingAccessId };
     if (existingAccessId) {
       if (await this.prisma.application.findUnique({ where: { accessAppId: existingAccessId }, select: { id: true } })) {
         throw new ConflictException('That Cloudflare Access application is already linked to a CloudGate application.');
@@ -173,6 +190,7 @@ export class ApplicationsService {
       if (!selected.success || selected.result?.id !== existingAccessId) {
         throw new BadRequestException('The selected Cloudflare Access application could not be found.');
       }
+      accessPlan.previous = selected.result;
     }
     if (provisionAccess) {
       const destination = getPrivateAccessDestination(data.accessDestination?.trim() || destinationUrl);
@@ -188,24 +206,27 @@ export class ApplicationsService {
         });
         if (!selected.success || selected.result?.id !== policyId) throw new BadRequestException('The selected Access policy could not be found.');
       }
-      const created = await this.cloudflare.createAccessApp({
+      accessPlan.payload = {
         name, type: 'self_hosted', destinations: [destination], allow_authenticate_via_warp: true,
         app_launcher_visible: false, ...(policyId ? { policies: [{ id: policyId }] } : {}),
-      }).catch(() => { throw new BadGatewayException('Cloudflare could not create the Access application. Verify the destination and Access permissions, then try again.'); });
-      if (!created.success || !created.result?.id) throw new BadGatewayException('Cloudflare did not confirm creation of the Access application.');
-      accessAppId = created.result.id;
+      };
     }
+    const access = await this.edit.planLoginMethods(accessPlan, data.loginMethods);
+    const undo: (() => Promise<unknown>)[] = [];
     let app: StoredApplication;
     try {
-      app = await this.prisma.application.create({ data: {
-        name, logoUrl: logoUrl || null, destinationUrl, destinationType: data.destinationType,
-        exposureType: ApplicationExposureTypeEnum.LOCAL, accessAppId,
-      } });
+      const accessAppId = await this.edit.applyAccess(access, undo);
+      app = await this.prisma.$transaction(async db => {
+        await assertApplicationAssignmentsAvailable(db, assignments);
+        return db.application.create({ data: {
+          name, logoUrl: logoUrl || null, destinationUrl, destinationType: data.destinationType,
+          exposureType: ApplicationExposureTypeEnum.LOCAL, accessAppId,
+        } });
+      });
     } catch (error) {
-      if (provisionAccess && accessAppId) {
-        const rolledBack = await this.cloudflare.deleteAccessApp(accessAppId).then(result => result.success, () => false);
-        if (!rolledBack) {
-          throw new BadGatewayException(`CloudGate could not save the local record or remove the new Access application (${accessAppId}). Check Cloudflare before retrying.`);
+      for (const restore of undo.reverse()) {
+        try { await restore(); } catch {
+          throw new BadGatewayException('CloudGate could not save the local record or restore the Access application. Check Cloudflare before retrying.');
         }
       }
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
@@ -220,110 +241,15 @@ export class ApplicationsService {
     if (!data || !Object.values(ApplicationExposureTypeEnum).includes(data.exposureType)) {
       throw new BadRequestException('Choose a valid application exposure.');
     }
-    if (data.exposureType === ApplicationExposureTypeEnum.LOCAL) return this.createLocal(data);
+    if (data.exposureType === ApplicationExposureTypeEnum.LOCAL) {
+      return this.edit.withApplicationChange(() => this.createLocal(data));
+    }
     if (data.accessAppId !== undefined || data.createAccess !== undefined || data.accessDestination !== undefined) {
       throw new BadRequestException('These Access options apply to local applications.');
     }
-    const { tunnelId, policy, ...rest } = data;
-    let dnsRecordId: string | undefined = undefined;
-    let accessAppId: string | undefined = undefined;
-    try {
-      // 1. Create DNS Record and Tunnel Configuration for Public and Public with Access Apps
-      if (rest.exposureType !== ApplicationExposureTypeEnum.WARP) {
-        const publicUrls = rest.publicUrl as string[];
-        const tunnelConfig = await this.cloudflare.getTunnelConfig(tunnelId || '');
-        for (const publicUrl of publicUrls) {
-          //Create a DNS record if tunnelId is provided
-          const dnsRecord = await this.dns.create(rest.zoneId || '', publicUrl || '', tunnelId || '', `DNS record for ${rest.name} Ingress Rule`);
-          dnsRecordId = dnsRecord.result.id;
-
-         
-          if (tunnelConfig.result.config.ingress.find((i) => i.hostname === rest.publicUrl)) {
-            console.log('Tunnel config already has the hostname, skipping update');
-          } else {
-            tunnelConfig.result.config.ingress.splice(tunnelConfig.result.config.ingress.length - 1, 0, {
-              hostname: publicUrl || '',
-              service: rest.destinationUrl || ''
-            });
-           
-          }
-        }
-        await this.cloudflare.updateTunnelConfig(tunnelId || '', tunnelConfig.result.config);
-      }
-
-      // 2. Create Access App if WARP or Public with Access
-      const appConfig: CloudflareAccessApplication = {
-        name: rest.name,
-        type: rest.exposureType == ApplicationExposureTypeEnum.PUBLIC ? 'bookmark' : 'self_hosted',
-        destinations: [],
-        allow_iframe: false,
-        app_launcher_visible: true,
-        logo_url: rest.logoUrl
-      };
-      if (rest.exposureType != ApplicationExposureTypeEnum.WARP) {
-        appConfig.destinations!.push({
-          type: 'public',
-          uri: `${rest.publicUrl}`
-        });
-      } else {
-        const ip = rest.destinationUrl.split('://')[1];
-        appConfig.destinations!.push({
-          type: 'private',
-          cidr: ip.split(':')[0],
-          port_range: ip.split(':')[1]
-        });
-        appConfig.allow_authenticate_via_warp = true;
-      }
-
-      if (policy && policy.policyId) {
-        appConfig.policies = [
-          {
-            id: policy.policyId
-          }
-        ];
-      }
-
-      const accessApp = await this.cloudflare.createAccessApp(appConfig);
-      if (!accessApp.success || !accessApp.result?.id) throw new BadGatewayException('Cloudflare did not confirm creation of the Access application.');
-      accessAppId = accessApp.result.id;
-
-      // 3. Save Application to Local Database
-      const app = await this.prisma.application.create({
-        data: {
-          accessAppId,
-          name: rest.name,
-          logoUrl: rest.logoUrl ?? null,
-          publicUrl: JSON.stringify(rest.publicUrl ?? []),
-          destinationType: rest.destinationType,
-          destinationUrl: rest.destinationUrl,
-          exposureType: rest.exposureType,
-          tunnelId: tunnelId || null,
-          dnsRecordId: dnsRecordId || null
-        }
-      });
-
-      return await this.toApplication(app);
-    } catch (e: unknown) {
-      // rollback DNS in case of any failure during the creation process
-      if (dnsRecordId) {
-        await this.dns.delete(rest.zoneId!, dnsRecordId);
-      }
-
-      //rollback Tunnel config in case of any failure during the creation process
-      if (tunnelId && rest.exposureType != ApplicationExposureTypeEnum.WARP) {
-        const tunnelConfig = await this.cloudflare.getTunnelConfig(tunnelId);
-        tunnelConfig.result.config.ingress = tunnelConfig.result.config.ingress.filter((i) => i.hostname !== rest.publicUrl);
-        await this.cloudflare.updateTunnelConfig(tunnelId, tunnelConfig.result.config);
-      }
-
-      // rollback Access App in case of any failure during the creation process
-      if (accessAppId) {
-        await this.cloudflare.deleteAccessApp(accessAppId);
-      }
-      console.error('ApplicationsService.create Error:', e);
-      throw e;
-    }
+    return this.toApplication(await this.edit.createPublished(data));
   }
+
 
   async update(id: string, data: UpdateApplicationData): Promise<Application> {
     return this.toApplication(await this.edit.update(id, data));

@@ -1,8 +1,8 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { X, Globe, Lock, Server, ShieldCheck, ChevronRight, ChevronLeft, Rocket, Save, Plus, Trash2 } from 'lucide-react';
-import { createApplication, getApplicationAccessOptions, getApplicationPolicyOptions, getTunnels, getDomains } from '@/lib/api';
+import { X, Globe, Lock, Server, ShieldCheck, ChevronRight, ChevronLeft, Rocket, Save } from 'lucide-react';
+import { createApplication, getApplicationAccessOptions, getApplicationPolicyOptions, getTunnels } from '@/lib/api';
 import { isAxiosError } from 'axios';
 import {
   Select,
@@ -14,36 +14,14 @@ import {
 
 import { Modal } from '../ui/Modal';
 import { AlertTriangle } from 'lucide-react';
-import { Tunnel, ApplicationPolicy, ApplicationAccessOption, ApplicationPolicyOption, CreateApplicationData } from '@shared/types';
+import { Tunnel, ApplicationPolicy, ApplicationAccessOption, ApplicationLoginMethods, ApplicationPolicyOption, CreateApplicationData } from '@shared/types';
 import { ApplicationExposureTypeEnum } from '@shared/types'
 import Link from 'next/link';
 import ApplicationIpOriginFields, { type IpOrigin } from './ApplicationIpOriginFields';
+import ApplicationPublicHostnames, { createPublicHostnameRow, getPublicHostnameValue, usePublicHostnameZones } from './ApplicationPublicHostnames';
+import ApplicationLoginMethodFields, { loginMethodSelectionValid } from './ApplicationLoginMethodFields';
 
 const STEPS = ['1. Define App', '2. Exposure & Domain', '3. Policy', '4. Tunnel'];
-
-interface CfZone {
-  id: string;
-  name: string;
-}
-
-interface PublicUrlConfig {
-  id: string;
-  subdomain: string;
-  zone: string;
-}
-
-const createEmptyPublicUrlConfig = (): PublicUrlConfig => ({
-  id: crypto.randomUUID(),
-  subdomain: '',
-  zone: '',
-});
-
-const getPublicUrlValue = ({ subdomain, zone }: Pick<PublicUrlConfig, 'subdomain' | 'zone'>) => {
-  const trimmedSubdomain = subdomain.trim().toLowerCase();
-  const trimmedZone = zone.trim().toLowerCase();
-
-  return trimmedSubdomain && trimmedZone ? `${trimmedSubdomain}.${trimmedZone}` : '';
-};
 
 export default function AddApplicationModal({
   onClose,
@@ -57,7 +35,6 @@ export default function AddApplicationModal({
   const [step, setStep] = useState(0);
   const [loading, setLoading] = useState(false);
   const [tunnels, setTunnels] = useState<Tunnel[]>([]);
-  const [zones, setZones] = useState<CfZone[]>([]);
 
   // Form state
   const [name, setName] = useState('');
@@ -67,10 +44,11 @@ export default function AddApplicationModal({
   const [ipOrigin, setIpOrigin] = useState<IpOrigin>({ protocol: 'http://', address: '', port: '' });
   const [exposureType, setExposureType] = useState<ApplicationExposureTypeEnum>(initialTunnelId
     ? ApplicationExposureTypeEnum.PUBLIC : ApplicationExposureTypeEnum.LOCAL);
-  const [publicUrlConfigs, setPublicUrlConfigs] = useState<PublicUrlConfig[]>([createEmptyPublicUrlConfig()]);
+  const [publicUrlConfigs, setPublicUrlConfigs] = useState(() => [createPublicHostnameRow()]);
   const [selectedTunnel, setSelectedTunnel] = useState(initialTunnelId || '');
   const [policyType, setPolicyType] = useState<'OPEN' | 'RESTRICTED'>('OPEN');
   const [selectedPolicy, setSelectedPolicy] = useState<string>('');
+  const [loginMethods, setLoginMethods] = useState<ApplicationLoginMethods>();
   const [policies, setPolicies] = useState<ApplicationPolicyOption[]>([]);
   const [policiesLoading, setPoliciesLoading] = useState(false);
   const [policyError, setPolicyError] = useState('');
@@ -87,26 +65,31 @@ export default function AddApplicationModal({
 
 
   const isLocal = exposureType === ApplicationExposureTypeEnum.LOCAL;
+  const isProtected = exposureType === ApplicationExposureTypeEnum.PUBLIC_WITH_ACCESS;
+  const isWarp = exposureType === ApplicationExposureTypeEnum.WARP;
+  const isPublic = !isLocal && !isWarp;
+  const reusablePolicy = policies.find(policy => policy.id === selectedPolicy);
+  const policyReady = !!reusablePolicy && !policiesLoading && !policyError;
+  const requiresPolicy = isProtected || (isWarp && policyType === 'RESTRICTED');
+  const zoneOptions = usePublicHostnameZones(step > 0 && isPublic);
   const needsPublishingOptions = step > 0 && !isLocal;
   useEffect(() => {
     if (!needsPublishingOptions) return;
     let active = true;
-    Promise.allSettled([getTunnels(), getDomains()]).then(([tunnelsRes, zonesRes]) => {
-      if (!active) return;
-      if (tunnelsRes.status === 'fulfilled') setTunnels(tunnelsRes.value.data.result || []);
-      if (zonesRes.status === 'fulfilled') setZones(zonesRes.value.data.result || []);
+    getTunnels().then(({ data }) => {
+      if (active) setTunnels(data.result || []);
+    }).catch(() => {
+      if (active) setTunnels([]);
     });
     return () => { active = false; };
   }, [needsPublishingOptions]);
 
   const { protocol, port } = ipOrigin;
   const originIp = ipOrigin.address.trim();
-  const ipHost = isLocal && originIp.includes(':') && !originIp.startsWith('[') ? `[${originIp}]` : originIp;
+  const ipHost = originIp.includes(':') && !originIp.startsWith('[') ? `[${originIp}]` : originIp;
   const destinationUrl = destType === 'URI' ? destUri.trim() : `${protocol}${ipHost}:${port}`;
-  const publicUrls = !isLocal && exposureType !== ApplicationExposureTypeEnum.WARP
-    ? publicUrlConfigs.map(getPublicUrlValue).filter(Boolean)
-    : [];
-  const primaryZoneId = zones.find(z => z.name === publicUrlConfigs[0]?.zone)?.id;
+  const publicUrls = isPublic ? publicUrlConfigs.map(getPublicHostnameValue).filter(Boolean) : [];
+  const primaryZoneId = zoneOptions.zones.find(zone => zone.name.toLowerCase() === publicUrlConfigs[0]?.zone)?.id;
 
   async function loadAccessOptions() {
     setAccessLoading(true);
@@ -143,15 +126,21 @@ export default function AddApplicationModal({
   }
 
   async function handleSubmit() {
+    if (!loginMethodSelectionValid(loginMethods)) return;
     if (!isLocal && !selectedTunnel) {
       setErrorMessage('Please select a tunnel to route traffic');
       setErrorModalOpen(true);
+      return;
+    }
+    if (requiresPolicy && !policyReady) {
+      setStep(2);
       return;
     }
     setLoading(true);
     try {
       if (isLocal) {
         const application: CreateApplicationData = { name, logoUrl, destinationUrl, destinationType: destType, exposureType };
+        if (accessMode !== 'none' && loginMethods) application.loginMethods = loginMethods;
         if (accessMode === 'existing') application.accessAppId = accessAppId;
         if (accessMode === 'new') {
           application.createAccess = true;
@@ -162,12 +151,8 @@ export default function AddApplicationModal({
         onCreated();
         return;
       }
-      const policy: ApplicationPolicy = {
-        type: policyType,
-        ...(policyType === 'RESTRICTED' ? {
-          policyId: selectedPolicy
-        } : {})
-      };
+      const policy: ApplicationPolicy | undefined = requiresPolicy
+        ? { type: 'RESTRICTED', policyId: selectedPolicy } : undefined;
 
       const applicationData: CreateApplicationData = {
         name,
@@ -178,6 +163,7 @@ export default function AddApplicationModal({
         publicUrl: publicUrls,
         tunnelId: selectedTunnel || undefined,
         policy,
+        loginMethods: requiresPolicy ? loginMethods : undefined,
         zoneId: primaryZoneId
       };
 
@@ -192,20 +178,6 @@ export default function AddApplicationModal({
     }
   }
 
-  function updatePublicUrlConfig(id: string, updates: Partial<Omit<PublicUrlConfig, 'id'>>) {
-    setPublicUrlConfigs(configs => configs.map(config => (
-      config.id === id ? { ...config, ...updates } : config
-    )));
-  }
-
-  function addPublicUrlConfig() {
-    setPublicUrlConfigs(configs => [...configs, createEmptyPublicUrlConfig()]);
-  }
-
-  function removePublicUrlConfig(id: string) {
-    setPublicUrlConfigs(configs => configs.length > 1 ? configs.filter(config => config.id !== id) : configs);
-  }
-
   function nextStep() {
     const currentStep = step;
     switch (currentStep) {
@@ -217,24 +189,22 @@ export default function AddApplicationModal({
         }
         break;
       case 1:
-        if (exposureType !== ApplicationExposureTypeEnum.WARP && publicUrlConfigs.some(({ subdomain, zone }) => !subdomain.trim() || !zone)) {
+        if (isPublic && publicUrlConfigs.some(row => !getPublicHostnameValue(row))) {
           setErrorMessage('Please fill in all required fields');
           setErrorModalOpen(true);
           return;
         }
-        if (exposureType !== ApplicationExposureTypeEnum.WARP && new Set(publicUrls).size !== publicUrls.length) {
+        if (isPublic && new Set(publicUrls).size !== publicUrls.length) {
           setErrorMessage('Duplicate public URLs are not allowed');
           setErrorModalOpen(true);
           return;
         }
         break;
       case 2:
-        if (policyType === 'RESTRICTED') {
-          if (!selectedPolicy) {
-            setErrorMessage('Please select a Cloudflare Access policy for restricted access.');
-            setErrorModalOpen(true);
-            return;
-          }
+        if (requiresPolicy && !policyReady) {
+          setErrorMessage('Select a Cloudflare Access policy to continue.');
+          setErrorModalOpen(true);
+          return;
         }
         break;
       case 3:
@@ -259,6 +229,7 @@ export default function AddApplicationModal({
     if (exposureType === ApplicationExposureTypeEnum.PUBLIC && currentStep === 3) {
       setStep(1); // Skip back to exposure & domain step if it's public
     } else {
+      if (requiresPolicy && currentStep === 3) void loadPolicyOptions();
       setStep(s => s - 1);
     }
   }
@@ -330,7 +301,10 @@ export default function AddApplicationModal({
                   { value: ApplicationExposureTypeEnum.WARP, icon: Lock, label: 'Private (WARP)', desc: 'Members with WARP only' },
                 ] as const).map(opt => (
                   <label key={opt.value} className="cursor-pointer">
-                    <input type="radio" className="sr-only" checked={exposureType === opt.value} onChange={() => setExposureType(opt.value)} />
+                    <input type="radio" className="sr-only" checked={exposureType === opt.value} onChange={() => {
+                      setExposureType(opt.value);
+                      setLoginMethods(undefined);
+                    }} />
                     <div className={`rounded-xl p-4 border transition-all h-full ${exposureType === opt.value ? 'border-[#f38020]/50 bg-[#f38020]/10' : 'border-white/10 bg-white/[0.02] hover:bg-white/5'}`}>
                       <opt.icon className={`w-6 h-6 mb-2 ${exposureType === opt.value ? 'text-[#f38020]' : 'text-slate-400'}`} />
                       <span className="block text-sm font-semibold text-white mb-0.5">{opt.label}</span>
@@ -350,6 +324,7 @@ export default function AddApplicationModal({
                       <label key={mode} className="flex cursor-pointer items-center gap-2 rounded-lg border border-white/10 px-3 py-2 text-sm text-slate-200">
                         <input type="radio" name="local-access-mode" checked={mode === accessMode} onChange={() => {
                           setAccessMode(mode);
+                          setLoginMethods(undefined);
                           if (mode === 'existing') void loadAccessOptions();
                           if (mode === 'new') void loadPolicyOptions();
                         }} className="accent-[#f38020]" />
@@ -363,7 +338,10 @@ export default function AddApplicationModal({
                       <button type="button" onClick={loadAccessOptions} className="btn-ghost text-sm">Retry</button>
                     </div>
                   ) : accessOptions.length ? (
-                    <Select value={accessAppId} onValueChange={value => setAccessAppId(value ?? '')}>
+                    <Select value={accessAppId} onValueChange={value => {
+                      setAccessAppId(value ?? '');
+                      setLoginMethods(undefined);
+                    }}>
                       <SelectTrigger aria-label="Cloudflare Access application" placeholder="Select Access application…" className="w-full" />
                       <SelectPortal>
                         <SelectContent>{accessOptions.map(option => <SelectItem key={option.id} value={option.id} disabled={option.linked}>
@@ -399,58 +377,15 @@ export default function AddApplicationModal({
                       {!selectedPolicy && <p className="text-xs text-slate-400">Select a reusable policy to grant access now, or configure one later in Cloudflare.</p>}
                     </div>
                   )}
+                  {(accessMode === 'new' || (accessMode === 'existing' && accessAppId)) &&
+                    <ApplicationLoginMethodFields key={accessMode === 'existing' ? accessAppId : 'new'}
+                      accessAppId={accessMode === 'existing' ? accessAppId : undefined} value={loginMethods} onChange={setLoginMethods} />}
                 </div>
               )}
 
-              {!isLocal && exposureType !== ApplicationExposureTypeEnum.WARP && (
-                <div className="border-t border-white/10 pt-6">
-                  <div className="flex items-center justify-between gap-3 mb-4">
-                    <label className="block text-sm font-medium text-white">Public URL Configuration</label>
-                    <button
-                      type="button"
-                      onClick={addPublicUrlConfig}
-                      className="btn-ghost h-9 px-3 text-xs flex items-center gap-2"
-                    >
-                      <Plus className="w-4 h-4" /> Add URL
-                    </button>
-                  </div>
-                  <div className="space-y-3 max-h-56 overflow-y-auto pr-2 custom-scrollbar">
-                    {publicUrlConfigs.map((config, index) => (
-                      <div key={config.id} className="flex gap-2 items-center">
-                        <input
-                          type="text"
-                          placeholder="subdomain"
-                          value={config.subdomain}
-                          onChange={e => updatePublicUrlConfig(config.id, { subdomain: e.target.value })}
-                          className="input-glass flex-1 text-right"
-                        />
-                        <span className="text-slate-400 font-bold text-lg">.</span>
-                        <Select value={config.zone} onValueChange={(val) => val && updatePublicUrlConfig(config.id, { zone: val })}>
-                          <SelectTrigger className="flex-1" placeholder="Select domain..." />
-                          <SelectPortal>
-                            <SelectContent>
-                              {zones.map((z) => (
-                                <SelectItem key={z.id} value={z.name}>{z.name}</SelectItem>
-                              ))}
-                            </SelectContent>
-                          </SelectPortal>
-                        </Select>
-                        <button
-                          type="button"
-                          onClick={() => removePublicUrlConfig(config.id)}
-                          disabled={publicUrlConfigs.length === 1}
-                          title={publicUrlConfigs.length === 1 ? 'At least one URL is required' : `Remove URL ${index + 1}`}
-                          className="h-10 w-10 rounded-lg border border-white/10 bg-white/[0.02] text-slate-400 hover:text-red-300 hover:border-red-400/30 hover:bg-red-500/10 disabled:opacity-40 disabled:hover:text-slate-400 disabled:hover:border-white/10 disabled:hover:bg-white/[0.02] flex items-center justify-center transition-all"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                  <p className="text-xs text-slate-500 mt-2 flex items-center gap-1">
-                    A CNAME record will automatically be created for each URL
-                  </p>
-                </div>
+              {isPublic && (
+                <ApplicationPublicHostnames rows={publicUrlConfigs} onChange={setPublicUrlConfigs}
+                  zoneOptions={zoneOptions} disabled={loading} />
               )}
             </div>
           )}
@@ -458,84 +393,28 @@ export default function AddApplicationModal({
           {/* Step 3: Policy */}
           {step === 2 && (
             <div className="space-y-5">
-              <div className="grid grid-cols-2 gap-3">
+              {isProtected ? <p className="text-sm text-slate-300">Select a reusable Cloudflare Access policy for the protected hostnames.</p> : <div className="grid grid-cols-2 gap-3">
                 {([
-                  { value: 'OPEN', label: 'Open Team Access', desc: 'Every authenticated user can access' },
-                  { value: 'RESTRICTED', label: 'Restricted Access', desc: 'Limit to specific users or groups' },
+                  { value: 'OPEN', label: 'WARP route only', desc: 'Access follows your Cloudflare team and Gateway rules.' },
+                  { value: 'RESTRICTED', label: 'WARP route with Access policy', desc: 'Apply a reusable Access policy to this origin and port.' },
                 ] as const).map(opt => (
                   <label key={opt.value} className="cursor-pointer">
-                    <input type="radio" className="sr-only" checked={policyType === opt.value} onChange={() => setPolicyType(opt.value)} />
+                    <input type="radio" className="sr-only" checked={policyType === opt.value} onChange={() => {
+                      setPolicyType(opt.value);
+                      setLoginMethods(undefined);
+                    }} />
                     <div className={`rounded-xl p-4 border h-full transition-all ${policyType === opt.value ? 'border-[#f38020]/50 bg-[#f38020]/10' : 'border-white/10 bg-white/[0.02] hover:bg-white/5'}`}>
                       <span className="block text-sm font-semibold text-white mb-1">{opt.label}</span>
                       <span className="block text-xs text-slate-400">{opt.desc}</span>
                     </div>
                   </label>
                 ))}
-              </div>
+              </div>}
 
-              {policyType === 'RESTRICTED' && (
+              {(isProtected || policyType === 'RESTRICTED') && (
                 <div className="space-y-4 pt-4 border-t border-white/5 animate-in slide-in-from-top-2 duration-300">
-                  {/* <div className="flex bg-black/30 p-1 rounded-lg self-start inline-flex gap-1">
-                    {(['USERS', 'GROUP'] as const).map(t => (
-                      <button key={t} onClick={() => setRestrictedType(t)}
-                        className={`px-3 py-1.5 text-xs rounded-md font-medium flex items-center gap-1.5 transition-all ${restrictedType === t ? 'bg-white/10 text-white shadow-sm' : 'text-slate-500 hover:text-slate-300'}`}>
-                        {t === 'USERS' ? <Users className="w-3.5 h-3.5" /> : <Shield className="w-3.5 h-3.5" />}
-                        {t === 'USERS' ? 'Specific Users' : 'Access Group'}
-                      </button>
-                    ))}
-                  </div>
-
-                  {restrictedType === 'USERS' ? (
-                    <div className="space-y-2">
-                      <label className="block text-[10px] uppercase tracking-wider font-bold text-slate-500 mb-1">Select users to grant access</label>
-                      <div className="grid grid-cols-2 gap-2 max-h-48 overflow-y-auto pr-2 custom-scrollbar">
-                        {users.map(u => {
-                          const isSelected = selectedUsers.includes(u.email);
-                          return (
-                            <button key={u.id}
-                              onClick={() => setSelectedUsers(prev => isSelected ? prev.filter(e => e !== u.email) : [...prev, u.email])}
-                              className={`flex items-center gap-3 p-3 rounded-lg border text-left transition-all ${isSelected ? 'border-[#f38020]/30 bg-[#f38020]/5' : 'border-white/5 bg-white/5 hover:bg-white/10'}`}>
-                              <div className={`w-4 h-4 rounded border flex items-center justify-center transition-all ${isSelected ? 'border-[#f38020] bg-[#f38020]' : 'border-white/20'}`}>
-                                {isSelected && <Check className="w-3 h-3 text-black" />}
-                              </div>
-                              <div className="min-w-0">
-                                <p className="text-xs font-semibold text-white truncate">{u.name}</p>
-                                <p className="text-[10px] text-slate-500 truncate">{u.email}</p>
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-                      <p className="text-[10px] text-slate-500 italic">Total selected: {selectedUsers.length}</p>
-                    </div>
-                  ) : (
-                    <div className="space-y-3">
-                      <label className="block text-[10px] uppercase tracking-wider font-bold text-slate-500 mb-1">Choose reusable Cloudflare group</label>
-                      <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
-                        {groups.length === 0 ? (
-                          <div className="p-8 text-center border border-dashed border-white/10 rounded-xl">
-                            <Shield className="w-8 h-8 text-slate-700 mx-auto mb-2" />
-                            <p className="text-xs text-slate-500">No reusable groups found in Cloudflare.</p>
-                          </div>
-                        ) : (
-                          groups.map(g => (
-                            <label key={g.id} className="cursor-pointer block">
-                              <input type="radio" className="sr-only" checked={selectedGroupId === g.id} onChange={() => setSelectedGroupId(g.id)} />
-                              <div className={`p-4 rounded-xl border transition-all ${selectedGroupId === g.id ? 'border-[#8b5cf6]/50 bg-[#8b5cf6]/10' : 'border-white/5 bg-white/5 hover:bg-white/10'}`}>
-                                <div className="flex justify-between items-center mb-1">
-                                  <span className="text-sm font-bold text-white leading-none">{g.name}</span>
-                                  {selectedGroupId === g.id && <Shield className="w-4 h-4 text-[#8b5cf6]" />}
-                                </div>
-                                <p className="text-[10px] text-slate-500 font-mono opacity-60">{g.id}</p>
-                              </div>
-                            </label>
-                          ))
-                        )}
-                      </div>
-                    </div>
-                  )} */}
                   <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-2">Active Policies</label>
+                    <p className="block text-xs font-semibold text-slate-300 mb-2">Reusable Access policies</p>
                     <div className="space-y-2">
                       {policiesLoading && <p role="status" className="text-sm text-slate-400">Loading Access policies…</p>}
                       {policyError && <div className="flex items-center gap-2"><p role="alert" className="text-sm text-red-400">{policyError}</p><button type="button" onClick={loadPolicyOptions} className="btn-ghost text-sm">Retry</button></div>}
@@ -544,7 +423,7 @@ export default function AddApplicationModal({
                       )}
                       {policies.map((policy) => (
                         <label key={policy.id} className="cursor-pointer mb-2">
-                          <input type="radio" className="sr-only" checked={selectedPolicy === policy.id} onChange={() => setSelectedPolicy(policy.id)} />
+                          <input type="radio" name="application-access-policy" className="sr-only" checked={selectedPolicy === policy.id} onChange={() => setSelectedPolicy(policy.id)} />
                           <div className={`mb-2 flex items-center gap-3 p-4 rounded-xl border transition-all ${selectedPolicy === policy.id ? 'border-[#f38020]/50 bg-[#f38020]/10' : 'border-white/10 bg-white/[0.02] hover:bg-white/5'}`}>
                             <div>
                               <span className="text-sm font-medium text-white">{policy.name}</span>
@@ -557,12 +436,36 @@ export default function AddApplicationModal({
                   </div>
                 </div>
               )}
+              {requiresPolicy && <ApplicationLoginMethodFields value={loginMethods} onChange={setLoginMethods} />}
             </div>
           )}
 
           {/* Step 4: Tunnel */}
           {step === 3 && (
             <div className="space-y-6">
+              {isWarp && <div className="space-y-2 rounded-xl border border-white/10 bg-white/5 p-4 text-sm">
+                <h4 className="font-semibold text-white">Private deployment review</h4>
+                <dl className="space-y-2">
+                  <div><dt className="text-xs text-slate-400">Origin</dt><dd className="break-all font-mono text-white">{destinationUrl}</dd></div>
+                  <div><dt className="text-xs text-slate-400">Tunnel</dt><dd className="text-white">{tunnels.find(tunnel => tunnel.id === selectedTunnel || tunnel.cfTunnelId === selectedTunnel)?.name || 'Select a tunnel below'}</dd></div>
+                  <div><dt className="text-xs text-slate-400">Access</dt><dd className="text-white">{policyType === 'RESTRICTED' && reusablePolicy
+                    ? `${reusablePolicy.name} (${reusablePolicy.decision})` : 'WARP route only'}</dd></div>
+                </dl>
+                <p className="text-xs text-slate-400">Configure Cloudflare One Client Split Tunnels to send this traffic through WARP. Private hostname routes also require Gateway DNS and proxy settings.</p>
+              </div>}
+              {isProtected && <div className="space-y-3 rounded-xl border border-white/10 bg-white/5 p-4 text-sm">
+                <h4 className="font-semibold text-white">Protection review</h4>
+                <div>
+                  <p className="text-xs text-slate-400">Cloudflare Access policy</p>
+                  <p className="text-white">{reusablePolicy?.name} <span className="text-slate-400">({reusablePolicy?.decision})</span></p>
+                </div>
+                <div>
+                  <p className="text-xs text-slate-400">Public hostnames</p>
+                  <ul className="mt-1 space-y-1 break-all font-mono text-xs text-white">
+                    {publicUrls.map(hostname => <li key={hostname}>{hostname}</li>)}
+                  </ul>
+                </div>
+              </div>}
               <div className="border border-[#f38020]/30 bg-[#f38020]/10 rounded-xl p-5 flex items-start gap-4">
                 <span className="text-2xl" role="img" aria-label="link">🔗</span>
                 <div>
@@ -602,12 +505,12 @@ export default function AddApplicationModal({
             <ChevronLeft className="w-4 h-4" /> Back
           </button>
           {step === 3 || (step === 1 && isLocal) ? (
-            <button onClick={handleSubmit} disabled={loading || (isLocal && ((accessMode === 'existing' && (accessLoading || !accessAppId)) || (accessMode === 'new' && (policiesLoading || !!policyError))))} className="btn-orange bg-emerald-500 hover:bg-emerald-400 shadow-[0_4px_14px_rgba(16,185,129,0.35)] disabled:opacity-50">
+            <button onClick={handleSubmit} disabled={loading || !loginMethodSelectionValid(loginMethods) || (requiresPolicy && !policyReady) || (isLocal && ((accessMode === 'existing' && (accessLoading || !accessAppId)) || (accessMode === 'new' && (policiesLoading || !!policyError))))} className="btn-orange bg-emerald-500 hover:bg-emerald-400 shadow-[0_4px_14px_rgba(16,185,129,0.35)] disabled:opacity-50">
               {loading ? <span className="w-4 h-4 rounded-full border-2 border-white/50 border-t-white animate-spin" /> : isLocal ? <>Save Application <Save className="w-4 h-4" /></> : <>Deploy App <Rocket className="w-4 h-4" /></>}
             </button>
 
           ) : (
-            <button onClick={nextStep} className="btn-orange">
+            <button onClick={nextStep} disabled={step === 2 && requiresPolicy && (!policyReady || !loginMethodSelectionValid(loginMethods))} className="btn-orange disabled:opacity-50">
               Continue <ChevronRight className="w-4 h-4" />
             </button>
           )}

@@ -194,3 +194,65 @@ This is an append-only operational record for meaningful repository work. It com
 
 - Added APP-10's Edit action to each application card. It opens the shared prefilled editor and refreshes the list after saving. Card navigation, outbound links, and action buttons use separate controls.
 - Production build and scoped lint passed. A Chromium smoke test with mocked API responses verified keyboard and pointer editing, prefilled fields, save and refresh, cancellation, the delete dialog, and navigation to details. Repository-wide lint still reports 13 existing errors.
+
+## 2026-11-30 — Correct tunnel hostname deletion and import reconciliation
+
+- Updated TUN-04 so deleting a hostname removes all exact-host ingress rules, including sibling paths, and shows the rule count in the impact dialog. Confirmed single-host app deletion and multi-host unlinking through the guarded API.
+- Added an unpublished-hostname record so retained Cloudflare Access settings cannot recreate a deleted application or attach the hostname during import. Import clears the record when a newer snapshot verifies that the hostname is published again.
+- The production build, 40 regression tests, scoped lint, a Chromium smoke test, and both disposable SQLite initialization paths passed. Cloudflare calls were mocked. Backed up and migrated the configured development database, then verified SQLite integrity and existing application records. Repository-wide lint still reports 13 existing errors.
+
+## 2026-11-30 — Reuse matching public hostnames in Add and Edit Application
+
+- Implemented the hostname reuse portion of APP-07. Add and Edit use the same public route planner. It reuses an exact, verified ingress rule and matching DNS when the selected tunnel and origin match. Protected references use existing Access protection.
+- Persisted explicitly reused hostnames so detaching one application preserves the underlying route. Import preserves separately saved references, and tunnel hostname changes reconcile their saved aliases.
+- The production build, all 46 regression tests, and both disposable SQLite initialization paths passed. Cloudflare calls were mocked. Backed up and migrated the configured development database and verified its integrity and existing application records. Repository-wide lint still reports 13 existing errors.
+
+## 2026-11-30 — Stop development watcher messages reaching Next.js workers
+
+- Reproduced the terminal exception by running Next.js's installed worker with Node's watch dependency-reporting flag enabled. The same worker completed without the exception when the flag was removed.
+- Added an OPS-02 development preload that clears the flag in the server process and its workers. Node continues to watch the explicit server directory.
+- All 47 regression tests and scoped lint passed. An isolated launcher smoke check verified that editing a watched file restarted the process and that the Next.js worker completed on both runs.
+
+## 2026-11-30 — Share hostname fields across application forms
+
+- Updated APP-10 so Add and Edit Application use the same subdomain and Cloudflare zone controls, with add and remove actions. Edit prefills existing hostnames with the most specific available zone and preserves the saved hostname until its fields are changed.
+- Production build and scoped lint passed. A Chromium smoke test with mocked API responses verified zone selection and submission in both forms, nested-zone prefilling, and the existing removal confirmation. Repository-wide lint still reports 13 existing errors.
+
+## 2026-11-30 — Investigate a rejected Protected application create
+
+- Read the configured SQLite database and identified the matching row as a Public import projection, grouped by origin. The shared-host Access check runs before application persistence.
+- Updated APP-07 error messages to distinguish missing Access coverage, overlapping Access apps, missing policies, and policy mismatches. Added an API regression test with mocked Cloudflare responses that verifies zero inserts and zero routing writes on rejection.
+- The production build and 22 targeted tests passed. Repository-wide lint still reports 13 existing errors.
+
+## 2026-11-30 — Surface Access application creation failures
+
+- Updated APP-04 so Access app creation shows Cloudflare's response status and sanitized error code and reason. Transport failures show a connection error. Application creation preserves the provider diagnostic.
+- The production build and all 49 regression tests passed. Mocked Cloudflare errors verified credential redaction and zero publication writes when Access creation fails. Repository-wide lint still reports 13 existing errors.
+
+## 2026-11-30 — Prevent duplicate application assignments
+
+- Updated APP-07 to enforce public hostname and origin host/port uniqueness for new assignments across Add and Edit. Validate before contacting Cloudflare and recheck in the SQLite transaction. Keep legacy assignments editable and retain verified Cloudflare routes with no existing CloudGate assignment.
+- The production build and all 53 regression tests passed. Lint reported no errors in the changed files. Repository-wide lint still reports 13 existing errors. Provider coverage used mocks.
+
+## 2026-11-30 — Synchronize Access on tunnel hostname deletion
+
+- Updated TUN-04 to preview and apply Cloudflare Access deletions and destination updates across account and zone endpoints. Match exact hostnames, including path destinations. Keep wildcard scopes, unrelated destinations, and policies. Clear links to deleted Access apps during local reconciliation.
+- Added regression coverage for account and zone routing, stale previews, DNS ownership, Access failures, and rollback before republishing. The production build, lint for the changed files, and 58 regression tests passed with mocked Cloudflare. Repository-wide lint reports 13 existing errors.
+
+## 2026-11-30 — Complete Protected application publication
+
+- Completed APP-04 after approval. Require a reusable policy in the Protected wizard and show the policy and every hostname at review. Verify Cloudflare Access before publishing ingress and DNS across zones. Keep protection in place when rollback cannot remove published routing.
+- The production build, 66 regression tests, and a Chromium wizard test passed. Cloudflare and browser API responses were mocked. Lint reported no errors in the changed files and 13 existing errors across the repository.
+- Recorded the required plan and approval step for backlog implementation in the contributor instructions and memory bank.
+
+## 2026-12-01 — Publish private WARP applications
+
+- Completed APP-05 after approval. Add and Edit create or reuse single-address IP and private hostname routes, detect conflicting tunnels, and optionally verify and apply a reusable Access policy. Deployment review displays the origin, tunnel, policy option, and Cloudflare One Client routing requirements.
+- Preserve previous private routes and Access coverage on edits. Roll back newly created resources on failed saves and retain Access when a route may still be reachable. Import retains the configured WARP origin and tunnel.
+- The production build, 78 regression tests, and Chromium tests of both deployment modes passed with mocked Cloudflare and browser APIs. Changed files passed lint. Repository-wide lint reports 13 existing errors.
+- Updated the backlog approval workflow to include existing and pending functionality for partial features.
+
+## 2026-12-01 — Configure Cloudflare Access Login Methods
+
+- Added and completed APP-15 after approval. Add and Edit load Cloudflare identity providers, support all or selected methods, and offer Instant Auth for a single selection. Existing links display current settings and require an explicit edit to change them.
+- The production build, 83 regression tests, and Chromium checks passed with mocked Cloudflare and browser APIs. Lint found no errors in the changed files. Repository-wide lint reports 13 existing errors.

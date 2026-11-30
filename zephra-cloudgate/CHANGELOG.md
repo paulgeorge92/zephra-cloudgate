@@ -6,6 +6,9 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Added
 
+- Configure Cloudflare Access Login Methods from Add and Edit Application, including Instant Auth for a single identity provider.
+- Deploy Private (WARP) applications with IPv4, IPv6, or private hostname routing and an optional Cloudflare Access policy.
+- Reuse an unassigned public tunnel hostname in Add or Edit Application when its current tunnel and origin match. Adopted routes keep their existing DNS, ingress, and Access.
 - Open Edit Application directly from an application card and refresh the list after saving.
 - Edit or delete public hostnames from a remotely managed tunnel. Preview DNS changes and affected applications, and optionally delete CloudGate records that use only the selected hostname.
 - Import DNS-backed public tunnel hostnames with or without Cloudflare Access. Group hostnames by origin and use the matching Access app name or the origin as the application name.
@@ -20,6 +23,14 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Fixed
 
+- Require an explicit reusable Access policy for Protected application deployment. Review all hostnames in the wizard and verify Cloudflare Access before publishing tunnel ingress or DNS.
+- Deleting a tunnel hostname previews its Cloudflare Access changes, deletes Access apps serving only that hostname, and removes it from Access apps with other destinations.
+- Reject public hostnames and origin host and port combinations assigned to another application when adding or editing an application. The error names the application using the value.
+- Display the sanitized Cloudflare response when Access application creation fails.
+- Explain why a shared hostname cannot be saved as Protected, including missing Access coverage or a policy mismatch.
+- Use the same subdomain inputs and Cloudflare zone dropdowns in Add and Edit Application.
+- Prevent Node's development watcher from sending incompatible dependency messages to Next.js workers.
+- Deleting a tunnel hostname removes all its exact-host ingress rules and application links. Import All respects the removal until it verifies that the hostname was republished.
 - Preserve application names and logos edited in CloudGate during Cloudflare imports, including intentionally cleared logos.
 - Use shared dropdown controls in Edit Application and show the same protocol, IP address, and port fields as Add Application for IP origins.
 - Management APIs now require verified setup as well as local-admin authentication. The setup wizard remains available until verification completes.

@@ -6,6 +6,13 @@ This is the durable feature/change ledger requested for the memory bank. Dates r
 
 ### Fixed
 
+- Require a verified reusable policy for Protected app publication, show all hostnames in the final review, and confirm Access before publishing across zones (`APP-04`).
+- Propagate tunnel hostname deletion to account- and zone-scoped Cloudflare Access apps and show the changes in the deletion preview (`TUN-04`).
+- Prevent Add and Edit Application from assigning a public hostname or origin host and port already used by another CloudGate application (`APP-07`).
+- Show the Cloudflare status, error code, or network failure when Access app creation fails (`APP-04`).
+- Report specific Access validation failures for shared protected hostnames and verify that a rejected create leaves no application record (`APP-07`).
+- Prefill existing hostnames in Edit Application using the same subdomain and zone controls as Add Application (`APP-10`).
+- Tunnel hostname deletion removes sibling path rules and updates all affected applications. Access records alone cannot restore a removed publication during import (`TUN-04`).
 - Repeated imports preserve application names and logos managed in CloudGate, including removed logos, while refreshing Cloudflare routing (`APP-14`).
 - Edit Application uses the shared dropdowns and the same IP origin fields as Add Application. URI origins use a single URL field.
 - Enforce verified setup on management APIs while preserving first-run and resume access (`ONB-09`). Removed the unused legacy health endpoint.
@@ -16,6 +23,9 @@ This is the durable feature/change ledger requested for the memory bank. Dates r
 
 ### Added
 
+- Configure account identity providers and Instant Auth for supported Cloudflare Access apps from Add and Edit (`APP-15`).
+- Publish or edit WARP applications with effective private route checks, route creation, and optional Access policy protection (`APP-05`).
+- Add and Edit Application can borrow an unassigned Cloudflare public hostname on the same tunnel and origin (`APP-07`).
 - Edit applications directly from their cards with the shared application editor (`APP-10`).
 - Edit or delete tunnel public hostnames from Published Applications. Preview DNS and application impact and optionally delete eligible single-hostname CloudGate records (`TUN-04`).
 - Import All discovers DNS-backed public tunnel hostnames without an Access app and groups them by origin. When one matching Access app can represent the group, the import uses its name and retains its link (`APP-14`).

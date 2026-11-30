@@ -90,6 +90,7 @@ export interface HealthStatus {
 }
 
 export interface Application extends CreateApplicationData {
+  sharedPublicHostnames?: string[];
   id: string;
   createdAt: string;
   updatedAt: string;
@@ -133,6 +134,7 @@ export interface SetupVerificationResult {
 }
 
 export interface CreateApplicationData {
+  loginMethods?: ApplicationLoginMethods;
   name: string;
   logoUrl?: string;
   publicUrl?: string[];
@@ -145,6 +147,14 @@ export interface CreateApplicationData {
   tunnelId?: string;
   policy?: ApplicationPolicy;
   zoneId?: string;
+}
+
+export type ApplicationLoginMethods = { mode: 'all' } | { mode: 'selected'; providerIds: string[]; instantAuth?: boolean };
+
+export interface ApplicationIdentityProvider {
+  id: string;
+  name: string;
+  type: string;
 }
 
 export interface ApplicationAccessOption {
@@ -382,7 +392,9 @@ export interface TunnelHostnameChange {
 
 export interface TunnelHostnamePreview {
   confirmation: string;
+  removedRuleCount: number;
   applications: { id: string; name: string; otherHostnames: string[]; canDelete: boolean }[];
+  accessApplications: { id: string; name: string; action: 'delete' | 'update' }[];
   dnsToRemove?: string;
   dnsToCreate?: string;
   hostnameRetained: boolean;

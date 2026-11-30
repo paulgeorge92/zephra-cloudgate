@@ -12,11 +12,13 @@ import { JwtService } from '@nestjs/jwt';
 import { ApiAccessModule } from './api-access.module';
 import { ApplicationsModule } from '../applications/applications.module';
 import { UsersModule } from '../users/users.module';
+import { TunnelsModule } from '../tunnels/tunnels.module';
 import { CloudflareService } from '../cloudflare/cloudflare.service';
-import type { CloudflareAccessApplication, CloudflareAccessPolicy, CloudflareDNSRecord, CloudflareResponse, CloudflareTunnel } from '../cloudflare/cloudflare.types';
+import type { CloudflareAccessApplication, CloudflareAccessPolicy, CloudflareDNSRecord, CloudflareResponse, CloudflareTunnel, CloudflareTunnelConfig } from '../cloudflare/cloudflare.types';
 import { PrismaService } from '../prisma.service';
 import { HttpExceptionFilter } from '../shared/filters/http-exception.filter';
 import { ApplicationExposureTypeEnum, type Application, type ApplicationAccessOption, type ApplicationPolicyOption, type AuthResponse, type RequestResponse, type SetupStatus, type UpdateAdminProfileResult, type User } from '../shared/types';
+import type { TunnelHostnamePreview } from '../shared/types';
 
 const migrationsRoot = join(process.cwd(), 'prisma', 'migrations');
 const migrationNames = readdirSync(migrationsRoot, { withFileTypes: true })
@@ -31,7 +33,7 @@ function requireResult<T>({ data }: { data: RequestResponse<T> }): T {
   return data.result;
 }
 
-@Module({ imports: [ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true }), ApiAccessModule, ApplicationsModule, UsersModule] })
+@Module({ imports: [ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true }), ApiAccessModule, ApplicationsModule, UsersModule, TunnelsModule] })
 class AdminTestModule {}
 
 test('identity migration preserves legacy admin credentials and separates an imported membership', () => {
@@ -243,6 +245,9 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
     assert.equal(renamed.id, unlinked.id);
     assert.equal(renamed.name, 'Renamed');
     assert.equal(renamed.destinationUrl, 'tcp://localhost:4321');
+    const duplicate = await request('POST', '/applications', { ...draft, destinationUrl: 'http://LOCALHOST.:4321/a' }, token);
+    assert.equal(duplicate.status, 409);
+    assert.match(duplicate.data.message || '', /Origin localhost:4321 is already assigned to application "Renamed"/);
     assert.equal((await request('PUT', localEditPath, { name: 'Stale edit', expectedUpdatedAt: unlinked.updatedAt }, token)).status, 409);
     assert.equal(getAccess.mock.callCount(), 0);
 
@@ -254,7 +259,13 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
     const attachedApp = requireResult(attached);
     assert.notEqual(attachedApp.id, link.id);
     assert.equal(attachedApp.accessAppId, link.id);
-    assert.equal((await request('POST', '/applications', { ...draft, accessAppId: link.id }, token)).status, 409);
+    assert.equal((await request('POST', '/applications', { ...draft, destinationUrl: 'tcp://localhost:1235', accessAppId: link.id }, token)).status, 409);
+    assert.equal((await request('PUT', `/applications/${attachedApp.id}`, { destinationUrl: 'tcp://localhost:4321' }, token)).status, 409);
+    const duplicateWarp = await request('POST', '/applications', {
+      ...draft, exposureType: ApplicationExposureTypeEnum.WARP, destinationUrl: 'tcp://localhost:4321',
+    }, token);
+    assert.equal(duplicateWarp.status, 409);
+    assert.equal(createPayloads.length, 0);
     assert.equal(requireResult(await request<Application>('GET', `/applications/${attachedApp.id}`, undefined, token)).accessAppId, link.id);
     assert.deepEqual(requireResult(await request<ApplicationAccessOption[]>('GET', '/applications/access-options', undefined, token)).map(option => [option.id, option.linked]), [[link.id, true], [projection.id, false]]);
     assert.equal(publish.mock.callCount(), 0);
@@ -262,18 +273,18 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
 
     const policies = requireResult(await request<ApplicationPolicyOption[]>('GET', '/applications/policy-options', undefined, token));
     assert.deepEqual(policies.map(policy => policy.id), ['deny-policy', 'allow-policy']);
-    const accessDraft = { ...draft, accessDestination: 'http://192.168.1.20:8080', policy: { type: 'RESTRICTED', policyId: 'allow-policy' } };
+    const accessDraft = { ...draft, destinationUrl: 'tcp://localhost:2345', accessDestination: 'http://192.168.1.20:8080', policy: { type: 'RESTRICTED', policyId: 'allow-policy' } };
     assert.equal((await request('POST', '/applications', { ...accessDraft, accessAppId: link.id }, token)).status, 400);
-    assert.equal((await request('POST', '/applications', { ...draft, createAccess: true }, token)).status, 400);
+    assert.equal((await request('POST', '/applications', { ...accessDraft, createAccess: true, accessDestination: undefined }, token)).status, 400);
     const protectedLocal = requireResult(await request<Application>('POST', '/applications', accessDraft, token));
     assert.equal(protectedLocal.exposureType, ApplicationExposureTypeEnum.LOCAL);
     assert.equal(protectedLocal.accessAppId, 'created-access-1');
-    assert.equal(protectedLocal.destinationUrl, draft.destinationUrl);
+    assert.equal(protectedLocal.destinationUrl, accessDraft.destinationUrl);
     assert.deepEqual(createPayloads[0].destinations, [{ type: 'private', cidr: '192.168.1.20/32', port_range: '8080' }]);
     assert.deepEqual(createPayloads[0].policies, [{ id: 'allow-policy' }]);
     assert.equal(configureTunnel.mock.callCount(), 0);
 
-    const accessOnly = requireResult(await request<Application>('POST', '/applications', { ...draft, createAccess: true, accessDestination: 'https://wiki.internal' }, token));
+    const accessOnly = requireResult(await request<Application>('POST', '/applications', { ...draft, destinationUrl: 'tcp://localhost:3456', createAccess: true, accessDestination: 'https://wiki.internal' }, token));
     assert.equal(accessOnly.accessAppId, 'created-access-2');
     assert.deepEqual(createPayloads[1].destinations, [{ type: 'private', hostname: 'wiki.internal', port_range: '443' }]);
     assert.equal(createPayloads[1].policies, undefined);
@@ -284,7 +295,7 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
     await prisma.$executeRawUnsafe(`CREATE TRIGGER block_test_app BEFORE INSERT ON Application
       WHEN NEW.name = 'App that cannot be saved' BEGIN SELECT RAISE(ABORT, 'Test local save failure'); END`);
     try {
-      assert.equal((await request('POST', '/applications', { ...accessDraft, name: 'App that cannot be saved' }, token)).status, 500);
+      assert.equal((await request('POST', '/applications', { ...accessDraft, name: 'App that cannot be saved', destinationUrl: 'tcp://localhost:4567' }, token)).status, 500);
       assert.deepEqual(removed, ['created-access-3']);
     } finally {
       await prisma.$executeRawUnsafe('DROP TRIGGER block_test_app');
@@ -412,6 +423,186 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
       assert.equal(cleared.logoUrl, null);
       assert.equal(cleared.logoManagedLocally, true);
     });
+  });
+  await t.test('linking reads current login methods and updates Cloudflare only on request', async loginTest => {
+    const cloudflare = app.get(CloudflareService);
+    let remote: CloudflareAccessApplication = { id: 'login-app', type: 'rdp', name: 'Remote Desktop',
+      allowed_idps: ['pin'], auto_redirect_to_identity: true };
+    const reply = <T,>(result: T): CloudflareResponse<T> => ({ success: true, result: structuredClone(result), errors: [], messages: [] });
+    loginTest.mock.method(cloudflare, 'getAccessApp', async () => reply(remote));
+    loginTest.mock.method(cloudflare, 'getAllAccessIdentityProviders', async () => [{ id: 'pin', name: 'One-time PIN', type: 'onetimepin' }]);
+    const write = loginTest.mock.method(cloudflare, 'updateAccessApp', async (id: string, payload: CloudflareAccessApplication) => {
+      remote = { ...payload, id };
+      return reply(remote);
+    });
+    assert.deepEqual(requireResult(await request('GET', '/applications/login-method-options', undefined, token)),
+      [{ id: 'pin', name: 'One-time PIN', type: 'onetimepin' }]);
+    assert.deepEqual(requireResult(await request('GET', '/applications/access-options/login-app/login-methods', undefined, token)),
+      { mode: 'selected', providerIds: ['pin'], instantAuth: true });
+    const linked = requireResult(await request<Application>('POST', '/applications', {
+      name: 'Linked Local app', exposureType: ApplicationExposureTypeEnum.LOCAL, destinationType: 'URI',
+      destinationUrl: 'tcp://internal:6407', accessAppId: 'login-app',
+    }, token));
+    assert.equal(write.mock.callCount(), 0);
+    const edited = requireResult(await request<Application>('PUT', '/applications/' + linked.id, { loginMethods: { mode: 'all' } }, token));
+    assert.equal(edited.accessAppId, 'login-app');
+    assert.equal(write.mock.callCount(), 1);
+    assert.deepEqual(remote.allowed_idps, []);
+    assert.equal(remote.auto_redirect_to_identity, false);
+  });
+
+  await t.test('Add and Edit publish WARP routes through the authenticated application API', async warpTest => {
+    const cloudflare = app.get(CloudflareService);
+    const tunnelId = 'warp-tunnel';
+    const reply = <T,>(result: T): CloudflareResponse<T> => ({ success: true, result: structuredClone(result), errors: [], messages: [] });
+    let ipRoute: { id: string; network: string; tunnel_id: string } | null = null;
+    const hostnameRoutes: { id: string; hostname: string; tunnel_id: string }[] = [];
+    warpTest.mock.method(cloudflare, 'getTunnel', async (id: string) => reply({ id }));
+    warpTest.mock.method(cloudflare, 'getPrivateNetworkByIp', async () => ipRoute);
+    warpTest.mock.method(cloudflare, 'createPrivateNetwork', async (network: string, id: string) => {
+      ipRoute = { id: 'app-ip-route', network, tunnel_id: id };
+      return reply(ipRoute);
+    });
+    warpTest.mock.method(cloudflare, 'getAllPrivateHostnameRoutes', async () => hostnameRoutes);
+    warpTest.mock.method(cloudflare, 'createPrivateHostnameRoute', async (hostname: string, id: string) => {
+      const route = { id: 'app-hostname-route', hostname, tunnel_id: id };
+      hostnameRoutes.push(route);
+      return reply(route);
+    });
+    const access = warpTest.mock.method(cloudflare, 'createAccessApp', async () => {
+      throw new Error('Route-only WARP unexpectedly created an Access application');
+    });
+    const submitted = {
+      name: 'Private API application', destinationUrl: 'tcp://10.70.0.5:5200', destinationType: 'IP',
+      exposureType: ApplicationExposureTypeEnum.WARP, tunnelId,
+    };
+    const created = requireResult(await request<Application>('POST', '/applications', submitted, token));
+    assert.deepEqual(ipRoute, { id: 'app-ip-route', network: '10.70.0.5/32', tunnel_id: tunnelId });
+    assert.equal(created.accessAppId, undefined);
+    assert.equal(created.tunnelId, tunnelId);
+    const edited = requireResult(await request<Application>('PUT', '/applications/' + created.id, {
+      destinationUrl: 'tcp://wiki.warp.test:5200', destinationType: 'URI', expectedUpdatedAt: created.updatedAt,
+    }, token));
+    assert.deepEqual(hostnameRoutes, [{ id: 'app-hostname-route', hostname: 'wiki.warp.test', tunnel_id: tunnelId }]);
+    assert.ok(ipRoute);
+    assert.equal(edited.id, created.id);
+    assert.equal(edited.destinationUrl, 'tcp://wiki.warp.test:5200');
+    assert.equal(access.mock.callCount(), 0);
+  });
+
+  await t.test('a deleted tunnel hostname stays removed across imports until it is republished', async (hostnameTest) => {
+    const cloudflare = app.get(CloudflareService);
+    const prisma = app.get(PrismaService);
+    const hostname = 'retired.example.test';
+    const other = 'retained.example.test';
+    const origin = 'tcp://internal:8080';
+    const tunnelId = 'route-tunnel';
+    const reply = <T,>(result: T): CloudflareResponse<T> => ({ success: true, result: structuredClone(result), errors: [], messages: [] });
+    const rule = { hostname, service: origin };
+    let config = {
+      version: 1, source: 'cloudflare', config: { ingress: [
+        { ...rule, path: '/admin' }, rule, { hostname: other, service: origin }, { service: 'http_status:404' },
+      ] },
+    } as CloudflareTunnelConfig;
+    const record = (id: string, name: string) => ({ id, name, type: 'CNAME', content: tunnelId + '.cfargotunnel.com' } as CloudflareDNSRecord);
+    let dns = [record('retired-dns', hostname), record('retained-dns', other)];
+    const providerApps: (CloudflareAccessApplication & { id: string })[] = [
+      { id: 'retired-access', name: 'Retired only', type: 'bookmark', domain: hostname + '/admin' },
+      { id: 'retained-access', name: 'Keep other hostname', type: 'self_hosted',
+        destinations: [{ type: 'public', uri: hostname }, { type: 'public', uri: other }] },
+    ];
+    hostnameTest.mock.method(cloudflare, 'importAccountMembers', async () => 0);
+    hostnameTest.mock.method(cloudflare, 'getZones', async () => reply([{ id: 'zone', name: 'example.test' }]));
+    hostnameTest.mock.method(cloudflare, 'getTunnels', async () => reply([{ id: tunnelId }]));
+    hostnameTest.mock.method(cloudflare, 'getDnsRecords', async (_zone: string, host?: string) => reply(host ? dns.filter(item => item.name === host) : dns));
+    hostnameTest.mock.method(cloudflare, 'getTunnelConfig', async () => reply(config));
+    hostnameTest.mock.method(cloudflare, 'updateTunnelConfig', async (_id: string, next: CloudflareTunnelConfig['config']) => {
+      config = { ...config, config: next, version: config.version + 1 };
+      return reply(config);
+    });
+    hostnameTest.mock.method(cloudflare, 'deleteDnsRecord', async (_zone: string, id: string) => {
+      dns = dns.filter(item => item.id !== id);
+      return reply({ id });
+    });
+    hostnameTest.mock.method(cloudflare, 'getAllAccessApps', async () => providerApps);
+    hostnameTest.mock.method(cloudflare, 'getAllZoneAccessApps', async () => []);
+    hostnameTest.mock.method(cloudflare, 'getAccessPolicy', async (id: string) => reply({ id, name: 'Staff', decision: 'allow' }));
+    hostnameTest.mock.method(cloudflare, 'getAccessApp', async (id: string) => reply(providerApps.find(item => item.id === id)));
+    hostnameTest.mock.method(cloudflare, 'deleteAccessApp', async (id: string) => {
+      providerApps.splice(providerApps.findIndex(item => item.id === id), 1);
+      return reply(null);
+    });
+    hostnameTest.mock.method(cloudflare, 'updateAccessApp', async (id: string, patch: CloudflareAccessApplication) => {
+      const updated = { ...patch, id };
+      providerApps[providerApps.findIndex(item => item.id === id)] = updated;
+      return reply(updated);
+    });
+    const retainedAccess = providerApps.pop()!;
+    const applicationCount = await prisma.application.count();
+    const rejected = await request<Application>('POST', '/applications', {
+      name: 'Rejected protected reference', destinationType: 'URI', destinationUrl: origin,
+      exposureType: ApplicationExposureTypeEnum.PUBLIC_WITH_ACCESS, tunnelId, publicUrl: [other],
+      policy: { type: 'RESTRICTED', policyId: 'staff-policy' },
+    }, token);
+    assert.equal(rejected.status, 409);
+    assert.match(rejected.data.message || '', /has no self-hosted Access app covering the full hostname/);
+    assert.equal(await prisma.application.count(), applicationCount);
+    assert.equal(config.version, 1);
+    assert.equal(dns.length, 2);
+    providerApps.push(retainedAccess);
+    const local = { destinationType: 'URI', destinationUrl: origin, exposureType: ApplicationExposureTypeEnum.PUBLIC, tunnelId };
+    const single = await prisma.application.create({ data: {
+      ...local, accessAppId: 'retired-access', name: 'Only hostname', publicUrl: 'https://' + hostname + '/admin', dnsRecordId: 'retired-dns',
+    } });
+    const multi = await prisma.application.create({ data: {
+      ...local, accessAppId: 'retained-access', name: 'Two hostnames',
+      publicUrl: JSON.stringify(['https://' + hostname, 'https://' + other]), dnsRecordId: JSON.stringify(['retired-dns', 'retained-dns']),
+    } });
+    const shared = await request<Application>('POST', '/applications', {
+      ...local, name: 'New app', destinationUrl: 'tcp://different:8080', publicUrl: [other],
+    }, token);
+    assert.equal(shared.status, 409);
+    assert.match(shared.data.message || '', /Public hostname .* is already assigned to application "Two hostnames"/);
+    assert.equal(await prisma.application.count(), applicationCount + 2);
+    const reference = await prisma.application.create({ data: {
+      ...local, name: multi.name, publicUrl: other, dnsRecordId: 'retained-dns', sharedPublicHostnames: JSON.stringify([other]),
+    } });
+    assert.equal(config.version, 1);
+    assert.equal(dns.length, 2);
+    const routesUrl = '/tunnels/' + tunnelId + '/hostnames';
+    const deletion = { action: 'delete', rule };
+    assert.equal((await request('POST', routesUrl + '/preview', deletion)).status, 401);
+    const preview = requireResult(await request<TunnelHostnamePreview>('POST', routesUrl + '/preview', deletion, token));
+    assert.equal(preview.removedRuleCount, 2);
+    assert.deepEqual(preview.accessApplications.map(item => [item.id, item.action]), [
+      ['retained-access', 'update'], ['retired-access', 'delete'],
+    ]);
+    assert.deepEqual(preview.applications.filter(item => item.canDelete).map(item => item.id), [single.id]);
+    assert.equal((await request('POST', routesUrl, {
+      ...deletion, confirmation: preview.confirmation, deleteApplicationIds: [single.id],
+    }, token)).status, 201);
+    assert.ok(config.config.ingress.every(item => item.hostname !== hostname));
+    assert.deepEqual(dns.map(item => item.name), [other]);
+    assert.deepEqual(providerApps.map(item => item.id), ['retained-access']);
+    assert.deepEqual(providerApps[0].destinations, [{ type: 'public', uri: other }]);
+    assert.equal(await prisma.application.findUnique({ where: { id: single.id } }), null);
+    assert.deepEqual(JSON.parse((await prisma.application.findUniqueOrThrow({ where: { id: multi.id } })).publicUrl!), ['https://' + other]);
+
+    // An externally re-created Access app still must not republish a removed route by itself.
+    providerApps.push({ id: 'retired-access', name: 'Retired only', type: 'bookmark', domain: hostname + '/admin' });
+    await cloudflare.importData();
+    assert.equal(await prisma.application.findUnique({ where: { accessAppId: 'retired-access' } }), null);
+    const retained = await prisma.application.findUniqueOrThrow({ where: { id: multi.id } });
+    assert.deepEqual(JSON.parse(retained.publicUrl!), ['https://' + other]);
+    assert.ok(await prisma.application.findUnique({ where: { id: reference.id } }));
+    assert.ok(await prisma.unpublishedTunnelHostname.findUnique({ where: { hostname } }));
+
+    await prisma.unpublishedTunnelHostname.update({ where: { hostname }, data: { removedAt: new Date(Date.now() - 1000) } });
+    dns.push(record('republished-dns', hostname));
+    config.config.ingress.unshift({ ...rule, path: '/admin' });
+    await cloudflare.importData();
+    assert.ok(await prisma.application.findUnique({ where: { accessAppId: 'retired-access' } }));
+    assert.equal(await prisma.unpublishedTunnelHostname.findUnique({ where: { hostname } }), null);
   });
   assert.equal((await request('PATCH', '/auth/me', {})).status, 401);
   assert.equal((await request('PUT', '/users/' + adminId, { email: 'other@example.test' }, token)).status, 404);

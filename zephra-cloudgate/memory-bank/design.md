@@ -48,7 +48,7 @@ Server branding is stored as a JSON `ServerProfile` and used by setup, login, an
 | `/tunnels` | List/create/delete tunnels, install guidance/token | Cloudflare |
 | `/tunnels/[id]` | Status, routes, ingress, token, rename | Cloudflare |
 | `/applications` | Local and published cards with direct editing, app creation, live Access app and policy selection | SQLite and Cloudflare |
-| `/applications/[id]` | App detail, public URLs, policy and tunnel details, prefilled editor with a URL field for URI origins and shared protocol, IP address, and port fields for IP origins, and confirmation for changes to existing publication or protection | SQLite and Cloudflare |
+| `/applications/[id]` | App detail and prefilled editor with the same hostname and origin controls as Add Application, plus confirmation for changes to existing publication or protection | SQLite and Cloudflare |
 | `/devices` | Device cards and recent-online calculation | Cloudflare |
 | `/firewall` | Gateway rule list grouped by network/DNS/HTTP | Cloudflare |
 | `/firewall/create` | Metadata-driven traffic/identity expression builder and rule settings | Local JSON plus Cloudflare metadata/lists |
@@ -76,7 +76,11 @@ Login posts email/password, stores `access_token`, and moves to the dashboard. P
 
 ### Application publication
 
-The modal gathers application identity and destination, exposure (`PUBLIC`, `PUBLIC_WITH_ACCESS`, or `WARP`), one or more public hosts, optional Access policy, and tunnel. Backend orchestration creates DNS/ingress/Access resources and then stores a local projection. UI treats exposure type as the main status badge.
+The modal gathers application identity, origin, and exposure. Public and Protected apps select one or more public hostnames and a tunnel. Protected apps require one reusable Cloudflare Access policy and show its name, decision, and all selected hostnames in the final review. The backend verifies Access protection before publishing ingress and DNS, then saves the SQLite record. Exposure type is the main status badge.
+
+Private (WARP) deployment reviews the origin, selected tunnel, and optional reusable Access policy. The service checks effective private routing before applying changes, verifies any configured Access policy and destination, and provisions an IP or private hostname route as needed. Provisioning applies to the default virtual network for IP origins. The review explains the Cloudflare One Client traffic and hostname DNS requirements.
+
+The Access section of Add and Edit can use all configured login methods or a selected provider list. Instant Auth appears when one provider is selected. Linking an existing Access app displays its current login methods and requires an explicit edit to apply new settings.
 
 ### Gateway firewall design
 

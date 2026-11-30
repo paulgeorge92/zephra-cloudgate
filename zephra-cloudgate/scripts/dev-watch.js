@@ -36,6 +36,8 @@ const child = spawn(
     '--watch',
     '--watch-path=server',
     '-r',
+    './scripts/dev-watch-runtime.js',
+    '-r',
     'ts-node/register/transpile-only',
     'server/index.ts',
   ],

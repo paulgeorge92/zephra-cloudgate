@@ -105,8 +105,18 @@ export default function TunnelHostnameModal({ tunnelId, rule, action, onClose, o
             {impact.dnsToCreate && <p>Create tunnel DNS for <strong>{impact.dnsToCreate}</strong>.</p>}
             {impact.dnsToRemove && <p>Remove tunnel DNS for <strong>{impact.dnsToRemove}</strong>.</p>}
             {!impact.dnsToRemove && !impact.dnsToCreate && <p>Existing DNS records are kept.</p>}
-            {isDelete && impact.hostnameRetained && <p>Other ingress rules still use this hostname. Application links are kept.</p>}
+            {isDelete && <p>Remove {impact.removedRuleCount} tunnel {impact.removedRuleCount === 1 ? 'rule' : 'rules'} for this hostname.</p>}
           </div>
+          {isDelete && <div className="space-y-2">
+            <h3 className="text-sm font-semibold text-white">Cloudflare Access changes</h3>
+            {impact.accessApplications.length === 0 && <p className="text-sm text-slate-400">No Access apps list this exact hostname.</p>}
+            {impact.accessApplications.map(app => (
+              <div key={app.id} className="space-y-1 rounded-lg border border-white/10 p-3 text-sm">
+                <p className="font-semibold text-white">{app.name}</p>
+                <p className="text-slate-400">{app.action === 'delete' ? 'Delete this Access app' : 'Remove this hostname and keep the other destinations'}</p>
+              </div>
+            ))}
+          </div>}
           <div className="space-y-2">
             <h3 className="text-sm font-semibold text-white">Affected applications</h3>
             {impact.applications.length === 0 && <p className="text-sm text-slate-400">No CloudGate applications use this hostname.</p>}

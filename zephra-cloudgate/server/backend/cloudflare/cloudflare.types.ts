@@ -441,6 +441,13 @@ export interface CloudflareNetworkLog {
   registration_id: string;
 }
 
+export interface CloudflareHostnameRoute {
+  id: string;
+  hostname?: string;
+  tunnel_id?: string;
+  deleted_at?: string | null;
+}
+
 export interface CloudflareNetworkRoute {
   id: string;
   comment?: string;

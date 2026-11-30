@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-unsafe-function-type */
-import { Injectable } from '@nestjs/common';
+import { BadGatewayException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
 import { decrypt } from '../utils/crypto.util';
 import { normalizeEmail, requireEmail } from '../users/identity.util';
@@ -7,7 +7,8 @@ import axios, { AxiosResponse } from 'axios';
 
 import { CloudflareTunnelConfig, CloudflareAccessApplication, CloudflareMember, CloudflareResponse, CloudflareNetworkRoute, CloudflareAccountRole, CloudflareZone, CloudflareTunnelWithToken, CloudflareTunnel, CloudflareDevice, CloudflareTunnelConnectionDetail, CloudflareDNSRecord, CloudflareAccessPolicy, CloudflareContentCategory, CloudflareDevicePostureRule, CloudflareGatewayRule, CloudflareTrafficLog, CloudflareHTTPLog, CloudflareDNSLog, CloudflareNetworkLog, CloudflareR2ObjectStorage, CloudflareR2BucketDomain, CloudflareR2Object } from './cloudflare.types';
 import { ApplicationExposureTypeEnum, FirewallAppType, ReusableList, ReusableListEntry, SetupVerificationResult } from '../shared/types';
-import { findTunnelRoutes, projectApplications, reconcileApplications } from './application-import';
+import { findPublishedTunnelHostnames, findTunnelRoutes, projectApplications, reconcileApplications } from './application-import';
+import type { CloudflareHostnameRoute } from './cloudflare.types';
 
 const CONFIG_KEYS = {
   CF_ACCOUNT_ID: 'cf_account_id',
@@ -17,6 +18,12 @@ const CONFIG_KEYS = {
 } as const;
 
 type ConfigKey = (typeof CONFIG_KEYS)[keyof typeof CONFIG_KEYS];
+
+export class CloudflareRequestError extends Error {
+  constructor(message: string, readonly status?: number, readonly detail?: string, readonly networkCode?: string) {
+    super(message);
+  }
+}
 
 @Injectable()
 export class CloudflareService {
@@ -142,9 +149,12 @@ export class CloudflareService {
         messages: cfData.messages || [],
         result_info: cfData.result_info
       };
-    } catch (error: any) {
-      const errorData = error.response?.data || {};
-      throw new Error(errorData.errors?.[0]?.message || error.message || 'Cloudflare API Request Failed');
+    } catch (error: unknown) {
+      if (!axios.isAxiosError(error)) throw error;
+      const data = error.response?.data;
+      const detail = this.providerErrorDetail(data, [headers['X-Auth-Key'], headers['X-Auth-Email']]);
+      const networkCode = typeof error.code === 'string' && /^[A-Z][A-Z0-9_]{1,63}$/.test(error.code) ? error.code : undefined;
+      throw new CloudflareRequestError(detail || error.message || 'Cloudflare API request failed', error.response?.status, detail, networkCode);
     }
   }
 
@@ -353,6 +363,50 @@ export class CloudflareService {
     return this.apiRequest<CloudflareNetworkRoute[]>('GET', `/accounts/${accountId}/teamnet/routes`);
   }
 
+  async getPrivateNetworkByIp(ip: string): Promise<CloudflareNetworkRoute | null> {
+    const client = await this.getClient();
+    try {
+      const { success, result } = await this.apiRequest<CloudflareNetworkRoute>(
+        'GET', `/accounts/${client.accountId}/teamnet/routes/ip/${encodeURIComponent(ip)}`, undefined, undefined, client,
+      );
+      if (!success) throw new Error('Cloudflare rejected the route lookup.');
+      return result ?? null;
+    } catch (error) {
+      if (error instanceof CloudflareRequestError && error.status === 404) return null;
+      throw error;
+    }
+  }
+
+  async getDefaultPrivateNetworkId(): Promise<string> {
+    const client = await this.getClient();
+    const { success, result } = await this.apiRequest<{ id: string; is_default: boolean }[]>(
+      'GET', `/accounts/${client.accountId}/teamnet/virtual_networks`, undefined, { is_default: true }, client,
+    );
+    if (!success || !Array.isArray(result) || result.length !== 1 || !result[0]?.id) {
+      throw new Error('Cloudflare did not return a unique default virtual network.');
+    }
+    return result[0].id;
+  }
+
+  async getAllPrivateHostnameRoutes(): Promise<CloudflareHostnameRoute[]> {
+    const client = await this.getClient();
+    return this.getAllRecords((page, per_page) => this.apiRequest<CloudflareHostnameRoute[]>(
+      'GET', `/accounts/${client.accountId}/zerotrust/routes/hostname`, undefined, { page, per_page, is_deleted: false }, client,
+    ), 'private hostname route');
+  }
+
+  async createPrivateHostnameRoute(hostname: string, tunnelId: string): Promise<CloudflareResponse<CloudflareHostnameRoute>> {
+    const client = await this.getClient();
+    return this.apiRequest('POST', `/accounts/${client.accountId}/zerotrust/routes/hostname`, {
+      hostname, tunnel_id: tunnelId,
+    }, undefined, client);
+  }
+
+  async deletePrivateHostnameRoute(id: string): Promise<CloudflareResponse<CloudflareHostnameRoute>> {
+    const client = await this.getClient();
+    return this.apiRequest('DELETE', `/accounts/${client.accountId}/zerotrust/routes/hostname/${encodeURIComponent(id)}`, undefined, undefined, client);
+  }
+
   async createPrivateNetwork(cidr: string, tunnelId: string): Promise<CloudflareResponse<CloudflareNetworkRoute>> {
     const { accountId } = await this.getClient();
     return this.apiRequest<CloudflareNetworkRoute>('POST', `/accounts/${accountId}/teamnet/routes`, {
@@ -447,6 +501,14 @@ export class CloudflareService {
     return this.getAllRecords((page, size) => this.getAccessPolicies(page, size), 'Access policy');
   }
 
+  async getAllAccessIdentityProviders(): Promise<{ id: string; name: string; type: string }[]> {
+    const client = await this.getClient();
+    const records = await this.getAllRecords((page, per_page) => this.apiRequest<{ id: string; name: string; type: string }[]>(
+      'GET', `/accounts/${client.accountId}/access/identity_providers`, undefined, { page, per_page }, client,
+    ), 'Access identity provider');
+    return records.map(({ id, name, type }) => ({ id, name, type }));
+  }
+
   private async getAllRecords<T extends { id?: string }>(read: (page: number, size: number) => Promise<CloudflareResponse<T[]>>, resource: string, pageSize = 100): Promise<(T & { id: string })[]> {
     const records: (T & { id: string })[] = [];
     const ids = new Set<string>();
@@ -477,24 +539,46 @@ export class CloudflareService {
     throw new Error(`Cloudflare ${resource} pagination did not finish.`);
   }
 
-  async getAccessApp(id: string): Promise<CloudflareResponse<CloudflareAccessApplication>> {
+  private accessAppsPath(accountId: string, zoneId?: string) {
+    return zoneId ? `/zones/${encodeURIComponent(zoneId)}/access/apps` : `/accounts/${accountId}/access/apps`;
+  }
+
+  async getAccessApp(id: string, zoneId?: string): Promise<CloudflareResponse<CloudflareAccessApplication>> {
     const client = await this.getClient();
-    return this.apiRequest<CloudflareAccessApplication>('GET', `/accounts/${client.accountId}/access/apps/${encodeURIComponent(id)}`, undefined, undefined, client);
+    return this.apiRequest<CloudflareAccessApplication>('GET', `${this.accessAppsPath(client.accountId, zoneId)}/${encodeURIComponent(id)}`, undefined, undefined, client);
   }
 
-  async createAccessApp(data: CloudflareAccessApplication): Promise<CloudflareResponse<CloudflareAccessApplication>> {
-    const { accountId } = await this.getClient();
-    return this.apiRequest<CloudflareAccessApplication>('POST', `/accounts/${accountId}/access/apps`, data);
+  async createAccessApp(data: CloudflareAccessApplication, zoneId?: string): Promise<CloudflareResponse<CloudflareAccessApplication>> {
+    const client = await this.getClient().catch(() => {
+      throw new BadGatewayException('CloudGate could not load the Cloudflare credentials for Access application creation.');
+    });
+    let response: CloudflareResponse<CloudflareAccessApplication>;
+    try {
+      response = await this.apiRequest<CloudflareAccessApplication>('POST', this.accessAppsPath(client.accountId, zoneId), data, undefined, client);
+    } catch (error) {
+      if (error instanceof CloudflareRequestError) {
+        const reason = error.status
+          ? `Cloudflare returned HTTP ${error.status}. ${error.detail || 'It returned no error details.'}`
+          : `Could not reach the Cloudflare API${error.networkCode ? ` (${error.networkCode})` : ''}.`;
+        throw new BadGatewayException(`Access application creation failed. ${reason}`);
+      }
+      throw new BadGatewayException('CloudGate could not send the Access application creation request.');
+    }
+    if (!response.success) {
+      const detail = this.providerErrorDetail(response, [client.headers['X-Auth-Key'], client.headers['X-Auth-Email']]);
+      throw new BadGatewayException(`Cloudflare rejected Access application creation. ${detail || 'It returned no error details.'}`);
+    }
+    return response;
   }
 
-  async updateAccessApp(appId: string, data: CloudflareAccessApplication): Promise<CloudflareResponse<CloudflareAccessApplication>> {
-    const { accountId } = await this.getClient();
-    return this.apiRequest<CloudflareAccessApplication>('PUT', `/accounts/${accountId}/access/apps/${appId}`, data);
+  async updateAccessApp(appId: string, data: CloudflareAccessApplication, zoneId?: string): Promise<CloudflareResponse<CloudflareAccessApplication>> {
+    const client = await this.getClient();
+    return this.apiRequest<CloudflareAccessApplication>('PUT', `${this.accessAppsPath(client.accountId, zoneId)}/${encodeURIComponent(appId)}`, data, undefined, client);
   }
 
-  async deleteAccessApp(appId: string): Promise<CloudflareResponse<null>> {
-    const { accountId } = await this.getClient();
-    return this.apiRequest('DELETE', `/accounts/${accountId}/access/apps/${appId}`);
+  async deleteAccessApp(appId: string, zoneId?: string): Promise<CloudflareResponse<null>> {
+    const client = await this.getClient();
+    return this.apiRequest('DELETE', `${this.accessAppsPath(client.accountId, zoneId)}/${encodeURIComponent(appId)}`, undefined, undefined, client);
   }
 
   async getAccessPolicies(page?: number, per_page?: number): Promise<CloudflareResponse<CloudflareAccessPolicy[]>> {
@@ -762,14 +846,22 @@ export class CloudflareService {
   }
 
   private verificationResponseError(stage: string, status: number, data: { errors?: unknown } | null, apiKey: string): string {
+    return `${stage} (HTTP ${status}): ${this.providerErrorDetail(data, [apiKey]) || 'Cloudflare returned no error details.'}`;
+  }
+
+  private providerErrorDetail(data: { errors?: unknown } | null | undefined, secrets: (string | undefined)[]) {
     const errors = Array.isArray(data?.errors) ? data.errors.slice(0, 3) : [];
-    const details = errors.flatMap((error: { code?: unknown; message?: unknown } | null) => {
-      if (typeof error?.message !== 'string') return [];
-      const message = error.message.replaceAll(apiKey, '[redacted]').replace(/\s+/g, ' ').trim().slice(0, 240);
-      if (!message) return [];
-      return [Number.isInteger(error.code) ? `Cloudflare ${error.code}: ${message}` : message];
-    });
-    return `${stage} (HTTP ${status}): ${details.join('; ') || 'Cloudflare returned no error details.'}`;
+    return errors.flatMap((error: { code?: unknown; message?: unknown } | null) => {
+      let message = typeof error?.message === 'string' ? error.message : '';
+      for (const secret of secrets) {
+        if (secret) message = message.replaceAll(secret, '[redacted]');
+      }
+      message = message.replace(/\bBearer\s+\S+/gi, 'Bearer [redacted]')
+        .replace(/\b(x-auth-key|authorization|api[_ -]?key|token|secret|password)\s*[:=]\s*[^\s,;]+/gi, '$1=[redacted]')
+        .replace(/\s+/g, ' ').trim().slice(0, 240);
+      if (Number.isInteger(error?.code)) return [`Cloudflare ${error?.code}${message ? `: ${message}` : ''}`];
+      return message ? [message] : [];
+    }).join('; ');
   }
 
   private verificationConnectionError(error: unknown, stage: string): string {
@@ -855,6 +947,7 @@ export class CloudflareService {
   async importData(): Promise<{ users: number; applications: number }> {
     console.log('Starting Cloudflare data import...');
     try {
+      const snapshotStartedAt = new Date();
       const users = await this.importAccountMembers();
       const [zoneResponse, tunnels, accessApps] = await Promise.all([
         this.getZones(true),
@@ -884,19 +977,26 @@ export class CloudflareService {
       })));
 
       const routes = findTunnelRoutes(dns, ingressByTunnel);
+      const published = findPublishedTunnelHostnames(dns, ingressByTunnel);
       const accessIds = new Set(accessApps.map(app => app.id));
       const applications = await this.prisma.$transaction(async db => {
         const existing = await db.application.findMany({ orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] });
         const reservedAccessIds = new Set(existing.flatMap(row =>
           row.exposureType === ApplicationExposureTypeEnum.LOCAL && row.accessAppId ? [row.accessAppId] : [],
         ));
-        const projected = projectApplications(accessApps, routes, reservedAccessIds);
+        const markers = await db.unpublishedTunnelHostname.findMany();
+        // An in-flight import may have fetched the old route before it was removed.
+        const republished = new Set(markers.filter(marker => marker.removedAt < snapshotStartedAt && published.has(marker.hostname))
+          .map(marker => marker.hostname));
+        const unpublished = new Set(markers.filter(marker => !republished.has(marker.hostname)).map(marker => marker.hostname));
+        const projected = projectApplications(accessApps, routes.filter(route => !unpublished.has(route.hostname)), reservedAccessIds, unpublished);
         const { writes, removed } = reconcileApplications(projected, existing, accessIds);
         for (const { id, data } of writes) {
           if (id) await db.application.update({ where: { id }, data });
           else await db.application.create({ data });
         }
         if (removed.length) await db.application.deleteMany({ where: { id: { in: removed } } });
+        if (republished.size) await db.unpublishedTunnelHostname.deleteMany({ where: { hostname: { in: [...republished] } } });
         return writes.length;
       });
 

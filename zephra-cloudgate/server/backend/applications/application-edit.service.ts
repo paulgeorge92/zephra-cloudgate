@@ -1,17 +1,22 @@
 import { BadGatewayException, BadRequestException, ConflictException, HttpException, Injectable, NotFoundException } from '@nestjs/common';
-import { BlockList, isIP } from 'node:net';
+import { randomUUID } from 'node:crypto';
 import type { Application as StoredApplication } from '@prisma/client';
-import { CloudflareService } from '../cloudflare/cloudflare.service';
-import type { CloudflareAccessApplication, CloudflareDNSRecord, CloudflareIngressRule, CloudflareResponse, CloudflareTunnelConfig } from '../cloudflare/cloudflare.types';
+import { CloudflareRequestError, CloudflareService } from '../cloudflare/cloudflare.service';
+import type { CloudflareAccessApplication, CloudflareAppPrivateDestination, CloudflareDNSRecord, CloudflareIngressRule, CloudflareResponse, CloudflareTunnelConfig } from '../cloudflare/cloudflare.types';
 import { PrismaService } from '../prisma.service';
 import { normalizeServerLogoUrl } from '../shared/server-branding';
-import { ApplicationExposureTypeEnum as Exposure, type UpdateApplicationData } from '../shared/types';
+import { ApplicationExposureTypeEnum as Exposure, type CreateApplicationData, type UpdateApplicationData } from '../shared/types';
 import { getPrivateAccessDestination, parseStoredList, validateLocalDestination } from './application-fields';
+import { assertApplicationAssignmentsAvailable, newApplicationAssignments } from './application-assignments';
+import { findWarpRoute, matchesWarpDestination, provisionWarpRoute, verifyWarpTunnel, warpAccessDestination, warpOrigin } from './application-private-routing';
+import { loginMethodsPayload, supportsLoginMethods } from './application-login-methods';
 
 type TunnelConfig = CloudflareTunnelConfig['config'];
 type Undo = () => Promise<unknown>;
-type AccessPlan = { id?: string | null; previous?: CloudflareAccessApplication; payload?: CloudflareAccessApplication };
-type HostPlan = { hostname: string; zoneId: string; record?: CloudflareDNSRecord };
+export type AccessPlan = { id?: string | null; previous?: CloudflareAccessApplication; payload?: CloudflareAccessApplication; verifyLoginMethods?: boolean };
+type AccessProtection = { hosts: string[]; policyId?: string };
+type WarpAccessPlan = { plan: AccessPlan; verify?: { destination: CloudflareAppPrivateDestination; policyIds: string[]; allowAllNetworks: boolean } };
+type HostPlan = { hostname: string; zoneId: string; record?: CloudflareDNSRecord; reused?: boolean };
 
 @Injectable()
 export class ApplicationEditService {
@@ -21,51 +26,134 @@ export class ApplicationEditService {
 
   async update(id: string, input: UpdateApplicationData) {
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new BadRequestException('Enter valid application settings.');
-    if (this.editing) throw new ConflictException('Another application edit is in progress. Try again shortly.');
+    return this.withApplicationChange(async () => {
+      const current = await this.db.application.findUnique({ where: { id } });
+      if (!current) throw new NotFoundException('Application not found.');
+      if (input.expectedUpdatedAt !== undefined && input.expectedUpdatedAt !== current.updatedAt.toISOString()) {
+        throw new ConflictException('This application changed. Reload its settings before saving.');
+      }
+      return this.save(current, input);
+    });
+  }
+
+  async createPublished(input: CreateApplicationData) {
+    const now = new Date();
+    const draft: StoredApplication = {
+      id: randomUUID(), name: '', logoUrl: null, nameManagedLocally: true, logoManagedLocally: true,
+      publicUrl: null, dnsRecordId: null, sharedPublicHostnames: null, accessAppId: null, tunnelId: null,
+      destinationUrl: '', destinationType: 'URI', exposureType: Exposure.LOCAL, createdAt: now, updatedAt: now,
+    };
+    return this.withApplicationChange(() => this.save(draft, input, true));
+  }
+
+  async withApplicationChange<T>(change: () => Promise<T>) {
+    if (this.editing) throw new ConflictException('Another application change is in progress. Try again shortly.');
     this.editing = true;
     try {
-      return await this.edit(id, input);
+      return await change();
     } finally {
       this.editing = false;
     }
   }
 
-  private async edit(id: string, input: UpdateApplicationData) {
-    const current = await this.db.application.findUnique({ where: { id } });
-    if (!current) throw new NotFoundException('Application not found.');
-    const where = { id, updatedAt: current.updatedAt };
-    if (input.expectedUpdatedAt !== undefined && input.expectedUpdatedAt !== current.updatedAt.toISOString()) {
-      throw new ConflictException('This application changed. Reload its settings before saving.');
-    }
-
+  private async save(current: StoredApplication, input: UpdateApplicationData, creating = false) {
+    const where = { id: current.id, updatedAt: current.updatedAt };
     const state = editFields(current, input);
-    const routing = state.publicRoutingChanged ? await this.planPublicRouting(current, state) : undefined;
-    if (state.exposureType === Exposure.WARP && (state.exposureChanged || state.originChanged || state.tunnelChanged)) {
-      await this.checkPrivateRoute(state.destinationUrl, state.tunnelId);
+    const protectedApp = state.exposureType === Exposure.PUBLIC_WITH_ACCESS;
+    const warp = state.exposureType === Exposure.WARP;
+    if (warp && input.publicUrl?.length) throw new BadRequestException('WARP applications use a private origin and tunnel.');
+    if (creating && protectedApp && (input.policy?.type !== 'RESTRICTED' || !input.policy.policyId)) {
+      throw new BadRequestException('Select a reusable Cloudflare Access policy to publish a protected application.');
     }
-    const access = await this.planAccess(current, input, state);
+    const previous = creating ? undefined : current;
+    const assignments = newApplicationAssignments(state.destinationUrl, state.hosts, previous);
+    await assertApplicationAssignmentsAvailable(this.db, assignments, previous?.id);
+    const policyId = creating && protectedApp ? await this.verifyReusablePolicy(input.policy?.policyId) : undefined;
+    const knownShared = parseStoredList(current.sharedPublicHostnames).filter(host => state.hosts.includes(host));
+    const verifyShared = (knownShared.length || state.previousHosts.length) &&
+      (state.exposureChanged || input.policy || input.accessMode === 'configure');
+    const routing = state.publicRoutingChanged || verifyShared ? await this.planPublicRouting(current, state) : undefined;
+    const warpRouteChanged = warp && (state.exposureChanged || state.originChanged || state.tunnelChanged);
+    const warpTarget = warp && (warpRouteChanged || input.policy?.type === 'RESTRICTED' || input.accessMode === 'configure' || input.accessMode === 'link')
+      ? warpOrigin(state.destinationUrl, state.destinationType === 'CIDR') : undefined;
+    if (warpRouteChanged && warpTarget) {
+      await verifyWarpTunnel(this.cloudflare, state.tunnelId);
+      await findWarpRoute(this.cloudflare, warpTarget, state.tunnelId);
+    }
+    const borrowed = new Set(routing ? [...routing.next.values()].filter(host => host.reused).map(host => host.hostname) : knownShared);
+    if (input.loginMethods !== undefined && (borrowed.size || routing?.retainedHosts.size)) {
+      throw new ConflictException('Manage login methods for existing shared Access coverage in Cloudflare.');
+    }
+    if (routing && borrowed.size && protectedApp) {
+      await this.verifySharedProtection([...routing.next.values()].filter(host => host.reused), policyId ?? input.policy?.policyId);
+    }
+    if (routing && [...routing.next.keys()].some(host => routing.retainedHosts.has(host) && !borrowed.has(host)) &&
+        (state.exposureChanged || input.policy || input.accessMode === 'configure')) {
+      throw new ConflictException('The existing Access settings for a hostname shared with another application must be kept.');
+    }
+    const localHosts = state.hosts.filter(host => !borrowed.has(host));
+    const warpAccess = warp ? await this.planWarpAccess(current, input, state, warpTarget) : undefined;
+    const baseAccess = warpAccess?.plan ?? (creating
+      ? this.planPublishedCreation(state, localHosts, policyId ?? input.policy?.policyId)
+      : await this.planAccess(current, input, state, localHosts, routing?.retainedHosts));
+    const access = await this.planLoginMethods(baseAccess, input.loginMethods);
+    const protection = protectedApp && localHosts.length && (creating || state.publicRoutingChanged || input.policy)
+      ? { hosts: localHosts, policyId: policyId ?? input.policy?.policyId } : undefined;
 
     const undo: Undo[] = [];
+    const undoAfterRouting: Undo[] = [];
     const restoredDns = new Map<string, string>();
     try {
       // Retire old routes before moving Access coverage. Install new routes only after Access is ready.
       if (routing) await this.applyIngress(routing, undo, 'retire');
-      const accessAppId = await this.applyAccess(access, undo);
+      const accessAppId = await this.applyAccess(access, (creating && protectedApp) || warp ? undoAfterRouting : undo);
+      if (protection) await this.confirmProtection(accessAppId, protection);
+      if (warpAccess?.verify && accessAppId) {
+        const live = await call('verify the private Access destination', () => this.cloudflare.getAccessApp(accessAppId));
+        const { destination, policyIds, allowAllNetworks } = warpAccess.verify;
+        if (live?.id !== accessAppId || !live.allow_authenticate_via_warp || !hasWarpDestination(live, destination, allowAllNetworks) ||
+            !policyIds.every(id => live.policies?.some(policy => policy.id === id))) {
+          throw new BadGatewayException('Cloudflare did not confirm the required policy and private destination for WARP.');
+        }
+      }
+      if (warpRouteChanged && warpTarget) await provisionWarpRoute(this.cloudflare, warpTarget, state.tunnelId, undo);
       if (routing) await this.applyIngress(routing, undo, 'publish');
       const dnsRecordId = routing ? await this.applyDns(routing, current, undo, restoredDns) : current.dnsRecordId;
-      const saved = await this.db.application.updateMany({ where, data: {
+      if (routing?.newTunnel && [...routing.next.values()].some(host => host.reused || routing.retainedHosts.has(host.hostname))) {
+        const tunnelId = routing.newTunnel;
+        const config = await call('verify shared ingress', () => this.cloudflare.getTunnelConfig(tunnelId));
+        for (const host of routing.next.values()) {
+          if (!host.reused && !routing.retainedHosts.has(host.hostname)) continue;
+          const rule = findRoute(config?.config?.ingress ?? [], host.hostname);
+          if (!rule || !sameOrigin(rule.service, state.destinationUrl)) throw new ConflictException('Shared ingress changed during this operation. Try again.');
+        }
+      }
+      const data = {
         name: state.name, logoUrl: state.logoUrl, destinationType: state.destinationType, destinationUrl: state.destinationUrl,
         nameManagedLocally: current.nameManagedLocally || state.name !== current.name,
         logoManagedLocally: current.logoManagedLocally || input.logoUrl !== undefined,
         exposureType: state.exposureType, accessAppId, dnsRecordId,
         tunnelId: state.tunnelChanged || state.exposureChanged ? state.tunnelId || null : current.tunnelId,
         publicUrl: state.publicRoutingChanged ? JSON.stringify(state.hosts) : current.publicUrl,
-      } });
-      if (!saved.count) throw new ConflictException('This application changed while saving. Reload and try again.');
+        sharedPublicHostnames: routing ? (borrowed.size ? JSON.stringify([...borrowed]) : null) : current.sharedPublicHostnames,
+      };
+      return await this.db.$transaction(async db => {
+        await assertApplicationAssignmentsAvailable(db, assignments, previous?.id);
+        if (creating) return db.application.create({ data: { id: current.id, ...data } });
+        const saved = await db.application.updateMany({ where, data });
+        if (!saved.count) throw new ConflictException('This application changed while saving. Reload and try again.');
+        return db.application.findUniqueOrThrow({ where: { id: current.id } });
+      });
     } catch (error) {
       let incomplete = false;
       for (const restore of undo.reverse()) {
         try { await restore(); } catch { incomplete = true; }
+      }
+      // Keep new protection in place if published routing could not be undone.
+      if (!incomplete) {
+        for (const restore of undoAfterRouting.reverse()) {
+          try { await restore(); } catch { incomplete = true; }
+        }
       }
       if (restoredDns.size) {
         try {
@@ -74,11 +162,21 @@ export class ApplicationEditService {
           if (!saved.count) incomplete = true;
         } catch { incomplete = true; }
       }
-      if (incomplete) throw new BadGatewayException('The edit failed and some Cloudflare changes could not be restored. Check DNS, tunnel ingress, and Access in Cloudflare before retrying.');
+      if (incomplete) throw new BadGatewayException('Some Cloudflare changes could not be restored. Check tunnel routing, DNS, and Access in Cloudflare before retrying.');
       if (error instanceof HttpException) throw error;
       throw new BadGatewayException('CloudGate could not save the application. Applied Cloudflare changes were rolled back.');
     }
-    return this.db.application.findUniqueOrThrow({ where: { id } });
+  }
+
+  private planPublishedCreation(state: EditFields, ownedHosts: string[], policyId?: string): AccessPlan {
+    if (!ownedHosts.length) return {};
+    const isPublic = state.exposureType === Exposure.PUBLIC;
+    return { payload: {
+      name: state.name, type: isPublic ? 'bookmark' : 'self_hosted', domain: ownedHosts[0],
+      app_launcher_visible: true, logo_url: /^https?:\/\//i.test(state.logoUrl || '') ? state.logoUrl! : undefined,
+      ...(!isPublic && { destinations: ownedHosts.map(uri => ({ type: 'public', uri })) }),
+      ...(policyId && { policies: [{ id: identifier(policyId, 'Access policy') }] }),
+    } };
   }
 
   private async planPublicRouting(current: StoredApplication, state: EditFields) {
@@ -90,71 +188,102 @@ export class ApplicationEditService {
     const oldTunnel = previousHosts.length ? oldTunnels[0] : undefined;
     const newTunnel = state.hosts.length ? state.tunnelId : undefined;
     if (state.hosts.length && !newTunnel) throw new BadRequestException('Select a tunnel for the public hostnames.');
-    const old = new Map<string, HostPlan>();
-    const next = new Map<string, HostPlan>();
-    const savedIds = new Set(parseStoredList(current.dnsRecordId));
-    const zones = await call('read Cloudflare DNS zones', () => this.cloudflare.getZones(true));
-    const otherApps = await this.db.application.findMany({ where: { id: { not: current.id } }, select: { publicUrl: true, dnsRecordId: true } });
-    const otherHosts = new Set(otherApps.flatMap(app => parseStoredList(app.publicUrl).map(storedHostname)));
-    const otherIds = new Set(otherApps.flatMap(app => parseStoredList(app.dnsRecordId)));
-
-    for (const host of new Set([...previousHosts, ...state.hosts])) {
-      if (otherHosts.has(host)) throw new ConflictException(`${host} is registered to another CloudGate application.`);
-      const zone = zones.filter(zone => host === zone.name.toLowerCase() || host.endsWith(`.${zone.name.toLowerCase()}`))
-        .sort((a, b) => b.name.length - a.name.length)[0];
-      if (!zone) throw new ConflictException(`Cloudflare has no managed DNS zone for ${host}.`);
-      const template = { hostname: host, zoneId: zone.id };
-      const dns = await call(`read DNS for ${host}`, () => this.cloudflare.getDnsRecords(zone.id, host));
-      const records = dns.filter(record => storedHostname(record.name) === host);
-      if (previousHosts.includes(host)) {
-        const [record] = records;
-        if (records.length !== 1 || record.type !== 'CNAME' || !savedIds.has(record.id) || otherIds.has(record.id) ||
-            record.content?.replace(/\.$/, '').toLowerCase() !== `${oldTunnel}.cfargotunnel.com`.toLowerCase()) {
-          throw new ConflictException(`CloudGate cannot confirm ownership of DNS for ${host}. Reconcile this hostname in Cloudflare before editing it.`);
-        }
-        old.set(host, { ...template, record });
-      } else if (records.length) {
-        throw new ConflictException(`${host} already has a DNS record. Choose a different hostname.`);
-      }
-      if (state.hosts.includes(host)) next.set(host, old.get(host) ?? template);
-    }
 
     const tunnels = new Map<string, { before: CloudflareTunnelConfig; after: TunnelConfig }>();
-    const movingRules = new Map<string, CloudflareIngressRule>();
     for (const tunnelId of new Set([oldTunnel, newTunnel])) {
       if (!tunnelId) continue;
       const before = await call('read the tunnel ingress', () => this.cloudflare.getTunnelConfig(tunnelId));
-      if (!Array.isArray(before.config?.ingress)) throw new ConflictException('The tunnel has no readable managed ingress configuration.');
-      const existing = before.config.ingress;
-      if (tunnelId === oldTunnel) {
-        for (const host of previousHosts) {
-          const matches = existing.filter(rule => rule.hostname?.toLowerCase() === host);
-          if (matches.length !== 1 || matches[0].path || matches[0].service !== current.destinationUrl) {
-            throw new ConflictException(`Tunnel ingress for ${host} changed or contains path rules. Reconcile it before editing.`);
-          }
-          movingRules.set(host, matches[0]);
-        }
+      if (before?.source === 'local' || !Array.isArray(before?.config?.ingress)) {
+        throw new ConflictException('The tunnel has no readable managed ingress configuration.');
       }
+      tunnels.set(tunnelId, { before, after: before.config });
+    }
+    const old = new Map<string, HostPlan>();
+    const next = new Map<string, HostPlan>();
+    const savedIds = new Set(parseStoredList(current.dnsRecordId));
+    const borrowed = new Set(parseStoredList(current.sharedPublicHostnames));
+    const retainedHosts = new Set<string>();
+    const zones = await call('read Cloudflare DNS zones', () => this.cloudflare.getZones(true));
+    const otherApps = await this.db.application.findMany({
+      where: { id: { not: current.id } }, select: { publicUrl: true, dnsRecordId: true, destinationUrl: true },
+    });
+    const otherIds = new Set(otherApps.flatMap(app => parseStoredList(app.dnsRecordId)));
+    const otherRoutes = new Map<string, string[]>();
+    for (const app of otherApps) {
+      for (const host of parseStoredList(app.publicUrl).map(storedHostname)) {
+        const origins = otherRoutes.get(host) ?? [];
+        origins.push(app.destinationUrl);
+        otherRoutes.set(host, origins);
+      }
+    }
+
+    for (const host of new Set([...previousHosts, ...state.hosts])) {
+      const zone = zones.filter(zone => host === zone.name.toLowerCase() || host.endsWith('.' + zone.name.toLowerCase()))
+        .sort((a, b) => b.name.length - a.name.length)[0];
+      if (!zone) throw new ConflictException('Cloudflare has no managed DNS zone for ' + host + '.');
+      const template = { hostname: host, zoneId: zone.id };
+      const dns = await call('read DNS for ' + host, () => this.cloudflare.getDnsRecords(zone.id, host));
+      const records = dns.filter(record => storedHostname(record.name) === host);
+      const [record] = records;
+      const referenced = otherRoutes.has(host) || (record && otherIds.has(record.id));
+
+      if (previousHosts.includes(host)) {
+        const readonly = borrowed.has(host) || referenced;
+        if (readonly) retainedHosts.add(host);
+        const existingIngress = tunnels.get(oldTunnel!)!.before.config.ingress;
+        const rule = findRoute(existingIngress, host);
+        if (records.length !== 1 || !pointsToTunnel(record, oldTunnel) ||
+          (!readonly && !savedIds.has(record.id)) || !rule || (!readonly && !sameOrigin(rule.service, current.destinationUrl))) {
+          throw new ConflictException('CloudGate cannot confirm DNS and ingress for ' + host + '. Reconcile this hostname in Cloudflare before editing it.');
+        }
+        old.set(host, { ...template, record });
+        if (state.hosts.includes(host)) {
+          if (readonly && (oldTunnel !== newTunnel || !sameOrigin(rule.service, state.destinationUrl))) {
+            throw new ConflictException(host + ' is shared. It must keep its existing tunnel and origin.');
+          }
+          next.set(host, { ...template, record, reused: borrowed.has(host) });
+        }
+        continue;
+      }
+
+      const newIngress = tunnels.get(newTunnel!)!.before.config.ingress;
+      const rule = findRoute(newIngress, host);
+      const hasIngress = newIngress.some(rule => rule.hostname && storedHostname(rule.hostname) === host);
+      if (records.length || hasIngress || referenced) {
+        const otherOrigins = otherRoutes.get(host) ?? [];
+        if (!rule || !sameOrigin(rule.service, state.destinationUrl) ||
+            (records.length && (records.length !== 1 || !pointsToTunnel(record, newTunnel))) ||
+            otherOrigins.some(origin => origin && !sameOrigin(origin, state.destinationUrl))) {
+          throw new ConflictException(host + ' is already in use. Choose its existing tunnel and origin, or select a different hostname.');
+        }
+        next.set(host, { ...template, record, reused: true });
+      } else {
+        next.set(host, template);
+      }
+    }
+
+    for (const [tunnelId, tunnel] of tunnels) {
+      const existing = tunnel.before.config.ingress;
       const ingress = existing.flatMap(rule => {
-        const host = rule.hostname?.toLowerCase();
-        if (tunnelId !== oldTunnel || !host || !old.has(host)) return [rule];
+        const host = rule.hostname && storedHostname(rule.hostname);
+        if (tunnelId !== oldTunnel || !host || !old.has(host) || retainedHosts.has(host)) return [rule];
         return tunnelId === newTunnel && next.has(host) ? [{ ...rule, service: state.destinationUrl }] : [];
       });
       if (tunnelId === newTunnel) {
-        for (const host of state.hosts) {
-          if (tunnelId === oldTunnel && old.has(host)) continue;
-          if (ingress.some(rule => rule.hostname?.toLowerCase() === host)) throw new ConflictException(`The selected tunnel already has ingress for ${host}.`);
-          // Place new hostnames before any wildcard that would intercept them and before the catch-all.
-          const original = movingRules.get(host);
-          const rule = { ...original, hostname: host, service: state.destinationUrl };
-          const nextMatch = ingress.findIndex(rule => !rule.hostname || (rule.hostname.startsWith('*.') && host.endsWith(rule.hostname.slice(1).toLowerCase())));
-          ingress.splice(nextMatch < 0 ? ingress.length : nextMatch, 0, rule);
+        for (const [host, entry] of next) {
+          if (entry.reused || (tunnelId === oldTunnel && old.has(host))) continue;
+          if (ingress.some(rule => rule.hostname && storedHostname(rule.hostname) === host)) {
+            throw new ConflictException('The selected tunnel already has ingress for ' + host + '.');
+          }
+          const original = oldTunnel ? findRoute(tunnels.get(oldTunnel)!.before.config.ingress, host) : undefined;
+          const nextMatch = ingress.findIndex(rule => !rule.hostname || wildcardMatches(rule.hostname, host));
+          ingress.splice(nextMatch < 0 ? ingress.length : nextMatch, 0, { ...original, hostname: host, service: state.destinationUrl });
         }
       }
       if (!ingress.length || ingress[ingress.length - 1].hostname) ingress.push({ service: 'http_status:404' });
-      tunnels.set(tunnelId, { before, after: { ...before.config, ingress } });
+      tunnel.after = { ...tunnel.before.config, ingress };
     }
-    return { old, next, oldTunnel, newTunnel, tunnels };
+    return { old, next, oldTunnel, newTunnel, tunnels, retainedHosts };
   }
 
   private async applyIngress(plan: Awaited<ReturnType<ApplicationEditService['planPublicRouting']>>, undo: Undo[], phase: 'retire' | 'publish') {
@@ -164,8 +293,8 @@ export class ApplicationEditService {
       const after = phase === 'publish' ? tunnel.after : {
         ...before.config,
         ingress: before.config.ingress.filter(rule => {
-          const host = rule.hostname?.toLowerCase();
-          return !host || !plan.old.has(host) || (id === plan.newTunnel && plan.next.has(host));
+          const host = rule.hostname && storedHostname(rule.hostname);
+          return !host || !plan.old.has(host) || plan.retainedHosts.has(host) || (id === plan.newTunnel && plan.next.has(host));
         }),
       };
       if (same(before.config, after)) continue;
@@ -191,7 +320,9 @@ export class ApplicationEditService {
       const { hostname, zoneId, record } = host;
       const content = `${plan.newTunnel}.cfargotunnel.com`;
       if (record) {
-        if (plan.newTunnel !== plan.oldTunnel) {
+        if (host.reused || plan.retainedHosts.has(hostname)) {
+          await this.verifyDns(host);
+        } else if (plan.newTunnel !== plan.oldTunnel) {
           await this.verifyDns(host);
           await call(`update DNS for ${hostname}`, () => this.cloudflare.updateDnsRecord(zoneId, record.id, { content }));
           undo.push(async () => {
@@ -215,7 +346,7 @@ export class ApplicationEditService {
     }
     for (const host of plan.old.values()) {
       const { hostname, record, zoneId } = host;
-      if (plan.next.has(hostname) || !record) continue;
+      if (plan.next.has(hostname) || plan.retainedHosts.has(hostname) || !record) continue;
       await this.verifyDns(host);
       await call(`remove the previous DNS record for ${hostname}`, () => this.cloudflare.deleteDnsRecord(zoneId, record.id));
       undo.push(async () => {
@@ -237,7 +368,113 @@ export class ApplicationEditService {
     }
   }
 
-  private async planAccess(current: StoredApplication, input: UpdateApplicationData, state: EditFields): Promise<AccessPlan> {
+  private async verifySharedProtection(hosts: HostPlan[], policyId?: string) {
+    const zoneIds = [...new Set(hosts.map(host => host.zoneId))];
+    const results = await Promise.all([
+      this.cloudflare.getAllAccessApps(), ...zoneIds.map(zoneId => this.cloudflare.getAllZoneAccessApps(zoneId)),
+    ]).catch(() => { throw new BadGatewayException('CloudGate could not verify Access for the shared hostnames.'); });
+    const zoneApps = new Map(zoneIds.map((id, index) => [id, results[index + 1]]));
+    const verifiedApps = new Map<string, CloudflareAccessApplication>();
+    for (const { hostname, zoneId } of hosts) {
+      const apps = [...(zoneApps.get(zoneId) ?? []).map(app => ({ app, zone: zoneId })), ...results[0].map(app => ({ app, zone: undefined }))];
+      const matching = [...new Map(apps.map(entry => [entry.app.id, entry])).values()]
+        .filter(({ app }) => coversProtectedHosts(app, [hostname]));
+      if (!matching.length) throw new ConflictException(hostname + ' has no self-hosted Access app covering the full hostname. Choose Public to reuse this route, or configure Access in Cloudflare first.');
+      if (matching.length > 1) throw new ConflictException(hostname + ' matches multiple Cloudflare Access apps. Resolve their overlapping destinations before sharing it.');
+      const { app, zone } = matching[0];
+      const live = verifiedApps.get(app.id) ?? await call('read the Access app for ' + hostname, () => this.cloudflare.getAccessApp(app.id, zone));
+      if (live?.id !== app.id || !coversProtectedHosts(live, [hostname])) {
+        throw new ConflictException('Access coverage for ' + hostname + ' changed. Check the existing Access app and try again.');
+      }
+      verifiedApps.set(app.id, live);
+      const policies = live.policies;
+      if (!policies?.length) throw new ConflictException('Assign an Access policy to the existing Cloudflare Access app for ' + hostname + ' before sharing it as Protected.');
+      if (policyId && !policies.some(policy => policy.id === policyId)) {
+        throw new ConflictException(hostname + ' uses a different Access policy. Select a policy already attached to the existing Access app.');
+      }
+    }
+  }
+
+  private async verifyReusablePolicy(value: unknown) {
+    const id = identifier(value, 'Access policy');
+    const response = await this.cloudflare.getAccessPolicy(id).catch(error => {
+      if (error instanceof CloudflareRequestError && error.status === 404) {
+        throw new BadRequestException('The selected Access policy no longer exists. Choose another policy.');
+      }
+      throw new BadGatewayException('CloudGate could not verify the selected Access policy with Cloudflare. Try again.');
+    });
+    if (!response.success) throw new BadGatewayException('CloudGate could not verify the selected Access policy with Cloudflare. Try again.');
+    if (!response.result) throw new BadRequestException('The selected Access policy no longer exists. Choose another policy.');
+    if (response.result.id !== id) throw new BadGatewayException('Cloudflare returned a different Access policy. Refresh the policy list and try again.');
+    return id;
+  }
+
+  private async confirmProtection(id: string | null, { hosts, policyId }: AccessProtection) {
+    if (!id) throw new BadRequestException('Configure an Access app and policy for the protected hostnames.');
+    const app = await call('verify Access coverage and policy before publishing', () => this.cloudflare.getAccessApp(id));
+    if (app?.id !== id || !coversProtectedHosts(app, hosts) || !app.policies?.some(policy => !policyId || policy.id === policyId)) {
+      throw new BadGatewayException('Cloudflare did not confirm Access coverage and the required policy for every protected hostname.');
+    }
+  }
+
+  private async planWarpAccess(current: StoredApplication, input: UpdateApplicationData, state: EditFields,
+    target?: ReturnType<typeof warpOrigin>): Promise<WarpAccessPlan> {
+    const existingId = current.exposureType === Exposure.WARP ? current.accessAppId : null;
+    const mode = input.accessMode ?? (input.accessAppId ? 'link' : input.policy?.type === 'RESTRICTED' ? 'configure' : 'keep');
+    if (!['keep', 'unlink', 'link', 'configure'].includes(mode)) throw new BadRequestException('Choose a valid Access option.');
+    if (input.policy !== undefined && (!input.policy || !['OPEN', 'RESTRICTED'].includes(input.policy.type))) {
+      throw new BadRequestException('Choose a valid Access policy.');
+    }
+    if (input.accessDestination !== undefined) throw new BadRequestException('WARP Access uses the application origin and port.');
+    if (mode === 'unlink') return { plan: { id: null } };
+    if (!target || (mode === 'keep' && !existingId)) return { plan: { id: existingId } };
+    const destination = await warpAccessDestination(this.cloudflare, target);
+    if (mode === 'link') {
+      const selected = await this.readUnclaimedAccess(input.accessAppId, current.id);
+      if (!hasWarpDestination(selected, destination) || !selected.policies?.length) {
+        throw new BadRequestException('Choose an Access app with a policy for this private origin and port.');
+      }
+      return { plan: { id: selected.id } };
+    }
+    if (mode === 'configure' && input.policy?.type !== 'RESTRICTED' && (!existingId || input.policy?.type === 'OPEN')) {
+      throw new BadRequestException('Select a reusable policy to configure Access for this WARP application.');
+    }
+    const policyId = input.policy?.type === 'RESTRICTED' ? await this.verifyReusablePolicy(input.policy.policyId) : undefined;
+    const previous = existingId ? await call('read the existing private Access app', () => this.cloudflare.getAccessApp(existingId)) : undefined;
+    if (existingId && (previous?.id !== existingId || previous.type !== 'self_hosted' || !previous.destinations?.length ||
+      previous.destinations.some(item => item.type !== 'private'))) {
+      throw new ConflictException('The existing Access app has destinations that need to be managed in Cloudflare.');
+    }
+    const policyIds = previous?.policies?.map(policy => policy.id) ?? [];
+    const existingDestinations = previous?.destinations ?? [];
+    const covered = previous && hasWarpDestination(previous, destination);
+    if (policyId && existingDestinations.some(item => item.type !== 'private' || !matchesWarpDestination(item, destination)) &&
+      (policyIds.length !== 1 || policyIds[0] !== policyId)) {
+      throw new ConflictException('Changing this policy would also affect other private destinations. Manage their policies in Cloudflare first.');
+    }
+    const payload: CloudflareAccessApplication = {
+      ...previous && accessPayload(previous),
+      name: state.name, type: 'self_hosted', allow_authenticate_via_warp: true,
+      app_launcher_visible: previous?.app_launcher_visible ?? false,
+      ...((!previous || state.logoUrl !== current.logoUrl) && { logo_url: /^https?:\/\//i.test(state.logoUrl || '') ? state.logoUrl! : '' }),
+      // Keep protection on previously routed origins, including shared subnet routes.
+      destinations: covered ? existingDestinations : [...existingDestinations, destination],
+      ...(policyId && { policies: [{ id: policyId }] }),
+    };
+    return { plan: { id: existingId, previous, payload },
+      verify: { destination, policyIds: policyId ? [policyId] : policyIds, allowAllNetworks: !!covered } };
+  }
+
+  private async readUnclaimedAccess(value: unknown, applicationId: string) {
+    const id = identifier(value, 'Access application');
+    const claimed = await this.db.application.findUnique({ where: { accessAppId: id }, select: { id: true } });
+    if (claimed && claimed.id !== applicationId) throw new ConflictException('That Access app is already linked in CloudGate.');
+    const selected = await call('read the selected Access application', () => this.cloudflare.getAccessApp(id));
+    if (selected?.id !== id) throw new ConflictException('Cloudflare returned a different Access application.');
+    return selected;
+  }
+
+  private async planAccess(current: StoredApplication, input: UpdateApplicationData, state: EditFields, ownedHosts: string[], retainedHosts = new Set<string>()): Promise<AccessPlan> {
     const mode = input.accessMode ?? (input.accessAppId ? 'link' : input.createAccess || input.policy ? 'configure' : 'keep');
     if (!['keep', 'unlink', 'link', 'configure'].includes(mode)) throw new BadRequestException('Choose a valid Access option.');
     if (current.exposureType === Exposure.PUBLIC_WITH_ACCESS && state.exposureType === Exposure.PUBLIC &&
@@ -249,15 +486,12 @@ export class ApplicationEditService {
       return { id: null };
     }
     if (mode === 'link') {
-      const id = identifier(input.accessAppId, 'Access application');
-      const claimed = await this.db.application.findUnique({ where: { accessAppId: id }, select: { id: true } });
-      if (claimed && claimed.id !== current.id) throw new ConflictException('That Access app is already linked in CloudGate.');
-      const selected = await call('read the selected Access application', () => this.cloudflare.getAccessApp(id));
-      if (selected.id !== id) throw new ConflictException('Cloudflare returned a different Access application.');
+      const selected = await this.readUnclaimedAccess(input.accessAppId, current.id);
       if (state.exposureType === Exposure.PUBLIC_WITH_ACCESS) validateProtection(selected, state.hosts);
-      return { id };
+      return { id: selected.id };
     }
 
+    if (state.hosts.length && !ownedHosts.length && !current.accessAppId) return { id: null };
     if (state.exposureType === Exposure.LOCAL && mode === 'keep') return { id: current.accessAppId };
     const managed = current.exposureType !== Exposure.LOCAL;
     const updatesRemote = mode === 'configure' || (mode === 'keep' && !!current.accessAppId && managed &&
@@ -278,6 +512,11 @@ export class ApplicationEditService {
     }
     const changesPublicScope = state.previousHosts.length && (state.exposureChanged || state.hostsChanged || mode === 'configure');
     const previousHosts = state.previousHosts.map(storedHostname);
+    const retainedAccessHosts = previous?.type === 'self_hosted'
+      ? publicAccessUris(previous).map(exactHostname).filter(host => retainedHosts.has(host)) : [];
+    if (retainedAccessHosts.length && (input.policy !== undefined || state.exposureChanged)) {
+      throw new ConflictException('The existing Access app protects a shared hostname. Its protection must be kept.');
+    }
     if (previous && changesPublicScope && (previous.destinations?.some(item => item.type !== 'public') ||
       publicAccessUris(previous).some(uri => !previousHosts.includes(exactHostname(uri))))) {
       throw new ConflictException('The Access app covers additional destinations. Reconcile its scope in Cloudflare before changing routes or policies.');
@@ -288,17 +527,17 @@ export class ApplicationEditService {
     if (input.policy !== undefined) {
       if (!input.policy || !['OPEN', 'RESTRICTED'].includes(input.policy.type)) throw new BadRequestException('Choose a valid Access policy.');
       if (input.policy.type === 'RESTRICTED') {
-        const policyId = identifier(input.policy.policyId, 'Access policy');
-        const policy = await call('verify the Access policy', () => this.cloudflare.getAccessPolicy(policyId));
-        if (policy.id !== policyId) throw new ConflictException('Cloudflare returned a different policy.');
+        const policyId = await this.verifyReusablePolicy(input.policy.policyId);
         payload.policies = [{ id: policyId }];
       } else payload.policies = [];
     }
     if (!previous || state.exposureChanged || state.hostsChanged || mode === 'configure') {
       if (state.hosts.length) {
+        const accessHosts = [...new Set([...ownedHosts, ...retainedAccessHosts])];
+        if (!accessHosts.length) return { id: current.accessAppId };
         payload.type = state.exposureType === Exposure.PUBLIC && !payload.policies?.length ? 'bookmark' : 'self_hosted';
-        payload.destinations = payload.type === 'self_hosted' ? state.hosts.map(uri => ({ type: 'public', uri })) : undefined;
-        payload.domain = state.hosts[0];
+        payload.destinations = payload.type === 'self_hosted' ? accessHosts.map(uri => ({ type: 'public', uri })) : undefined;
+        payload.domain = accessHosts[0];
         payload.self_hosted_domains = undefined;
         payload.allow_authenticate_via_warp = false;
       } else if (input.accessDestination?.trim() || !previous || state.exposureChanged || !previous.destinations?.some(item => item.type === 'private')) {
@@ -308,14 +547,35 @@ export class ApplicationEditService {
         payload.self_hosted_domains = undefined;
         payload.allow_authenticate_via_warp = true;
       }
-    } else if (state.exposureType === Exposure.WARP && state.originChanged) {
-      payload.destinations = [getPrivateAccessDestination(state.destinationUrl)];
     }
-    if (state.exposureType === Exposure.PUBLIC_WITH_ACCESS) validateProtection(payload, state.hosts);
+    if (state.exposureType === Exposure.PUBLIC_WITH_ACCESS) validateProtection(payload, ownedHosts);
     return { id: current.accessAppId, previous, payload: accessPayload(payload) };
   }
 
-  private async applyAccess(plan: AccessPlan, undo: Undo[]) {
+  async planLoginMethods(plan: AccessPlan, input: UpdateApplicationData['loginMethods']): Promise<AccessPlan> {
+    if (input === undefined) return plan;
+    const previous = plan.previous ?? (plan.id
+      ? await call('read current login methods', () => this.cloudflare.getAccessApp(plan.id!)) : undefined);
+    if (plan.id && previous?.id !== plan.id) throw new ConflictException('Cloudflare returned a different Access application.');
+    const payload = plan.payload ?? previous;
+    if (!payload || !supportsLoginMethods(payload)) {
+      throw new BadRequestException('Login methods require a supported Cloudflare Access application.');
+    }
+    return { ...plan, previous, payload: { ...accessPayload(payload), ...await loginMethodsPayload(this.cloudflare, input) },
+      verifyLoginMethods: true };
+  }
+
+  private async confirmLoginMethods(id: string, plan: AccessPlan) {
+    if (!plan.verifyLoginMethods) return;
+    const live = await call('verify the saved login methods', () => this.cloudflare.getAccessApp(id));
+    const expected = plan.payload!;
+    if (live?.id !== id || !same([...(live.allowed_idps ?? [])].sort(), [...(expected.allowed_idps ?? [])].sort()) ||
+        !!live.auto_redirect_to_identity !== !!expected.auto_redirect_to_identity) {
+      throw new BadGatewayException('Cloudflare did not confirm the selected login methods.');
+    }
+  }
+
+  async applyAccess(plan: AccessPlan, undo: Undo[]) {
     const { payload } = plan;
     if (!payload) return plan.id ?? null;
     if (plan.id && plan.previous) {
@@ -331,36 +591,18 @@ export class ApplicationEditService {
         await call('restore the Access application', () => this.cloudflare.updateAccessApp(id, before));
       });
       if (applied?.id !== id || applied.type !== payload.type) throw new BadGatewayException('Cloudflare could not preserve the Access application with the requested type.');
+      await this.confirmLoginMethods(id, plan);
       return id;
     }
-    const created = await call('create the Access application', () => this.cloudflare.createAccessApp(payload));
-    if (!created?.id) throw new BadGatewayException('Cloudflare did not return the Access app ID. Check Cloudflare before retrying.');
+    const response = await this.cloudflare.createAccessApp(payload);
+    const created = response.success ? response.result : undefined;
+    if (!created?.id) throw new BadGatewayException('Cloudflare did not confirm creation of the Access application. Check Cloudflare before retrying.');
     const id = created.id;
     undo.push(() => call('remove the new Access app', () => this.cloudflare.deleteAccessApp(id)));
+    await this.confirmLoginMethods(id, plan);
     return id;
   }
 
-  private async checkPrivateRoute(origin: string, tunnel: string) {
-    if (!tunnel) return; // Hostname routing and other connectors can be managed outside CloudGate.
-    validateLocalDestination(origin, 'URI');
-    const host = new URL(origin).hostname.replace(/^\[|\]$/g, '');
-    const version = isIP(host);
-    if (!version) {
-      await call('verify the selected private tunnel', () => this.cloudflare.getTunnelConfig(tunnel));
-      return;
-    }
-    const family = version === 4 ? 'ipv4' : 'ipv6';
-    const routes = await call('read Cloudflare private routes', () => this.cloudflare.getPrivateNetworks());
-    const covered = routes.some(route => {
-      if (route.deleted_at || route.tunnel_id !== tunnel || !route.network) return false;
-      const [network, prefix] = route.network.split('/');
-      if (!network || !prefix || !/^\d+$/.test(prefix) || Number(prefix) > (version === 4 ? 32 : 128) || isIP(network) !== version) return false;
-      const ranges = new BlockList();
-      ranges.addSubnet(network, Number(prefix), family);
-      return ranges.check(host, family);
-    });
-    if (!covered) throw new ConflictException('The selected tunnel has no private route for this IP. Configure a route in Cloudflare first.');
-  }
 }
 
 function editFields(current: StoredApplication, input: UpdateApplicationData) {
@@ -412,6 +654,27 @@ function storedHostname(value: string) {
   return value.trim().replace(/^https?:\/\//i, '').split(/[/?#]/, 1)[0].replace(/\.$/, '').toLowerCase();
 }
 
+function sameOrigin(a: string, b: string) {
+  try { return new URL(a.trim()).href === new URL(b.trim()).href; } catch { return a.trim() === b.trim(); }
+}
+
+function pointsToTunnel(record?: CloudflareDNSRecord, tunnelId?: string) {
+  if (!tunnelId || record?.type !== 'CNAME') return false;
+  const target = record.content?.trim().replace(/\.$/, '').toLowerCase();
+  return target === tunnelId.toLowerCase() + '.cfargotunnel.com' || target === tunnelId.toLowerCase() + '.fed-cfargotunnel.com';
+}
+
+function wildcardMatches(pattern: string, host: string) {
+  return pattern.startsWith('*.') && host.endsWith(pattern.slice(1).toLowerCase());
+}
+
+function findRoute(ingress: CloudflareIngressRule[], host: string) {
+  const exact = ingress.filter(rule => rule.hostname && storedHostname(rule.hostname) === host);
+  if (exact.length !== 1 || exact[0].path) return undefined;
+  const first = ingress.find(rule => !rule.hostname || storedHostname(rule.hostname) === host || wildcardMatches(rule.hostname, host));
+  return first === exact[0] ? first : undefined;
+}
+
 function hostname(value: string) {
   const host = storedHostname(value);
   if (!/^(?:https?:\/\/)?[^/:?#]+\/?$/i.test(value.trim()) || host.length > 253 || !host.includes('.') ||
@@ -422,10 +685,18 @@ function hostname(value: string) {
 }
 
 function validateProtection(app: CloudflareAccessApplication, hosts: string[]) {
-  const destinations = publicAccessUris(app).map(exactHostname);
-  if (app.type !== 'self_hosted' || !app.policies?.length || !hosts.every(host => destinations.includes(host))) {
+  if (!coversProtectedHosts(app, hosts) || !app.policies?.length) {
     throw new BadRequestException('The Access app must have a policy and cover every protected hostname.');
   }
+}
+
+function coversProtectedHosts(app: CloudflareAccessApplication, hosts: string[]) {
+  const destinations = publicAccessUris(app).map(exactHostname);
+  return app.type === 'self_hosted' && hosts.every(host => destinations.includes(host));
+}
+
+function hasWarpDestination(app: CloudflareAccessApplication, destination: CloudflareAppPrivateDestination, allowAllNetworks = true) {
+  return app.type === 'self_hosted' && app.destinations?.some(item => item.type === 'private' && matchesWarpDestination(item, destination, allowAllNetworks));
 }
 
 function publicAccessUris(app: CloudflareAccessApplication) {

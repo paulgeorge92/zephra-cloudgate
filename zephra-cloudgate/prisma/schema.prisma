@@ -35,6 +35,7 @@ model Application {
   nameManagedLocally Boolean  @default(true)
   logoManagedLocally Boolean  @default(true)
   publicUrl          String?
+  sharedPublicHostnames String?
   destinationType    String   // "URI", "IP"
   destinationUrl     String   // e.g., "http://localhost:8080"
   exposureType       String   // "LOCAL", "PUBLIC", "PUBLIC_WITH_ACCESS", "WARP"
@@ -42,6 +43,11 @@ model Application {
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
   dnsRecordId        String?  // Cloudflare DNS Record UUID (stored as plain string)
+}
+
+model UnpublishedTunnelHostname {
+  hostname  String   @id
+  removedAt DateTime @default(now())
 }
 
 model Configuration {

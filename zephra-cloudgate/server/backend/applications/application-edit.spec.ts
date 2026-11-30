@@ -1,10 +1,11 @@
 import 'reflect-metadata';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { HttpException } from '@nestjs/common';
+import { BadGatewayException, HttpException } from '@nestjs/common';
 import type { Application } from '@prisma/client';
-import type { CloudflareService } from '../cloudflare/cloudflare.service';
-import type { CloudflareAccessApplication, CloudflareDNSRecord, CloudflareResponse, CloudflareTunnelConfig } from '../cloudflare/cloudflare.types';
+import { CloudflareRequestError, type CloudflareService } from '../cloudflare/cloudflare.service';
+import { projectApplications, reconcileApplications } from '../cloudflare/application-import';
+import type { CloudflareAccessApplication, CloudflareDNSRecord, CloudflareHostnameRoute, CloudflareNetworkRoute, CloudflareResponse, CloudflareTunnelConfig } from '../cloudflare/cloudflare.types';
 import type { PrismaService } from '../prisma.service';
 import { ApplicationExposureTypeEnum as Exposure } from '../shared/types';
 import { ApplicationEditService } from './application-edit.service';
@@ -27,7 +28,7 @@ function fixture() {
     id: 'local-id', name: 'App', logoUrl: null, nameManagedLocally: true, logoManagedLocally: true,
     destinationType: 'URI', destinationUrl: 'http://origin:8080',
     exposureType: Exposure.PUBLIC_WITH_ACCESS, accessAppId: 'existing-access', tunnelId: 'tunnel-a',
-    publicUrl: JSON.stringify([oldHost]), dnsRecordId: 'original-dns', createdAt: changedAt, updatedAt: changedAt,
+    publicUrl: JSON.stringify([oldHost]), sharedPublicHostnames: null, dnsRecordId: 'original-dns', createdAt: changedAt, updatedAt: changedAt,
   } as Application;
   const ingress = [
     { hostname: oldHost, service: row.destinationUrl, originRequest: { noTLSVerify: true } },
@@ -42,17 +43,34 @@ function fixture() {
     access: { id: 'existing-access', name: row.name, type: 'self_hosted', domain: oldHost,
       destinations: [{ type: 'public', uri: oldHost }], policies: [{ id: 'staff-policy' }],
     } as CloudflareAccessApplication,
+    createdAccess: undefined as CloudflareAccessApplication | undefined,
+    ipRoutes: new Map<string, CloudflareNetworkRoute>([
+      ['192.168.1.20', { id: 'existing-subnet', tunnel_id: 'tunnel-a', network: '192.168.1.0/24', created_at: '' }],
+      ['10.0.0.10', { id: 'another-subnet', tunnel_id: 'tunnel-b', network: '10.0.0.0/24', created_at: '' }],
+    ]),
+    hostnameRoutes: [] as CloudflareHostnameRoute[],
+    dnsZones: [] as string[],
+    others: [] as Application[],
+    claimAtSave: undefined as Application | undefined,
     writes: [] as string[],
     failDelete: false,
     failSave: false,
   };
-  const db = { application: {
+  const db = { $transaction: async (action: (client: PrismaService) => Promise<unknown>) => {
+    if (state.claimAtSave) state.others.push(state.claimAtSave);
+    return action(db);
+  }, application: {
     findUnique: async ({ where }: { where: { id?: string; accessAppId?: string } }) => {
       if (where.id === state.row.id || where.accessAppId === state.row.accessAppId) return structuredClone(state.row);
       return null;
     },
     findUniqueOrThrow: async () => structuredClone(state.row),
-    findMany: async () => [],
+    findMany: async () => structuredClone(state.others),
+    create: async ({ data }: { data: Application }) => {
+      if (state.failSave) throw new Error('SQLite write failed');
+      state.writes.push('sqlite-create');
+      return structuredClone(data);
+    },
     updateMany: async ({ data }: { data: Partial<Application> }) => {
       if (state.failSave) {
         state.failSave = false;
@@ -66,7 +84,7 @@ function fixture() {
   const cloudflare = {
     getZones: async (accountOnly: boolean) => {
       assert.equal(accountOnly, true);
-      return response([{ id: 'zone', name: 'example.test' }]);
+      return response([{ id: 'zone', name: 'example.test' }, { id: 'second-zone', name: 'another.test' }]);
     },
     getDnsRecords: async (_zone: string, host: string) => response(state.records.filter(record => record.name === host)),
     getTunnelConfig: async (id: string) => response(id === 'tunnel-a' ? state.tunnel : state.secondTunnel),
@@ -76,15 +94,64 @@ function fixture() {
       state[key] = { ...state[key], version: state[key].version + 1, config: structuredClone(config) };
       return response(state[key]);
     },
-    getPrivateNetworks: async () => response([{ tunnel_id: 'tunnel-a', network: '192.168.1.0/24' }]),
-    getAccessApp: async () => response(state.access),
+    getTunnel: async (id: string) => response({ id, deleted_at: null }),
+    getPrivateNetworkByIp: async (address: string) => structuredClone(state.ipRoutes.get(address) ?? null),
+    getDefaultPrivateNetworkId: async () => 'default-network',
+    getAllAccessIdentityProviders: async () => [
+      { id: 'pin', name: 'One-time PIN', type: 'onetimepin' },
+      { id: 'google', name: 'Google', type: 'google' },
+    ],
+    createPrivateNetwork: async (network: string, tunnel_id: string) => {
+      state.writes.push('create-ip-route');
+      const route = { id: 'new-ip-route', network, tunnel_id, created_at: '' };
+      state.ipRoutes.set(network.split('/')[0], route);
+      return response(route);
+    },
+    deletePrivateNetwork: async (id: string) => {
+      state.writes.push('delete-ip-route');
+      for (const [address, route] of state.ipRoutes) if (route.id === id) state.ipRoutes.delete(address);
+      return response(null);
+    },
+    getAllPrivateHostnameRoutes: async () => structuredClone(state.hostnameRoutes),
+    createPrivateHostnameRoute: async (hostname: string, tunnel_id: string) => {
+      state.writes.push('create-hostname-route');
+      const route = { id: 'new-hostname-route', hostname, tunnel_id };
+      state.hostnameRoutes.push(route);
+      return response(route);
+    },
+    deletePrivateHostnameRoute: async (id: string) => {
+      state.writes.push('delete-hostname-route');
+      state.hostnameRoutes = state.hostnameRoutes.filter(route => route.id !== id);
+      return response(null);
+    },
+    getAccessApp: async (id: string) => {
+      if (id === 'new-access') {
+        state.writes.push('verify-access');
+        return response(state.createdAccess);
+      }
+      return response(state.access);
+    },
+    getAccessPolicy: async (id: string) => response({ id, name: id, decision: 'allow' }),
+    getAllAccessApps: async () => [structuredClone(state.access)],
+    getAllZoneAccessApps: async () => [],
+    createAccessApp: async (access: CloudflareAccessApplication) => {
+      state.writes.push('create-access');
+      state.createdAccess = { ...structuredClone(access), id: 'new-access' };
+      return response(state.createdAccess);
+    },
+    deleteAccessApp: async () => {
+      state.writes.push('delete-access');
+      state.createdAccess = undefined;
+      return response(null);
+    },
     updateAccessApp: async (id: string, access: CloudflareAccessApplication) => {
       state.writes.push('access');
       state.access = { ...structuredClone(access), id };
       return response(state.access);
     },
-    createDnsRecord: async (_zone: string, record: CloudflareDNSRecord) => {
+    createDnsRecord: async (zone: string, record: CloudflareDNSRecord) => {
       state.writes.push('create-dns');
+      state.dnsZones.push(zone);
       const created = { ...dnsRecord(record.name === oldHost ? 'restored-dns' : 'new-dns', record.name), ...record };
       state.records.push(created);
       return response(created);
@@ -145,14 +212,128 @@ test('moves a hostname to another tunnel and updates its existing DNS record', a
   assert.deepEqual(state.writes, ['ingress', 'ingress', 'update-dns', 'sqlite']);
 });
 
-test('private IP edits use the tunnel’s existing route and reject an uncovered origin', async () => {
+test('private IP edits reuse an effective route and reject a route on another tunnel', async () => {
   const { service, state } = fixture();
   state.row = { ...state.row, exposureType: Exposure.WARP, accessAppId: null, publicUrl: null, dnsRecordId: null };
-  await assert.rejects(service.update(state.row.id, { destinationUrl: 'http://10.0.0.10:8080' }), status(409, /no private route/));
+  await assert.rejects(service.update(state.row.id, { destinationUrl: 'http://10.0.0.10:8080' }), status(409, /uses another tunnel/));
   assert.deepEqual(state.writes, []);
   const result = await service.update(state.row.id, { destinationUrl: 'http://192.168.1.20:8080' });
   assert.equal(result.destinationUrl, 'http://192.168.1.20:8080');
   assert.deepEqual(state.writes, ['sqlite']);
+});
+
+function warpDraft(destinationUrl: string, policy?: { type: 'RESTRICTED'; policyId: string }) {
+  return { name: 'Private application', destinationType: 'URI' as const, destinationUrl,
+    exposureType: Exposure.WARP, tunnelId: 'tunnel-a', policy };
+}
+
+test('publishes IPv4 and IPv6 WARP routes for single addresses without creating Access for route-only deployment', async t => {
+  for (const [destination, host, cidr] of [
+    ['http://192.168.10.2:8080', '192.168.10.2', '192.168.10.2/32'],
+    ['https://[fd00:1:0:0:0:0:0:5]', 'fd00:1::5', 'fd00:1::5/128'],
+  ]) {
+    await t.test(cidr, async () => {
+      const { service, state } = fixture();
+      const result = await service.createPublished(warpDraft(destination));
+      assert.equal(state.ipRoutes.get(host)?.network, cidr);
+      assert.equal(result.accessAppId, null);
+      assert.equal(result.tunnelId, 'tunnel-a');
+      assert.deepEqual(state.writes, ['create-ip-route', 'sqlite-create']);
+    });
+  }
+});
+
+test('uses a private hostname route and verifies its exact-port Access policy before publishing', async () => {
+  const { service, state } = fixture();
+  await service.createPublished(warpDraft('http://Wiki.Internal:8080', { type: 'RESTRICTED', policyId: 'staff-policy' }));
+  assert.deepEqual(state.hostnameRoutes, [{ id: 'new-hostname-route', hostname: 'wiki.internal', tunnel_id: 'tunnel-a' }]);
+  assert.deepEqual(state.createdAccess?.destinations, [{ type: 'private', hostname: 'wiki.internal', port_range: '8080' }]);
+  assert.deepEqual(state.createdAccess?.policies, [{ id: 'staff-policy' }]);
+  assert.deepEqual(state.writes, ['create-access', 'verify-access', 'create-hostname-route', 'sqlite-create']);
+});
+
+test('scopes protected IP Access to the default virtual network and reuses the covering subnet', async () => {
+  const { service, state } = fixture();
+  await service.createPublished(warpDraft('https://192.168.1.20', { type: 'RESTRICTED', policyId: 'staff-policy' }));
+  assert.deepEqual(state.createdAccess?.destinations, [{
+    type: 'private', cidr: '192.168.1.20/32', port_range: '443', vnet_id: 'default-network',
+  }]);
+  assert.deepEqual(state.writes, ['create-access', 'verify-access', 'sqlite-create']);
+});
+
+test('checks the transport and virtual network scope before publishing a protected WARP route', async t => {
+  for (const destination of [
+    { type: 'private', cidr: '192.168.10.2/32', port_range: '443', vnet_id: 'default-network', l4_protocol: 'udp' },
+    { type: 'private', cidr: '192.168.10.2/32', port_range: '443' },
+  ]) {
+    const { service, state, cloudflare } = fixture();
+    t.mock.method(cloudflare, 'getAccessApp', async () => response({ ...state.createdAccess, destinations: [destination] }));
+    await assert.rejects(service.createPublished(warpDraft('https://192.168.10.2', { type: 'RESTRICTED', policyId: 'staff-policy' })),
+      status(502, /did not confirm the required policy and private destination/));
+    assert.deepEqual(state.writes, ['create-access', 'delete-access']);
+  }
+});
+
+test('rejects a hostname route on another tunnel and a stale WARP Access policy before writes', async t => {
+  const { service, state, cloudflare } = fixture();
+  state.hostnameRoutes.push({ id: 'external', hostname: 'wiki.internal', tunnel_id: 'tunnel-b' });
+  await assert.rejects(service.createPublished(warpDraft('http://wiki.internal')), status(409, /uses another tunnel/));
+  t.mock.method(cloudflare, 'getAccessPolicy', async () => { throw new CloudflareRequestError('Missing', 404); });
+  await assert.rejects(service.createPublished(warpDraft('http://other.internal', { type: 'RESTRICTED', policyId: 'missing' })),
+    status(400, /no longer exists/));
+  assert.deepEqual(state.writes, []);
+});
+
+test('provisions a changed WARP origin while preserving previous private Access coverage', async () => {
+  const { service, state } = fixture();
+  state.row = { ...state.row, exposureType: Exposure.WARP, publicUrl: null, dnsRecordId: null, destinationUrl: 'https://192.168.1.20' };
+  state.access = { ...state.access, domain: undefined, destinations: [{ type: 'private', cidr: '192.168.1.20/32', port_range: '443' }] };
+  const result = await service.update(state.row.id, { destinationUrl: 'https://wiki.internal' });
+  assert.equal(result.id, state.row.id);
+  assert.equal(result.accessAppId, 'existing-access');
+  assert.deepEqual(state.access.destinations, [
+    { type: 'private', cidr: '192.168.1.20/32', port_range: '443' },
+    { type: 'private', hostname: 'wiki.internal', port_range: '443' },
+  ]);
+  assert.ok(state.ipRoutes.has('192.168.1.20'));
+  assert.deepEqual(state.writes, ['access', 'create-hostname-route', 'sqlite']);
+});
+
+test('rolls back the new WARP route and Access app if the local save fails', async () => {
+  const { service, state } = fixture();
+  state.failSave = true;
+  await assert.rejects(service.createPublished(warpDraft('http://wiki.internal:8080', { type: 'RESTRICTED', policyId: 'staff-policy' })),
+    status(502, /rolled back/));
+  assert.deepEqual(state.hostnameRoutes, []);
+  assert.equal(state.createdAccess, undefined);
+  assert.deepEqual(state.writes, ['create-access', 'verify-access', 'create-hostname-route', 'delete-hostname-route', 'delete-access']);
+});
+
+test('keeps protection when Cloudflare might have created a WARP route without returning its ID', async t => {
+  const { service, state, cloudflare } = fixture();
+  t.mock.method(cloudflare, 'createPrivateHostnameRoute', async (hostname: string, tunnel_id: string) => {
+    state.hostnameRoutes.push({ id: 'unconfirmed-route', hostname, tunnel_id });
+    throw new Error('Network timeout');
+  });
+  await assert.rejects(service.createPublished(warpDraft('https://wiki.internal', { type: 'RESTRICTED', policyId: 'staff-policy' })),
+    status(502, /could not be restored/));
+  assert.ok(state.createdAccess);
+  assert.deepEqual(state.writes, ['create-access', 'verify-access']);
+});
+
+test('Import All preserves the configured WARP origin, tunnel, and route-only application', () => {
+  const { state } = fixture();
+  const configured = { ...state.row, exposureType: Exposure.WARP, destinationUrl: 'http://wiki.internal:8080', publicUrl: null };
+  const routeOnly = { ...configured, id: 'route-only', accessAppId: null, destinationUrl: 'https://192.168.1.20' };
+  const projected = projectApplications([{ id: 'existing-access', name: 'Private app', type: 'self_hosted',
+    destinations: [{ type: 'private', hostname: 'wiki.internal', port_range: '8080' }],
+  }], [], new Set(), new Set());
+  const result = reconcileApplications(projected, [configured, routeOnly], new Set(['existing-access']));
+  assert.deepEqual(result.removed, []);
+  assert.equal(result.writes.length, 1);
+  assert.equal(result.writes[0].id, configured.id);
+  assert.equal(result.writes[0].data.destinationUrl, configured.destinationUrl);
+  assert.equal(result.writes[0].data.tunnelId, configured.tunnelId);
 });
 
 test('blocks stale edits, unconfirmed changes, and DNS owned elsewhere before any writes', async () => {
@@ -160,7 +341,278 @@ test('blocks stale edits, unconfirmed changes, and DNS owned elsewhere before an
   await assert.rejects(service.update(state.row.id, { ...edit, expectedUpdatedAt: 'older' }), status(409, /changed/));
   await assert.rejects(service.update(state.row.id, { ...edit, confirmRoutingChange: false }), status(400, /Confirm/));
   state.records.push(dnsRecord('belongs-elsewhere', newHost, 'another-service.example.test'));
-  await assert.rejects(service.update(state.row.id, edit), status(409, /already has a DNS record/));
+  await assert.rejects(service.update(state.row.id, edit), status(409, /already in use/));
+  assert.deepEqual(state.writes, []);
+});
+
+function sharedDraft(overrides: Partial<Parameters<ApplicationEditService['createPublished']>[0]> = {}) {
+  return {
+    name: 'Shared reference', exposureType: Exposure.PUBLIC, destinationUrl: 'https://origin:443/',
+    destinationType: 'URI' as const, tunnelId: 'tunnel-a', publicUrl: [oldHost], ...overrides,
+  };
+}
+
+test('creates an app using an unassigned verified hostname without writing to Cloudflare', async () => {
+  const { service, state } = fixture();
+  state.row.destinationUrl = 'https://origin';
+  state.tunnel.config.ingress[0].service = state.row.destinationUrl;
+  const created = await service.createPublished(sharedDraft());
+  assert.notEqual(created.id, state.row.id);
+  assert.deepEqual(JSON.parse(created.sharedPublicHostnames!), [oldHost]);
+  assert.deepEqual(JSON.parse(created.dnsRecordId!), ['original-dns']);
+  assert.equal(created.accessAppId, null);
+  assert.deepEqual(state.writes, ['sqlite-create']);
+});
+
+test('rejects assigning another application’s public hostname on create and edit before any writes', async () => {
+  const { service, state } = fixture();
+  const owner = { ...state.row, id: 'owner', name: 'Existing application', publicUrl: `https://${oldHost.toUpperCase()}./admin` };
+  state.others.push(owner);
+  const conflict = status(409, /Public hostname .* is already assigned to application "Existing application"/);
+  await assert.rejects(service.createPublished(sharedDraft()), conflict);
+  state.row.publicUrl = null;
+  await assert.rejects(service.update(state.row.id, { publicUrl: [oldHost] }), conflict);
+  assert.deepEqual(state.writes, []);
+});
+
+test('keeps an existing duplicate editable while preventing new origin conflicts', async () => {
+  const { service, state } = fixture();
+  state.others.push(
+    { ...state.row, id: 'legacy', name: 'Legacy', publicUrl: null },
+    { ...state.row, id: 'other', name: 'IPv6 owner', destinationUrl: '2001:0db8:0:0:0:0:0:1:443', publicUrl: null },
+  );
+  await service.update(state.row.id, { name: 'Renamed' });
+  const savedWrites = [...state.writes];
+  assert.equal(state.row.name, 'Renamed');
+  await assert.rejects(service.update(state.row.id, { destinationUrl: 'https://[2001:db8::1]/path' }),
+    status(409, /Origin \[2001:db8::1\]:443 is already assigned to application "IPv6 owner"/));
+  assert.deepEqual(state.writes, savedWrites);
+});
+
+test('blocks a new public app when its IP and port belong to a local app', async () => {
+  const { service, state } = fixture();
+  state.others.push({ ...state.row, id: 'local', name: 'Private dashboard', publicUrl: null,
+    exposureType: Exposure.LOCAL, destinationUrl: 'https://192.168.1.10/dashboard' });
+  await assert.rejects(service.createPublished(sharedDraft({ destinationUrl: 'tcp://192.168.1.10:443' })),
+    status(409, /Origin 192.168.1.10:443 is already assigned to application "Private dashboard"/));
+  assert.deepEqual(state.writes, []);
+});
+
+test('rolls back provider writes when an origin is claimed after preflight', async () => {
+  const { service, state } = fixture();
+  const draft = sharedDraft({ publicUrl: ['fresh.example.test'], destinationUrl: 'tcp://new-origin:8443' });
+  const originalConfig = structuredClone(state.tunnel.config);
+  const originalRecords = structuredClone(state.records);
+  state.claimAtSave = { ...state.row, id: 'concurrent', name: 'Imported', destinationUrl: draft.destinationUrl, publicUrl: null };
+  await assert.rejects(service.createPublished(draft), status(409, /already assigned to application "Imported"/));
+  assert.ok(state.writes.includes('delete-access'));
+  assert.ok(!state.writes.includes('sqlite-create'));
+  assert.deepEqual(state.tunnel.config, originalConfig);
+  assert.deepEqual(state.records, originalRecords);
+});
+
+test('can attach and detach an existing hostname from Edit without moving or deleting the route', async () => {
+  const { service, state } = fixture();
+  state.row = { ...state.row, exposureType: Exposure.LOCAL, publicUrl: null, tunnelId: null, dnsRecordId: null, accessAppId: null };
+  const original = structuredClone(state.tunnel.config);
+  await service.update(state.row.id, {
+    exposureType: Exposure.PUBLIC, tunnelId: 'tunnel-a', publicUrl: [oldHost],
+  });
+  assert.deepEqual(JSON.parse(state.row.sharedPublicHostnames!), [oldHost]);
+  await assert.rejects(service.update(state.row.id, { destinationUrl: 'http://different:8080' }), status(409, /must keep its existing tunnel and origin/));
+  await service.update(state.row.id, { exposureType: Exposure.LOCAL, confirmRoutingChange: true });
+  assert.equal(state.row.sharedPublicHostnames, null);
+  assert.deepEqual(state.tunnel.config, original);
+  assert.deepEqual(state.records.map(record => record.id), ['original-dns']);
+  assert.deepEqual(state.writes, ['sqlite', 'sqlite']);
+});
+
+test('leaves the original route in place when the owning app detaches and another app still uses it', async () => {
+  const { service, state } = fixture();
+  state.others.push({ ...state.row, id: 'borrower', accessAppId: null, sharedPublicHostnames: JSON.stringify([oldHost]) });
+  await service.update(state.row.id, { exposureType: Exposure.LOCAL, confirmRoutingChange: true });
+  assert.deepEqual(state.records.map(record => record.id), ['original-dns']);
+  assert.equal(state.tunnel.config.ingress[0].hostname, oldHost);
+  assert.deepEqual(state.writes, ['sqlite']);
+});
+
+test('blocks reusing a hostname when the origin or selected tunnel differs', async () => {
+  const { service, state } = fixture();
+  await assert.rejects(service.createPublished(sharedDraft({ destinationUrl: 'http://different:8080' })), status(409, /already in use/));
+  await assert.rejects(service.createPublished(sharedDraft({ tunnelId: 'tunnel-b', destinationUrl: state.row.destinationUrl })), status(409, /already in use/));
+  assert.deepEqual(state.writes, []);
+});
+
+test('shares protected routes with their existing policies and declines a different policy', async () => {
+  const { service, state } = fixture();
+  const draft = sharedDraft({ exposureType: Exposure.PUBLIC_WITH_ACCESS, destinationUrl: state.row.destinationUrl });
+  await assert.rejects(service.createPublished({ ...draft, policy: { type: 'RESTRICTED', policyId: 'different' } }),
+    status(409, /uses a different Access policy/));
+  const created = await service.createPublished({ ...draft, policy: { type: 'RESTRICTED', policyId: 'staff-policy' } });
+  assert.equal(created.accessAppId, null);
+  assert.deepEqual(state.writes, ['sqlite-create']);
+});
+
+test('requires an explicit reusable policy and rejects stale policies before any Cloudflare or SQLite writes', async t => {
+  const { service, cloudflare, state } = fixture();
+  const draft = sharedDraft({ exposureType: Exposure.PUBLIC_WITH_ACCESS, publicUrl: [newHost] });
+  await assert.rejects(service.createPublished(draft), status(400, /Select a reusable Cloudflare Access policy/));
+  await assert.rejects(service.createPublished({ ...draft, policy: { type: 'OPEN', policyId: 'staff-policy' } }),
+    status(400, /Select a reusable Cloudflare Access policy/));
+  const policyLookup = t.mock.method(cloudflare, 'getAccessPolicy', async () => {
+    throw new CloudflareRequestError('Policy not found', 404);
+  });
+  await assert.rejects(service.createPublished({ ...draft, policy: { type: 'RESTRICTED', policyId: 'missing' } }),
+    status(400, /policy no longer exists/));
+  assert.equal(policyLookup.mock.callCount(), 1);
+  assert.deepEqual(state.writes, []);
+});
+
+test('verifies one Access app for new protected hostnames in two zones before publishing', async () => {
+  const { service, state } = fixture();
+  const hosts = [newHost, 'docs.another.test'];
+  const created = await service.createPublished(sharedDraft({
+    exposureType: Exposure.PUBLIC_WITH_ACCESS, publicUrl: hosts, policy: { type: 'RESTRICTED', policyId: 'staff-policy' },
+  }));
+  assert.equal(created.accessAppId, 'new-access');
+  assert.deepEqual(JSON.parse(created.publicUrl!), hosts);
+  assert.deepEqual(state.createdAccess?.destinations, hosts.map(uri => ({ type: 'public', uri })));
+  assert.deepEqual(state.createdAccess?.policies, [{ id: 'staff-policy' }]);
+  assert.deepEqual(state.dnsZones, ['zone', 'second-zone']);
+  assert.deepEqual(state.writes, ['create-access', 'verify-access', 'ingress', 'create-dns', 'create-dns', 'sqlite-create']);
+});
+
+test('publishes a Protected app with the selected login method and Instant Auth', async () => {
+  const { service, state } = fixture();
+  await service.createPublished(sharedDraft({
+    publicUrl: [newHost], exposureType: Exposure.PUBLIC_WITH_ACCESS,
+    policy: { type: 'RESTRICTED', policyId: 'staff-policy' },
+    loginMethods: { mode: 'selected', providerIds: ['pin'], instantAuth: true },
+  }));
+  assert.deepEqual(state.createdAccess?.allowed_idps, ['pin']);
+  assert.equal(state.createdAccess?.auto_redirect_to_identity, true);
+  assert.deepEqual(state.writes, ['create-access', 'verify-access', 'verify-access', 'ingress', 'create-dns', 'sqlite-create']);
+});
+
+test('rejects empty, stale, and multiple Instant Auth login methods before writing', async () => {
+  const { service, state } = fixture();
+  const inputs = [
+    { mode: 'selected', providerIds: [] },
+    { mode: 'selected', providerIds: ['removed-id'] },
+    { mode: 'selected', providerIds: ['pin', 'google'], instantAuth: true },
+  ] as const;
+  for (const input of inputs) {
+    await assert.rejects(service.update(state.row.id, { loginMethods: { ...input, providerIds: [...input.providerIds] } }),
+      status(400, /login method|Instant Auth/));
+  }
+  assert.deepEqual(state.writes, []);
+});
+
+test('applies all login methods on an existing app and preserves its policy and destinations', async () => {
+  const { service, state } = fixture();
+  state.access.allowed_idps = ['pin'];
+  state.access.auto_redirect_to_identity = true;
+  const { destinations, policies } = state.access;
+  await service.update(state.row.id, { loginMethods: { mode: 'all' } });
+  assert.deepEqual(state.access.allowed_idps, []);
+  assert.equal(state.access.auto_redirect_to_identity, false);
+  assert.deepEqual(state.access.destinations, destinations);
+  assert.deepEqual(state.access.policies, policies);
+  assert.deepEqual(state.writes, ['access', 'sqlite']);
+});
+
+test('rolls back protected Access if Cloudflare drops the requested login methods', async t => {
+  const { service, state, cloudflare } = fixture();
+  t.mock.method(cloudflare, 'getAccessApp', async () => response({ ...state.createdAccess, allowed_idps: [] }));
+  await assert.rejects(service.createPublished(sharedDraft({
+    publicUrl: [newHost], exposureType: Exposure.PUBLIC_WITH_ACCESS,
+    policy: { type: 'RESTRICTED', policyId: 'staff-policy' }, loginMethods: { mode: 'selected', providerIds: ['pin'] },
+  })), status(502, /did not confirm the selected login methods/));
+  assert.deepEqual(state.writes, ['create-access', 'delete-access']);
+});
+
+test('protects adopted and new hostnames with the selected policy without rewriting the adopted route', async () => {
+  const { service, state } = fixture();
+  const before = structuredClone(state.tunnel.config.ingress[0]);
+  const created = await service.createPublished(sharedDraft({
+    exposureType: Exposure.PUBLIC_WITH_ACCESS, destinationUrl: state.row.destinationUrl, publicUrl: [oldHost, newHost],
+    policy: { type: 'RESTRICTED', policyId: 'staff-policy' },
+  }));
+  assert.deepEqual(JSON.parse(created.sharedPublicHostnames!), [oldHost]);
+  assert.deepEqual(state.createdAccess?.destinations, [{ type: 'public', uri: newHost }]);
+  assert.deepEqual(state.tunnel.config.ingress[0], before);
+  assert.deepEqual(state.records[0], dnsRecord('original-dns', oldHost));
+});
+
+test('rolls back the new Access app if readback lacks a full destination or the selected policy', async t => {
+  for (const missing of ['hostname', 'policy']) {
+    await t.test(missing, async subtest => {
+      const { service, cloudflare, state } = fixture();
+      subtest.mock.method(cloudflare, 'getAccessApp', async () => response({
+        ...state.createdAccess,
+        ...(missing === 'hostname' ? { destinations: [{ type: 'public', uri: newHost + '/admin' }] } : { policies: [{ id: 'other-policy' }] }),
+      }));
+      await assert.rejects(service.createPublished(sharedDraft({
+        exposureType: Exposure.PUBLIC_WITH_ACCESS, publicUrl: [newHost], policy: { type: 'RESTRICTED', policyId: 'staff-policy' },
+      })), status(502, /did not confirm Access coverage and the required policy/));
+      assert.deepEqual(state.writes, ['create-access', 'delete-access']);
+      assert.equal(state.createdAccess, undefined);
+    });
+  }
+});
+
+test('rolls back Access, ingress, and DNS when publishing the second protected hostname fails', async t => {
+  const { service, cloudflare, state } = fixture();
+  const before = structuredClone(state.tunnel.config);
+  const createDns = cloudflare.createDnsRecord.bind(cloudflare);
+  t.mock.method(cloudflare, 'createDnsRecord', async (zone: string, record: CloudflareDNSRecord) => {
+    if (zone === 'second-zone') throw new Error('DNS write failed');
+    return createDns(zone, record);
+  });
+  await assert.rejects(service.createPublished(sharedDraft({
+    exposureType: Exposure.PUBLIC_WITH_ACCESS, publicUrl: [newHost, 'docs.another.test'], policy: { type: 'RESTRICTED', policyId: 'staff-policy' },
+  })), status(502, /create DNS/));
+  assert.deepEqual(state.writes, ['create-access', 'verify-access', 'ingress', 'create-dns', 'delete-dns', 'ingress', 'delete-access']);
+  assert.deepEqual(state.tunnel.config, before);
+  assert.deepEqual(state.records, [dnsRecord('original-dns', oldHost)]);
+  assert.equal(state.createdAccess, undefined);
+});
+
+test('keeps Access coverage if protected ingress cannot be rolled back', async t => {
+  const { service, cloudflare, state } = fixture();
+  const updateTunnel = cloudflare.updateTunnelConfig.bind(cloudflare);
+  t.mock.method(cloudflare, 'updateTunnelConfig', async (id: string, config: CloudflareTunnelConfig['config']) => {
+    if (state.writes.includes('ingress')) throw new Error('Ingress rollback failed');
+    return updateTunnel(id, config);
+  });
+  state.failSave = true;
+  await assert.rejects(service.createPublished(sharedDraft({
+    exposureType: Exposure.PUBLIC_WITH_ACCESS, publicUrl: [newHost], policy: { type: 'RESTRICTED', policyId: 'staff-policy' },
+  })), status(502, /Some Cloudflare changes could not be restored/));
+  assert.ok(state.tunnel.config.ingress.some(rule => rule.hostname === newHost));
+  assert.equal(state.createdAccess?.id, 'new-access');
+  assert.ok(!state.writes.includes('delete-access'));
+  assert.ok(!state.writes.includes('sqlite-create'));
+});
+
+test('rollback removes newly published resources while preserving the reused hostname', async () => {
+  const { service, state } = fixture();
+  const original = structuredClone(state.tunnel.config);
+  state.failSave = true;
+  await assert.rejects(service.createPublished(sharedDraft({ destinationUrl: state.row.destinationUrl, publicUrl: [oldHost, newHost] })),
+    status(502, /rolled back/));
+  assert.deepEqual(state.tunnel.config, original);
+  assert.deepEqual(state.records.map(record => record.id), ['original-dns']);
+  assert.deepEqual(state.writes, ['create-access', 'ingress', 'create-dns', 'delete-dns', 'ingress', 'delete-access']);
+});
+
+test('preserves the Cloudflare Access create failure and leaves publication untouched', async (t) => {
+  const { service, cloudflare, state } = fixture();
+  t.mock.method(cloudflare, 'createAccessApp', async () => {
+    throw new BadGatewayException('Access application creation failed. Cloudflare returned HTTP 400. Cloudflare 10000: Invalid domain.');
+  });
+  await assert.rejects(service.createPublished(sharedDraft({ publicUrl: [newHost] })),
+    status(502, /HTTP 400.*Cloudflare 10000: Invalid domain/));
   assert.deepEqual(state.writes, []);
 });
 

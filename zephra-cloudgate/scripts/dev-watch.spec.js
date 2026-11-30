@@ -33,3 +33,29 @@ test('dev startup gives the SQLite initializer the selected database and propaga
   env.DATABASE_URL = 'file:./shell.db';
   run('file:./shell.db');
 });
+
+test('the development runtime prevents Node watch messages from reaching Next.js workers', (t) => {
+  const fixture = mkdtempSync(path.join(tmpdir(), 'cloudgate-watch-worker-'));
+  t.after(() => rmSync(fixture, { recursive: true, force: true }));
+  const worker = path.join(fixture, 'worker.cjs');
+  writeFileSync(worker, "exports.ping = () => 'pong';");
+  const program = `
+    const { Worker } = require('next/dist/compiled/jest-worker');
+    const worker = new Worker(process.argv[1], { numWorkers: 1, maxRetries: 0 });
+    async function run() {
+      const result = await worker.ping();
+      await worker.end();
+      console.log(result);
+    }
+    run().catch(error => { console.error(error); process.exitCode = 1; });
+  `;
+  const env = { ...process.env, WATCH_REPORT_DEPENDENCIES: '1' };
+  delete env.NODE_OPTIONS;
+  const result = spawnSync(process.execPath, [
+    '-r', path.join(__dirname, 'dev-watch-runtime.js'), '-e', program, worker,
+  ], { cwd: path.join(__dirname, '..'), env, encoding: 'utf8', timeout: 10000 });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), 'pong');
+  assert.doesNotMatch(result.stderr, /Unexpected response from worker/);
+});

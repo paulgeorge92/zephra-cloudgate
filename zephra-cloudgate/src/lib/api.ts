@@ -1,4 +1,5 @@
 import axios from 'axios';
+import type { ApplicationIdentityProvider, ApplicationLoginMethods } from '@shared/types';
 import type { ConfirmTunnelHostnameChange, TunnelHostnameChange, TunnelHostnamePreview } from '@shared/types';
 import { User, Application, DashboardSummary, SystemStats, WeatherStats, Tunnel, TunnelDetail, Device, FirewallPolicy, SetupStatus, ServerProfile, SetupAdminData, CloudflareConfigData, SmtpConfigData, CreateApplicationData, CreateUserData, UpdateUserData, IngressRule, AuthResponse, RequestResponse, AccessApp, DevicePostureRule, FirewallContentCategory, ReusableList, DiskStats, SetupVerificationResult, R2Object, R2Bucket, R2BucketURL } from '@shared/types';
 import {CloudflareAccessApplication} from '@cloudflare'
@@ -95,6 +96,9 @@ export const getApplications = (page?: number, per_page?: number) => api.get<Req
 export const getApplication = (id: string) => api.get<RequestResponse<Application>>(`/api/v1/applications/${id}`);
 export const getApplicationAccessOptions = () => api.get<RequestResponse<ApplicationAccessOption[]>>('/api/v1/applications/access-options');
 export const getApplicationPolicyOptions = () => api.get<RequestResponse<ApplicationPolicyOption[]>>('/api/v1/applications/policy-options');
+export const getApplicationLoginMethodOptions = () => api.get<RequestResponse<ApplicationIdentityProvider[]>>('/api/v1/applications/login-method-options');
+export const getAccessApplicationLoginMethods = (id: string) =>
+  api.get<RequestResponse<ApplicationLoginMethods | null>>(`/api/v1/applications/access-options/${encodeURIComponent(id)}/login-methods`);
 export const createApplication = (data: CreateApplicationData) => api.post<RequestResponse<Application>>('/api/v1/applications', data);
 export const updateApplication = (id: string, data: UpdateApplicationData) => api.put<RequestResponse<Application>>(`/api/v1/applications/${id}`, data);
 export const deleteApplication = (id: string) => api.delete<void>(`/api/v1/applications/${id}`);

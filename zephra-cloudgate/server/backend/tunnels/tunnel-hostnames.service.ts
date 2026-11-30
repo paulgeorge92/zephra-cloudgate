@@ -3,18 +3,20 @@ import { createHash } from 'node:crypto';
 import type { Application } from '@prisma/client';
 import { parseStoredList, validateLocalDestination } from '../applications/application-fields';
 import { CloudflareService } from '../cloudflare/cloudflare.service';
-import type { CloudflareDNSRecord, CloudflareResponse, CloudflareTunnelConfig } from '../cloudflare/cloudflare.types';
+import type { CloudflareAccessApplication, CloudflareDNSRecord, CloudflareResponse, CloudflareTunnelConfig } from '../cloudflare/cloudflare.types';
 import { PrismaService } from '../prisma.service';
 import { ApplicationExposureTypeEnum as Exposure, type ConfirmTunnelHostnameChange, type TunnelHostnameChange, type TunnelHostnamePreview } from '../shared/types';
 
 type TunnelConfig = CloudflareTunnelConfig['config'];
 type DnsChange = { hostname: string; zoneId: string; record: CloudflareDNSRecord };
-type DnsPlan = { remove?: DnsChange; create?: { hostname: string; zoneId: string; target: string }; originalZoneId?: string };
+type DnsPlan = { remove?: DnsChange; create?: { hostname: string; zoneId: string; target: string }; originalZoneId?: string; externalRecord?: boolean };
+type AccessChange = { id: string; zoneId?: string; before: CloudflareAccessApplication; after: CloudflareAccessApplication | null };
 type Undo = () => Promise<void>;
 
 @Injectable()
 export class TunnelHostnamesService {
   private readonly changingTunnels = new Set<string>();
+  private readonly changingAccessApps = new Set<string>();
 
   constructor(private readonly prisma: PrismaService, private readonly cloudflare: CloudflareService) {}
 
@@ -32,14 +34,23 @@ export class TunnelHostnamesService {
     try {
       const plan = await this.plan(id, input);
       if (input.confirmation !== plan.preview.confirmation) {
-        throw new ConflictException('The hostname, DNS, or affected applications changed. Review the impact again.');
+        throw new ConflictException('The hostname, DNS, or an affected CloudGate or Access app changed. Review the impact again.');
       }
       const deleteIds = new Set(input.deleteApplicationIds);
       const eligible = new Set(plan.preview.applications.filter(app => app.canDelete).map(app => app.id));
       if ([...deleteIds].some(appId => !eligible.has(appId))) {
         throw new BadRequestException('Only applications losing their sole hostname can be deleted here.');
       }
-      await this.execute(id, plan, deleteIds);
+      const accessIds = plan.access.map(change => change.id);
+      if (accessIds.some(appId => this.changingAccessApps.has(appId))) {
+        throw new ConflictException('Another hostname change is updating an affected Access app. Review the impact again.');
+      }
+      accessIds.forEach(appId => this.changingAccessApps.add(appId));
+      try {
+        await this.execute(id, plan, deleteIds);
+      } finally {
+        accessIds.forEach(appId => this.changingAccessApps.delete(appId));
+      }
     } finally {
       this.changingTunnels.delete(id);
     }
@@ -60,7 +71,7 @@ export class TunnelHostnamesService {
     const matches = ingress.filter(rule => savedHostname(rule.hostname) === hostname &&
       (rule.path || '') === (input.rule.path || '') && rule.service === input.rule.service);
     if (!matches.length) throw new NotFoundException('This hostname rule no longer exists. Reload the tunnel.');
-    if (matches.length !== 1) throw new ConflictException('The tunnel contains duplicate copies of this hostname rule.');
+    if (input.action === 'edit' && matches.length !== 1) throw new ConflictException('The tunnel contains duplicate copies of this hostname rule.');
     const selected = matches[0];
     const siblings = ingress.some(rule => rule !== selected && savedHostname(rule.hostname) === hostname);
     let replacement: typeof selected | undefined;
@@ -82,8 +93,11 @@ export class TunnelHostnamesService {
       }
     }
     const renamed = !!replacement && replacement.hostname !== hostname;
-    const removesHostname = !siblings && (!replacement || renamed);
-    const after: TunnelConfig = { ...before.config, ingress: ingress.flatMap(rule => rule !== selected ? [rule] : replacement ? [replacement] : []) };
+    const removesHostname = input.action === 'delete' || renamed;
+    const nextIngress = input.action === 'delete'
+      ? ingress.filter(rule => savedHostname(rule.hostname) !== hostname)
+      : ingress.map(rule => rule === selected ? replacement! : rule);
+    const after: TunnelConfig = { ...before.config, ingress: nextIngress };
     const rows = await this.prisma.application.findMany({ orderBy: { id: 'asc' } });
     const apps = affectedApplications(rows, hostname);
     const newHostname = renamed ? replacement?.hostname : undefined;
@@ -96,14 +110,22 @@ export class TunnelHostnamesService {
       const zones = [...new Set([dns.originalZoneId, dns.create?.zoneId].filter((zone): zone is string => !!zone))];
       await this.verifyAccess(hostname, newHostname, zones, apps);
     }
-    const confirmation = fingerprint({ id, before, after, apps, dns });
+    const access = input.action === 'delete' ? await this.planAccessRemoval(hostname, dns.originalZoneId) : [];
+    if (access.length && dns.externalRecord) {
+      throw new ConflictException('This hostname has DNS pointing outside this tunnel. Review the DNS record before removing its Access coverage.');
+    }
+    const deletedAccessIds = new Set(access.filter(change => !change.after).map(change => change.id));
+    const linked = rows.filter(row => row.accessAppId && deletedAccessIds.has(row.accessAppId));
+    const confirmation = fingerprint({ id, before, after, apps, dns, access, linked });
     return {
-      before, after, hostname, replacement, apps, removesHostname, dns,
+      before, after, hostname, replacement, apps, removesHostname, dns, access, linked,
       preview: {
         confirmation,
+        removedRuleCount: ingress.length - nextIngress.length,
         applications: apps.map(({ row, otherHostnames }) => ({
           id: row.id, name: row.name, otherHostnames, canDelete: removesHostname && !otherHostnames.length,
         })),
+        accessApplications: access.map(change => ({ id: change.id, name: change.before.name, action: change.after ? 'update' : 'delete' })),
         dnsToRemove: dns.remove?.hostname, dnsToCreate: dns.create?.hostname,
         hostnameRetained: !removesHostname,
       } satisfies TunnelHostnamePreview,
@@ -118,14 +140,16 @@ export class TunnelHostnamesService {
     }).sort((a, b) => b.name.length - a.name.length)[0];
     const originalZone = zoneFor(hostname);
     let remove: DnsChange | undefined;
+    let externalRecord = false;
     const targets = [id.toLowerCase() + '.cfargotunnel.com', id.toLowerCase() + '.fed-cfargotunnel.com'];
     if (originalZone) {
       const records = await this.readDns(originalZone.id, hostname);
       const matches = records.filter(record => record.type === 'CNAME' && targets.includes(dnsTarget(record)));
       if (matches.length > 1) throw new ConflictException('CloudGate could not identify a unique DNS record for the hostname.');
       if (matches[0]) remove = { hostname, zoneId: originalZone.id, record: matches[0] };
+      externalRecord = records.some(record => pointsOutsideTunnel(record, remove));
     }
-    if (!replacement) return { remove };
+    if (!replacement) return { remove, originalZoneId: originalZone?.id, externalRecord };
     const nextZone = zoneFor(replacement);
     if (!nextZone) throw new BadRequestException('The replacement hostname must belong to a DNS zone in the configured Cloudflare account.');
     if ((await this.readDns(nextZone.id, replacement)).length) {
@@ -180,9 +204,34 @@ export class TunnelHostnamesService {
     }
   }
 
+  private async planAccessRemoval(hostname: string, zoneId?: string): Promise<AccessChange[]> {
+    const [accountApps, zoneApps] = await Promise.all([
+      this.cloudflare.getAllAccessApps(),
+      zoneId ? this.cloudflare.getAllZoneAccessApps(zoneId) : Promise.resolve<(CloudflareAccessApplication & { id: string })[]>([]),
+    ]).catch(() => { throw new BadGatewayException('CloudGate could not check which Access applications use this hostname.'); });
+    const accountIds = new Set(accountApps.map(app => app.id));
+    const candidates = [
+      ...accountApps.map(app => ({ app, zone: undefined })),
+      ...zoneApps.filter(app => !accountIds.has(app.id)).map(app => ({ app, zone: zoneId })),
+    ].sort((a, b) => a.app.id.localeCompare(b.app.id));
+    const changes = await Promise.all(candidates.filter(({ app }) => removeAccessHostname(app, hostname) !== undefined)
+      .map(async ({ app, zone }) => {
+        const before = await cloudflareResult('read affected Access application', () => this.cloudflare.getAccessApp(app.id, zone));
+        const after = removeAccessHostname(before, hostname);
+        if (before?.id !== app.id || after === undefined) {
+          throw new ConflictException('An affected Access app changed while loading the preview. Review the impact again.');
+        }
+        return { id: app.id, zoneId: zone, before, after };
+      }));
+    return changes;
+  }
+
   private async execute(id: string, plan: Awaited<ReturnType<TunnelHostnamesService['plan']>>, deleteIds: Set<string>) {
     const { before, after, dns } = plan;
     const undo: Undo[] = [];
+    const restoreAccess: Undo[] = [];
+    const restoredAccessIds = new Map<string, string>();
+    let accessUncertain = false;
     let restoredDnsId: string | undefined;
     try {
       const current = await cloudflareResult('verify tunnel configuration', () => this.cloudflare.getTunnelConfig(id));
@@ -212,6 +261,12 @@ export class TunnelHostnamesService {
         });
       }
       const remove = dns.remove;
+      if (plan.access.length && dns.originalZoneId) {
+        const records = await this.readDns(dns.originalZoneId, plan.hostname);
+        if (records.some(record => pointsOutsideTunnel(record, remove))) {
+          throw new ConflictException('DNS now points outside this tunnel. Review the hostname again.');
+        }
+      }
       if (remove) {
         const records = await this.readDns(remove.zoneId, remove.hostname);
         if (!records.some(record => record.id === remove.record.id && record.type === 'CNAME' && dnsTarget(record) === dnsTarget(remove.record))) {
@@ -227,10 +282,58 @@ export class TunnelHostnamesService {
           restoredDnsId = restored.id;
         });
       }
+      for (const change of plan.access) {
+        const { id, zoneId, before, after } = change;
+        const restoreCount = restoreAccess.length;
+        try {
+          const live = await cloudflareResult('verify the affected Access application', () => this.cloudflare.getAccessApp(id, zoneId));
+          if (fingerprint(live) !== fingerprint(before)) {
+            throw new ConflictException('An affected Access app changed during deletion. Review the impact again.');
+          }
+          if (after) {
+            const applied = await cloudflareResult('update the affected Access application',
+              () => this.cloudflare.updateAccessApp(id, accessWritePayload(after), zoneId));
+            restoreAccess.push(async () => {
+              const current = await cloudflareResult('verify Access before restoring it', () => this.cloudflare.getAccessApp(id, zoneId));
+              if (fingerprint(current) !== fingerprint(applied)) throw new Error('Access changed after this update.');
+              const restored = await cloudflareResult('restore the Access application', () => this.cloudflare.updateAccessApp(id, accessWritePayload(before), zoneId));
+              if (restored?.id !== id || !hasRestoredAccess(restored, before, plan.hostname)) {
+                throw new Error('Cloudflare did not confirm restoration of Access coverage.');
+              }
+            });
+            if (applied?.id !== id || applied.type !== after.type || !sameAccessPolicies(applied, after) ||
+                removeAccessHostname(applied, plan.hostname) !== undefined) {
+              throw new BadGatewayException('Cloudflare did not confirm removal of the hostname from the Access app.');
+            }
+          } else {
+            await cloudflareResult('delete the affected Access application', () => this.cloudflare.deleteAccessApp(id, zoneId));
+            restoreAccess.push(async () => {
+              const restored = await cloudflareResult('restore the deleted Access application',
+                () => this.cloudflare.createAccessApp(accessWritePayload(before), zoneId));
+              if (!restored?.id) throw new Error('Cloudflare did not return the restored Access app ID.');
+              restoredAccessIds.set(id, restored.id);
+              if (!hasRestoredAccess(restored, before, plan.hostname)) {
+                throw new Error('Cloudflare did not confirm restoration of Access coverage.');
+              }
+            });
+          }
+        } catch (error) {
+          if (restoreAccess.length === restoreCount) {
+            const current = await this.cloudflare.getAccessApp(id, zoneId).then(
+              response => response.success ? response.result : null, () => null,
+            );
+            accessUncertain = fingerprint(current) !== fingerprint(before);
+          }
+          throw error;
+        }
+      }
       await this.prisma.$transaction(async db => {
         const rows = await db.application.findMany({ orderBy: { id: 'asc' } });
         const currentApps = affectedApplications(rows, plan.hostname);
         if (fingerprint(currentApps) !== fingerprint(plan.apps)) throw new ConflictException('Affected applications changed. Review the impact again.');
+        const deletedAccessIds = plan.access.filter(change => !change.after).map(change => change.id);
+        const currentLinks = rows.filter(row => row.accessAppId && deletedAccessIds.includes(row.accessAppId));
+        if (fingerprint(currentLinks) !== fingerprint(plan.linked)) throw new ConflictException('CloudGate Access links changed. Review the impact again.');
         if (plan.replacement?.hostname && plan.removesHostname) {
           const appIds = new Set(currentApps.map(app => app.row.id));
           if (affectedApplications(rows, plan.replacement.hostname).some(app => !appIds.has(app.row.id))) {
@@ -241,29 +344,50 @@ export class TunnelHostnamesService {
           if (deleteIds.has(row.id)) await db.application.delete({ where: { id: row.id } });
           else await db.application.update({ where: { id: row.id }, data: applicationUpdate(row, plan, createdDnsId) });
         }
+        if (currentLinks.length) {
+          await db.application.updateMany({ where: { accessAppId: { in: deletedAccessIds } }, data: { accessAppId: null } });
+        }
+        if (plan.removesHostname) {
+          const removedAt = new Date();
+          await db.unpublishedTunnelHostname.upsert({
+            where: { hostname: plan.hostname }, create: { hostname: plan.hostname, removedAt }, update: { removedAt },
+          });
+        }
       });
     } catch (error) {
-      let incomplete = false;
-      for (const restore of undo.reverse()) {
+      let incomplete = accessUncertain;
+      for (const restore of restoreAccess.reverse()) {
         try { await restore(); } catch { incomplete = true; }
       }
+      // Restore protection before making the old hostname reachable again.
+      if (!incomplete) {
+        for (const restore of undo.reverse()) {
+          try { await restore(); } catch { incomplete = true; }
+        }
+      }
       const removedId = dns.remove?.record.id;
-      if (removedId && restoredDnsId) {
+      if ((removedId && restoredDnsId) || restoredAccessIds.size) {
         try {
           await this.prisma.$transaction(async db => {
-            for (const { row } of plan.apps) {
+            for (const row of new Map([...plan.apps.map(app => app.row), ...plan.linked].map(row => [row.id, row])).values()) {
               const ids = parseStoredList(row.dnsRecordId);
-              if (!ids.includes(removedId)) continue;
+              const dnsRecordId = removedId && restoredDnsId && ids.includes(removedId)
+                ? JSON.stringify(ids.map(id => id === removedId ? restoredDnsId : id)) : undefined;
+              const accessAppId = row.accessAppId ? restoredAccessIds.get(row.accessAppId) : undefined;
+              if (!dnsRecordId && !accessAppId) continue;
               const updated = await db.application.updateMany({
                 where: { id: row.id, updatedAt: row.updatedAt },
-                data: { dnsRecordId: JSON.stringify(ids.map(id => id === removedId ? restoredDnsId : id)) },
+                data: { dnsRecordId, accessAppId },
               });
               if (!updated.count) incomplete = true;
             }
           });
         } catch { incomplete = true; }
       }
-      if (incomplete) throw new BadGatewayException('Some changes could not be restored. Check Cloudflare DNS, tunnel ingress, and application links before retrying.');
+      if (incomplete) throw new BadGatewayException('Some changes could not be safely restored. Check Cloudflare Access, DNS, tunnel ingress, and application links before retrying.');
+      if (restoredAccessIds.size) {
+        throw new BadGatewayException('The hostname change failed. Cloudflare Access was recreated with a new application ID, and CloudGate links were repaired.');
+      }
       if (error instanceof HttpException) throw error;
       throw new BadGatewayException('CloudGate could not save the hostname change. Applied Cloudflare changes were restored.');
     }
@@ -291,6 +415,10 @@ function applicationUpdate(row: Application, plan: {
     return /^https?:\/\//i.test(value) ? [url.href.replace(/\/$/, '')] : [url.href.replace(/^https?:\/\//i, '').replace(/\/$/, '')];
   });
   const remainingHosts = new Set(urls.map(savedHostname));
+  const sharedHosts = parseStoredList(row.sharedPublicHostnames).flatMap(host => {
+    if (!plan.removesHostname || savedHostname(host) !== plan.hostname) return [host];
+    return replaced ? [replaced] : [];
+  });
   const removedId = plan.dns.remove?.record.id;
   const dnsIds = parseStoredList(row.dnsRecordId).filter(id => id !== removedId);
   if (createdDnsId) dnsIds.push(createdDnsId);
@@ -305,6 +433,7 @@ function applicationUpdate(row: Application, plan: {
   }
   return {
     publicUrl: plan.removesHostname ? JSON.stringify([...new Set(urls)]) : row.publicUrl,
+    sharedPublicHostnames: sharedHosts.length ? JSON.stringify([...new Set(sharedHosts)]) : null,
     dnsRecordId: unpublished ? null : plan.removesHostname ? JSON.stringify([...new Set(dnsIds)]) : row.dnsRecordId,
     destinationType: destinationUrl && destinationUrl !== row.destinationUrl ? 'URI' : row.destinationType,
     destinationUrl,
@@ -332,6 +461,59 @@ function readAddress(value?: string) {
 
 function savedHostname(value?: string) {
   return readAddress(value)?.hostname.replace(/\.$/, '').toLowerCase();
+}
+
+const domainBasedAccessTypes = new Set(['self_hosted', 'bookmark', 'ssh', 'vnc', 'rdp', 'biso']);
+
+// Undefined means no change. Null means this exact hostname was the only destination.
+function removeAccessHostname(app: CloudflareAccessApplication | null | undefined, hostname: string) {
+  if (!app) return undefined;
+  const matches = (uri?: string) => savedHostname(uri) === hostname;
+  const domainBased = domainBasedAccessTypes.has(app.type);
+  const removesDomain = domainBased && matches(app.domain);
+  const legacy = app.self_hosted_domains?.filter(uri => !matches(uri));
+  const removedLegacy = domainBased && legacy?.length !== app.self_hosted_domains?.length;
+  const destinations = app.destinations?.filter(dest => dest.type !== 'public' || !matches(dest.uri));
+  const removedDestination = destinations?.length !== app.destinations?.length;
+  if (!removedDestination && !removedLegacy && !removesDomain) return undefined;
+
+  if (app.destinations?.length) {
+    if (!destinations?.length) return null;
+  } else if (!legacy?.length && (!app.domain || removesDomain)) {
+    return null;
+  }
+  const firstPublic = destinations?.find(dest => dest.type === 'public' && dest.uri);
+  const replacementDomain = app.destinations?.length
+    ? firstPublic && firstPublic.type === 'public' ? firstPublic.uri : ''
+    : legacy?.[0];
+  return {
+    ...app, destinations, self_hosted_domains: domainBased ? legacy : app.self_hosted_domains,
+    domain: removesDomain ? replacementDomain ?? '' : app.domain,
+  };
+}
+
+function accessWritePayload(app: CloudflareAccessApplication): CloudflareAccessApplication {
+  if (app.type === 'bookmark') {
+    const { name, type, domain, logo_url, app_launcher_visible } = app;
+    return { name, type, domain, logo_url, app_launcher_visible };
+  }
+  const payload = { ...app };
+  for (const key of ['id', 'uid', 'aud', 'created_at', 'updated_at'] as const) delete payload[key];
+  return payload;
+}
+
+function sameAccessPolicies(first: CloudflareAccessApplication, second: CloudflareAccessApplication) {
+  const policyIds = (app: CloudflareAccessApplication) => (app.policies ?? []).map(policy => policy.id).sort();
+  return fingerprint(policyIds(first)) === fingerprint(policyIds(second));
+}
+
+function hasRestoredAccess(restored: CloudflareAccessApplication, before: CloudflareAccessApplication, hostname: string) {
+  return restored.type === before.type && sameAccessPolicies(restored, before) && removeAccessHostname(restored, hostname) !== undefined;
+}
+
+function pointsOutsideTunnel(record: CloudflareDNSRecord, remove?: DnsChange) {
+  return ['A', 'AAAA', 'CNAME'].includes(record.type) &&
+    (!remove || record.id !== remove.record.id || record.type !== remove.record.type || dnsTarget(record) !== dnsTarget(remove.record));
 }
 
 function wildcardMatches(pattern: string, hostname: string) {

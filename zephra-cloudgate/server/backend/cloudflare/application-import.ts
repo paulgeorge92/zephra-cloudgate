@@ -10,14 +10,29 @@ type AppProjection = Pick<Application, 'name' | 'accessAppId' | 'logoUrl' | 'des
   routes: TunnelRoute[];
 };
 
+function tunnelDns(record: CloudflareDNSRecord) {
+  const hostname = rootHostname(record.name);
+  const target = record.content?.trim().toLowerCase().match(/^([\w-]+)\.(?:fed-)?cfargotunnel\.com\.?$/);
+  if (record.type === 'CNAME' && hostname && target) return { hostname, tunnelId: target[1] };
+}
+
+export function findPublishedTunnelHostnames(dns: CloudflareDNSRecord[], ingressByTunnel: ReadonlyMap<string, CloudflareIngressRule[]>) {
+  return new Set(dns.flatMap(record => {
+    const target = tunnelDns(record);
+    if (!target) return [];
+    const ingress = ingressByTunnel.get(target.tunnelId);
+    return ingress?.some(rule => rule.service && !rule.service.startsWith('http_status:') &&
+      rule.hostname && rootHostname(rule.hostname) === target.hostname) ? [target.hostname] : [];
+  }));
+}
+
 export function findTunnelRoutes(dns: CloudflareDNSRecord[], ingressByTunnel: ReadonlyMap<string, CloudflareIngressRule[]>) {
   const routes = new Map<string, TunnelRoute>();
   const ambiguousHosts = new Set<string>();
   for (const record of dns) {
-    const hostname = rootHostname(record.name);
-    const target = record.content?.trim().toLowerCase().match(/^([\w-]+)\.(?:fed-)?cfargotunnel\.com\.?$/);
-    if (record.type !== 'CNAME' || !hostname || !target) continue;
-    const tunnelId = target[1];
+    const target = tunnelDns(record);
+    if (!target) continue;
+    const { hostname, tunnelId } = target;
     const ingress = ingressByTunnel.get(tunnelId);
     if (!ingress) continue;
     const matches = ingress.filter(rule => rule.hostname && rootHostname(rule.hostname) === hostname);
@@ -33,7 +48,7 @@ export function findTunnelRoutes(dns: CloudflareDNSRecord[], ingressByTunnel: Re
   return [...routes.values()].filter(route => !ambiguousHosts.has(route.hostname));
 }
 
-export function projectApplications(accessApps: AccessApp[], routes: TunnelRoute[], reservedAccessIds: ReadonlySet<string>) {
+export function projectApplications(accessApps: AccessApp[], routes: TunnelRoute[], reservedAccessIds: ReadonlySet<string>, unpublished: ReadonlySet<string>) {
   const projected: AppProjection[] = [];
   const byHostname = new Map(routes.map(route => [route.hostname, route]));
   const assignedHosts = new Set<string>();
@@ -42,12 +57,17 @@ export function projectApplications(accessApps: AccessApp[], routes: TunnelRoute
 
   for (const app of accessApps) {
     const destinations = app.destinations ?? [];
-    const publicUrls = unique((destinations.length
+    const listedUrls = unique((destinations.length
       ? destinations.flatMap(dest => dest.type === 'public' ? [dest.uri] : [])
       : [...(app.self_hosted_domains ?? []), app.domain]).flatMap(value => {
       const url = webUrl(value);
       return url ? [url.href.replace(/\/$/, '')] : [];
     }));
+    const publicUrls = listedUrls.filter(value => {
+      const hostname = webUrl(value)?.hostname.replace(/\.$/, '');
+      return !hostname || !unpublished.has(hostname);
+    });
+    if (listedUrls.length && !publicUrls.length) continue;
     const privateDestination = destinations.find(dest => dest.type === 'private');
     const hosts = unique(publicUrls.flatMap(url => rootHostname(url) ?? []));
     const appRoutes = hosts.flatMap(host => byHostname.get(host) ?? []);
@@ -101,8 +121,9 @@ export function projectApplications(accessApps: AccessApp[], routes: TunnelRoute
 
 export function reconcileApplications(projected: AppProjection[], existing: Application[], remoteAccessIds: ReadonlySet<string>) {
   const byAccess = new Map(existing.map(row => [row.accessAppId, row]));
+  const projectedAccessIds = new Set(projected.map(app => app.accessAppId));
   const available = existing.filter(row => row.exposureType !== Exposure.LOCAL &&
-    (!row.accessAppId || !remoteAccessIds.has(row.accessAppId)));
+    (!row.accessAppId || !projectedAccessIds.has(row.accessAppId)));
   const byHost = new Map<string, Set<AppProjection>>();
   for (const app of projected) {
     for (const route of app.routes) {
@@ -127,21 +148,24 @@ export function reconcileApplications(projected: AppProjection[], existing: Appl
   const writes = projected.map(app => {
     const linked = app.accessAppId ? byAccess.get(app.accessAppId) : undefined;
     const matches = candidates.get(app) ?? [];
-    const current = linked ?? matches[0]?.row;
+    const current = linked ?? matches.find(match => !parseStoredList(match.row.sharedPublicHostnames).length)?.row ?? matches[0]?.row;
     if (current) kept.add(current.id);
-    const mergeable = matches.filter(match => match.allHostsMatched && !match.row.accessAppId).map(match => match.row);
+    const mergeable = matches.filter(match => match.allHostsMatched && !match.row.accessAppId &&
+      !parseStoredList(match.row.sharedPublicHostnames).length).map(match => match.row);
     const localName = current?.nameManagedLocally ? current : mergeable.find(row => row.nameManagedLocally);
     const localLogo = current?.logoManagedLocally ? current : mergeable.find(row => row.logoManagedLocally);
     const name = localName?.name ?? app.name;
     const logoUrl = localLogo ? localLogo.logoUrl : app.logoUrl;
     for (const { row, allHostsMatched } of matches) {
-      if (row.id !== current?.id && !row.accessAppId && allHostsMatched &&
+      if (row.id !== current?.id && !row.accessAppId && allHostsMatched && !parseStoredList(row.sharedPublicHostnames).length &&
           (!row.nameManagedLocally || row.name === name) && (!row.logoManagedLocally || row.logoUrl === logoUrl)) {
         removed.add(row.id);
       }
     }
     const { publicUrls, routes, ...metadata } = app;
-    const destinationUrl = current && !metadata.destinationUrl && !routes.length ? current.destinationUrl : metadata.destinationUrl;
+    const configuredWarp = current?.exposureType === Exposure.WARP && metadata.exposureType === Exposure.WARP &&
+      parseStoredList(current.tunnelId).length > 0;
+    const destinationUrl = current && (configuredWarp || !metadata.destinationUrl && !routes.length) ? current.destinationUrl : metadata.destinationUrl;
     return { id: current?.id, data: {
       ...metadata,
       name,
@@ -151,12 +175,12 @@ export function reconcileApplications(projected: AppProjection[], existing: Appl
       destinationUrl,
       destinationType: current?.destinationUrl === destinationUrl ? current.destinationType : metadata.destinationType,
       publicUrl: JSON.stringify(unique(publicUrls).sort()),
-      tunnelId: JSON.stringify(unique(routes.map(route => route.tunnelId)).sort()),
+      tunnelId: configuredWarp ? current.tunnelId : JSON.stringify(unique(routes.map(route => route.tunnelId)).sort()),
       dnsRecordId: JSON.stringify(unique(routes.map(route => route.dnsId)).sort()),
     } };
   });
   for (const row of available) {
-    if (row.accessAppId && !kept.has(row.id)) removed.add(row.id);
+    if (row.accessAppId && !remoteAccessIds.has(row.accessAppId) && !kept.has(row.id)) removed.add(row.id);
   }
   return { writes, removed: [...removed] };
 }

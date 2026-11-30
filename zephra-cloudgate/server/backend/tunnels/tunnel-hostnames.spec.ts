@@ -23,7 +23,7 @@ function dns(id: string, name: string, content = 'tunnel.cfargotunnel.com') {
 function row(id: string, hosts: string[], refs: string[]): Application {
   return {
     id, name: id, exposureType: Exposure.PUBLIC, destinationType: 'URI', destinationUrl: origin,
-    publicUrl: JSON.stringify(hosts), dnsRecordId: JSON.stringify(refs), tunnelId: 'tunnel',
+    publicUrl: JSON.stringify(hosts), sharedPublicHostnames: null, dnsRecordId: JSON.stringify(refs), tunnelId: 'tunnel',
     logoUrl: null, nameManagedLocally: true, logoManagedLocally: true, accessAppId: null, createdAt: new Date(0), updatedAt: new Date(0),
   };
 }
@@ -52,7 +52,10 @@ function fixture() {
     zoneAccess: [] as (CloudflareAccessApplication & { id: string })[],
     writes: [] as string[],
     failSave: false,
+    failAccess: false,
+    failRestore: false,
   };
+  const accessApps = (zoneId?: string) => zoneId ? state.zoneAccess : state.access;
   const cloudflare = {
     getTunnelConfig: async () => ok(state.config),
     updateTunnelConfig: async (_id: string, config: CloudflareTunnelConfig['config']) => {
@@ -75,6 +78,28 @@ function fixture() {
     },
     getAllAccessApps: async () => structuredClone(state.access),
     getAllZoneAccessApps: async () => structuredClone(state.zoneAccess),
+    getAccessApp: async (id: string, zoneId?: string) => ok(accessApps(zoneId).find(item => item.id === id)),
+    updateAccessApp: async (id: string, data: CloudflareAccessApplication, zoneId?: string) => {
+      if (state.failAccess) throw new Error('Access update failed');
+      const apps = accessApps(zoneId);
+      const updated = { ...data, id };
+      apps[apps.findIndex(item => item.id === id)] = updated;
+      state.writes.push('access-update:' + id);
+      return ok(updated);
+    },
+    deleteAccessApp: async (id: string, zoneId?: string) => {
+      const apps = accessApps(zoneId);
+      apps.splice(apps.findIndex(item => item.id === id), 1);
+      state.writes.push('access-delete:' + id);
+      return ok(null);
+    },
+    createAccessApp: async (data: CloudflareAccessApplication, zoneId?: string) => {
+      if (state.failRestore) throw new Error('Access restore failed');
+      const restored = { ...data, id: 'restored-access' };
+      accessApps(zoneId).push(restored);
+      state.writes.push('access-restore');
+      return ok(restored);
+    },
   } as unknown as CloudflareService;
   const findMany = (rows: Application[]) => structuredClone(rows).sort((a, b) => a.id.localeCompare(b.id));
   const prisma = {
@@ -84,16 +109,17 @@ function fixture() {
       function update(id: string, data: Partial<Application>) {
         Object.assign(rows.find(row => row.id === id)!, data);
       }
-      await execute({ application: {
+      await execute({ unpublishedTunnelHostname: { upsert: async () => undefined }, application: {
         findMany: async () => findMany(rows),
         delete: async ({ where }: { where: { id: string } }) => rows.splice(rows.findIndex(row => row.id === where.id), 1),
         update: async ({ where, data }: { where: { id: string }; data: Partial<Application> }) => {
           if (state.failSave) { state.failSave = false; throw new Error('SQLite failure'); }
           update(where.id, data);
         },
-        updateMany: async ({ where, data }: { where: { id: string }; data: Partial<Application> }) => {
-          update(where.id, data);
-          return { count: 1 };
+        updateMany: async ({ where, data }: { where: { id?: string; accessAppId?: { in: string[] } }; data: Partial<Application> }) => {
+          const matching = rows.filter(row => row.id === where.id || (row.accessAppId && where.accessAppId?.in.includes(row.accessAppId)));
+          matching.forEach(row => update(row.id, Object.fromEntries(Object.entries(data).filter(([, value]) => value !== undefined))));
+          return { count: matching.length };
         },
       } });
       state.apps = rows;
@@ -151,16 +177,94 @@ test('keeps DNS and hostname links for an origin-only edit', async () => {
   assert.deepEqual(JSON.parse(state.apps[2].publicUrl!), [hostname, other]);
 });
 
-test('keeps DNS and links when a sibling path rule still uses the hostname', async () => {
+test('deletes all exact hostname rules, including sibling path rules, and reconciles the apps', async () => {
   const { state, service } = fixture();
   state.config.config.ingress.unshift({ hostname, path: '/api', service: origin });
   const preview = await service.preview('tunnel', deletion);
-  assert.equal(preview.hostnameRetained, true);
-  assert.ok(preview.applications.every(app => !app.canDelete));
+  assert.equal(preview.hostnameRetained, false);
+  assert.equal(preview.removedRuleCount, 2);
+  assert.deepEqual(preview.applications.filter(app => app.canDelete).map(app => app.id), ['drop', 'keep']);
+  await service.apply('tunnel', { ...deletion, confirmation: preview.confirmation, deleteApplicationIds: ['drop'] });
+  assert.deepEqual(state.writes, ['config', 'delete:old-dns']);
+  assert.ok(state.config.config.ingress.every(rule => rule.hostname !== hostname));
+  assert.deepEqual(state.apps.map(app => [app.id, JSON.parse(app.publicUrl!)]), [['keep', []], ['multi', [other]]]);
+});
+
+test('previews and unpublishes Access apps, including account-only and zone apps, and clears a retained local link', async () => {
+  const { state, service } = fixture();
+  const dedicated = { id: 'single-access', name: 'Single', type: 'bookmark', domain: hostname + '/admin' } as const;
+  const privateDestination = { type: 'private', cidr: '192.168.1.2/32', port_range: '443' } as const;
+  const otherDestination = { type: 'public', uri: other, overrides: [{ behavior: 'public', path_pattern: '/status' }] } as const;
+  state.apps[1].accessAppId = dedicated.id;
+  state.access.push(dedicated, { id: 'only-in-cloudflare', name: 'Orphan Access', type: 'self_hosted', domain: hostname });
+  state.zoneAccess.push(
+    { id: 'multi-access', name: 'Multi', type: 'self_hosted', domain: hostname, policies: [{ id: 'policy' }],
+      destinations: [{ type: 'public', uri: hostname }, { type: 'public', uri: hostname + '/api' },
+        { ...otherDestination, overrides: [...otherDestination.overrides] }, privateDestination] },
+    { id: 'legacy-access', name: 'Legacy', type: 'self_hosted', domain: hostname, self_hosted_domains: [hostname, '*.example.test'] },
+    { id: 'wildcard', name: 'Wildcard only', type: 'self_hosted', domain: '*.example.test' },
+  );
+  const preview = await service.preview('tunnel', deletion);
+  assert.deepEqual(preview.accessApplications.map(app => [app.id, app.action]), [
+    ['legacy-access', 'update'], ['multi-access', 'update'], ['only-in-cloudflare', 'delete'], ['single-access', 'delete'],
+  ]);
   await service.apply('tunnel', { ...deletion, confirmation: preview.confirmation, deleteApplicationIds: [] });
-  assert.deepEqual(state.writes, ['config']);
-  assert.equal(state.config.config.ingress[0].path, '/api');
-  assert.deepEqual(JSON.parse(state.apps[1].publicUrl!), ['https://' + hostname]);
+  assert.deepEqual(state.writes, ['config', 'delete:old-dns', 'access-update:legacy-access', 'access-update:multi-access',
+    'access-delete:only-in-cloudflare', 'access-delete:single-access']);
+  assert.deepEqual(state.access, []);
+  const multi = state.zoneAccess.find(app => app.id === 'multi-access')!;
+  assert.equal(multi.domain, other);
+  assert.deepEqual(multi.destinations, [otherDestination, privateDestination]);
+  assert.deepEqual(multi.policies, [{ id: 'policy' }]);
+  assert.deepEqual(state.zoneAccess.find(app => app.id === 'legacy-access')?.self_hosted_domains, ['*.example.test']);
+  assert.equal(state.zoneAccess.find(app => app.id === 'wildcard')?.domain, '*.example.test');
+  assert.equal(state.apps.find(app => app.id === 'keep')?.accessAppId, null);
+});
+
+test('rejects stale Access previews and leaves Access intact if DNS points outside the tunnel', async () => {
+  const { state, service } = fixture();
+  state.access.push({ id: 'access', name: 'Original', type: 'self_hosted', domain: hostname });
+  const preview = await service.preview('tunnel', deletion);
+  state.access[0].name = 'Renamed';
+  await assert.rejects(service.apply('tunnel', { ...deletion, confirmation: preview.confirmation, deleteApplicationIds: [] }),
+    status(409, /Access app changed/));
+  state.records[0].content = 'elsewhere.example.test';
+  await assert.rejects(service.preview('tunnel', deletion), status(409, /DNS pointing outside/));
+  assert.deepEqual(state.writes, []);
+});
+
+test('restores Access before restoring routing and repairs the local link after SQLite failure', async () => {
+  const { state, service } = fixture();
+  state.apps[1].accessAppId = 'access';
+  state.access.push({ id: 'access', name: 'Original', type: 'self_hosted', domain: hostname, policies: [{ id: 'policy' }] });
+  const preview = await service.preview('tunnel', deletion);
+  state.failSave = true;
+  await assert.rejects(service.apply('tunnel', { ...deletion, confirmation: preview.confirmation, deleteApplicationIds: [] }),
+    status(502, /recreated with a new application ID/));
+  assert.deepEqual(state.writes, ['config', 'delete:old-dns', 'access-delete:access', 'access-restore', 'create:' + hostname, 'config']);
+  assert.equal(state.apps[1].accessAppId, 'restored-access');
+  assert.deepEqual(state.access[0].policies, [{ id: 'policy' }]);
+});
+
+test('keeps local records on Access failure and leaves the route offline if Access cannot be restored', async () => {
+  const { state, service } = fixture();
+  state.access.push({ id: 'access', name: 'Multi', type: 'self_hosted', domain: hostname, self_hosted_domains: [hostname, other] });
+  const before = structuredClone(state.apps.map(app => app.publicUrl));
+  const preview = await service.preview('tunnel', deletion);
+  state.failAccess = true;
+  await assert.rejects(service.apply('tunnel', { ...deletion, confirmation: preview.confirmation, deleteApplicationIds: [] }),
+    status(502, /could not update the affected Access application/));
+  assert.deepEqual(state.apps.map(app => app.publicUrl), before);
+  assert.ok(state.config.config.ingress.some(rule => rule.hostname === hostname));
+
+  state.access[0].self_hosted_domains = [hostname];
+  const nextPreview = await service.preview('tunnel', deletion);
+  state.failSave = state.failRestore = true;
+  await assert.rejects(service.apply('tunnel', { ...deletion, confirmation: nextPreview.confirmation, deleteApplicationIds: [] }),
+    status(502, /could not be safely restored/));
+  assert.deepEqual(state.apps.map(app => app.publicUrl), before);
+  assert.ok(!state.config.config.ingress.some(rule => rule.hostname === hostname));
+  assert.ok(!state.records.some(record => record.name === hostname));
 });
 
 test('refuses conflicting DNS, Access coverage gaps, and stale application previews', async () => {

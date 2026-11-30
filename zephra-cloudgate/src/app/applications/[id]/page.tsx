@@ -90,6 +90,9 @@ function formatPolicy(app: ApplicationDetail) {
   const policy = app.policy;
 
   if (!policy) {
+    if (app.sharedPublicHostnames?.length && !app.accessAppId) {
+      return { title: 'Shared route', detail: 'Cloudflare Access settings are managed by the existing route.', tone: 'text-slate-300' };
+    }
     return {
       title: 'No policy configured',
       detail: 'Traffic is not linked to an application policy.',

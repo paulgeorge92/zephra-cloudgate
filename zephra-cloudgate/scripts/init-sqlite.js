@@ -47,11 +47,14 @@ db.exec(`
 
 try {
   const hasLocalAdmin = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'LocalAdmin'").get();
+  const hasUnpublishedHostnames = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'UnpublishedTunnelHostname'").get();
   const applicationColumns = new Set(db.pragma('table_info(Application)').map(column => column.name));
   const pending = [
     [hasLocalAdmin, '20261129000000_separate_local_admin_and_directory'],
     [applicationColumns.has('accessAppId'), '20261130000000_separate_application_access_identity'],
     [applicationColumns.has('nameManagedLocally') && applicationColumns.has('logoManagedLocally'), '20261130010000_preserve_application_presentation'],
+    [hasUnpublishedHostnames, '20261130020000_track_unpublished_tunnel_hostnames'],
+    [applicationColumns.has('sharedPublicHostnames'), '20261130030000_track_reused_public_hostnames'],
   ].filter(([applied]) => !applied);
   if (pending.length) {
     if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_prisma_migrations'").get()) {
