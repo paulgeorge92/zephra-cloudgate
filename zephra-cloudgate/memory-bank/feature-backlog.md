@@ -64,7 +64,9 @@ Retain completed items and record validation or link to the relevant change befo
 - [x] **TUN-01** List, create, rename, and delete tunnels. Show overview, connection status, ingress, and private routes.
 - [x] **TUN-02** Retrieve and copy connector tokens and show cloudflared setup guidance.
 - [x] **TUN-03** List, add, and remove private network routes.
-- [ ] **TUN-04** **Partial.** Enable ingress editing in the UI. The backend accepts config writes. Preserve existing tunnel settings and catch-all ordering.
+- [x] **TUN-04** Edit or delete exact public hostnames in Tunnel details → Published Applications on remotely managed tunnels. Replace the selected ingress rule on edit and remove it on delete. Recreate verified tunnel DNS when the hostname changes and retain it for an origin-only change. Preserve unrelated settings, rule order, and the catch-all. Verify DNS ownership and Access coverage, reject stale previews, and attempt rollback on failure. [Regression coverage](../server/backend/tunnels/tunnel-hostnames.spec.ts).
+  - Preview every affected CloudGate app. When the last route for a hostname is renamed or removed, allow optional deletion of each app that uses only that hostname. Retained apps follow the replacement on rename or become Local when their last hostname is removed. Optional deletion removes the CloudGate app record. Cloudflare Access resource deletion is tracked separately under APP-11.
+  - Keep multi-hostname apps and their other hostnames. Remove the selected hostname on deletion or replace the link on rename. Origin-only edits keep hostname links. If another ingress rule still references the hostname, retain DNS and app links.
 - [ ] **TUN-05** Rotate tunnel tokens and explain the impact on connectors.
 - [ ] **TUN-06** **Partial.** Show tunnel health on application details and count apps using local associations. Current counts mix ingress and local references.
 - [x] **DNS-01** List Cloudflare zones for application hostname selection.

@@ -15,6 +15,7 @@ This is the durable feature/change ledger requested for the memory bank. Dates r
 
 ### Added
 
+- Edit or delete tunnel public hostnames from Published Applications. Preview DNS and application impact and optionally delete eligible single-hostname CloudGate records (`TUN-04`).
 - Import All discovers DNS-backed public tunnel hostnames without an Access app and groups them by origin. When one matching Access app can represent the group, the import uses its name and retains its link (`APP-14`).
 - Edit existing applications from their details page. CloudGate verifies ownership before updating public DNS and tunnel ingress, updates supported Access apps in place, and attempts to restore remote changes if a save fails (`APP-10`).
 - Local applications can create private Cloudflare Access apps with optional reusable policies. The wizard loads live Access apps and policies (`APP-02`).

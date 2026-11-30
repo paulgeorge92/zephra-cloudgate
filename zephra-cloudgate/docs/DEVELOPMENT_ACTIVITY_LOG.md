@@ -172,3 +172,14 @@ This is an append-only operational record for meaningful repository work. It com
 
 - Updated the contributor instructions and feature backlog to require checking existing items by ID or scope, updating the matching item or creating a new unchecked entry before implementation, and recording verification afterward.
 - Cross-checked the documentation for consistent workflow and handling of explicit approval and backlog-only requests.
+
+## 2026-11-30 — Plan public hostname management in tunnel details
+
+- Updated TUN-04 with editable and removable public hostnames. Reviewed Cloudflare's tunnel configuration and DNS APIs and the disabled controls in the tunnel details page. Implementation is pending approval.
+- Added an impact preview for applications using the hostname, per-app choices for single-hostname applications, and hostname reconciliation for multi-hostname applications.
+
+## 2026-11-30 — Implement tunnel public hostname management
+
+- Implemented TUN-04 for exact hostnames on remotely managed tunnels. Published Apps now offers Edit and Delete with a fresh impact preview, optional removal of eligible CloudGate application records, and automatic reconciliation of retained apps.
+- Hostname edits preserve ingress order and settings. Renames replace DNS and verify Access at account and zone level. Origin-only edits retain DNS. Deletes preserve DNS and app links when a sibling path rule still uses the hostname. The service attempts to restore Cloudflare changes when reconciliation fails.
+- The production build, 38 regression tests, scoped lint, and a Chromium smoke test passed. Cloudflare mutation tests used mocked responses. Repository-wide lint still reports 13 existing errors.

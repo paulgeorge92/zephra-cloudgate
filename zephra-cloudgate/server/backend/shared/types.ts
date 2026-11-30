@@ -374,6 +374,25 @@ export interface IngressRule {
   };
 }
 
+export interface TunnelHostnameChange {
+  action: 'edit' | 'delete';
+  rule: { hostname: string; service: string; path?: string };
+  replacement?: { hostname: string; service: string };
+}
+
+export interface TunnelHostnamePreview {
+  confirmation: string;
+  applications: { id: string; name: string; otherHostnames: string[]; canDelete: boolean }[];
+  dnsToRemove?: string;
+  dnsToCreate?: string;
+  hostnameRetained: boolean;
+}
+
+export interface ConfirmTunnelHostnameChange extends TunnelHostnameChange {
+  confirmation: string;
+  deleteApplicationIds: string[];
+}
+
 export interface LoginData {
   email: string;
   password: string;

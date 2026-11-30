@@ -1,4 +1,5 @@
 import axios from 'axios';
+import type { ConfirmTunnelHostnameChange, TunnelHostnameChange, TunnelHostnamePreview } from '@shared/types';
 import { User, Application, DashboardSummary, SystemStats, WeatherStats, Tunnel, TunnelDetail, Device, FirewallPolicy, SetupStatus, ServerProfile, SetupAdminData, CloudflareConfigData, SmtpConfigData, CreateApplicationData, CreateUserData, UpdateUserData, IngressRule, AuthResponse, RequestResponse, AccessApp, DevicePostureRule, FirewallContentCategory, ReusableList, DiskStats, SetupVerificationResult, R2Object, R2Bucket, R2BucketURL } from '@shared/types';
 import {CloudflareAccessApplication} from '@cloudflare'
 import type { ApplicationAccessOption, ApplicationPolicyOption, ConfirmUserDeletion, ServerLogoUploadResult, UpdateAdminProfileData, UpdateAdminProfileResult, UpdateApplicationData, UserDeletionPreview } from '@shared/types';
@@ -109,6 +110,10 @@ export const getTunnelDetail = (id: string) => api.get<RequestResponse<TunnelDet
 export const getTunnel = (id: string) => api.get<RequestResponse<Tunnel>>(`/api/v1/tunnels/${id}`);
 export const manageTunnelRoutes = (id: string, action: 'ADD' | 'DELETE', cidr?: string, routeId?: string) => api.post<void>(`/api/v1/tunnels/${id}/routes`, { action, cidr, routeId });
 export const manageTunnelConfig = (id: string, ingressRules: IngressRule[]) => api.post<void>(`/api/v1/tunnels/${id}/config`, { ingressRules });
+export const previewTunnelHostnameChange = (id: string, data: TunnelHostnameChange) =>
+  api.post<RequestResponse<TunnelHostnamePreview>>(`/api/v1/tunnels/${id}/hostnames/preview`, data);
+export const applyTunnelHostnameChange = (id: string, data: ConfirmTunnelHostnameChange) =>
+  api.post<RequestResponse<{ changed: true }>>(`/api/v1/tunnels/${id}/hostnames`, data);
 export const deleteTunnel = (id: string) => api.delete<void>(`/api/v1/tunnels/${id}`);
 //#endregion
 

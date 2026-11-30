@@ -10,7 +10,8 @@ import {
   ChevronRight, Globe, Settings, Map
 } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
-import { TunnelDetail } from '@shared/types';
+import TunnelHostnameModal from '@/components/tunnels/TunnelHostnameModal';
+import type { TunnelDetail, TunnelHostnameChange } from '@shared/types';
 
 const TABS = [
   { id: 'overview', name: 'Overview', icon: Info },
@@ -31,6 +32,7 @@ export default function TunnelDetailPage({ params }: { params: Promise<{ id: str
   const [errorModal, setErrorModal] = useState({ open: false, msg: '' });
   const [addRouteModal, setAddRouteModal] = useState(false);
   const [renameModal, setRenameModal] = useState(false);
+  const [hostnameModal, setHostnameModal] = useState<Pick<TunnelHostnameChange, 'action' | 'rule'>>();
 
   // Form States
   const [newCidr, setNewCidr] = useState('');
@@ -94,52 +96,6 @@ export default function TunnelDetailPage({ params }: { params: Promise<{ id: str
       setProcessing(false);
     }
   };
-
-  // Ingress Rules State
-  /* 
-  const [ingressModal, setIngressModal] = useState<{
-    open: boolean;
-    idx: number;
-    rule: IngressRule;
-  }>({ open: false, idx: -1, rule: { hostname: '', service: '' } });
-
-  const handleUpdateConfig = async (newRules: IngressRule[]) => {
-    setProcessing(true);
-    try {
-      await manageTunnelConfig(id, newRules);
-      fetchDetail();
-    } catch (e: any) {
-      setErrorModal({ open: true, msg: e?.response?.data?.message || 'Failed to update configuration' });
-    } finally {
-      setProcessing(false);
-    }
-  };
-
-  const saveIngressRule = async () => {
-    if (!tunnel) return;
-    let newRules = [...(tunnel.config?.ingress || [])];
-    if (ingressModal.idx === -1) {
-      // Add new rule before the last (default) rule
-      const defaultRuleIdx = newRules.findIndex(r => !r.hostname);
-      if (defaultRuleIdx !== -1) {
-        newRules.splice(defaultRuleIdx, 0, ingressModal.rule);
-      } else {
-        newRules.push(ingressModal.rule);
-      }
-    } else {
-      newRules[ingressModal.idx] = ingressModal.rule;
-    }
-    await handleUpdateConfig(newRules);
-    setIngressModal({ open: false, idx: -1, rule: { hostname: '', service: '' } });
-  };
-
-  const deleteIngressRule = async (idx: number) => {
-    if (!tunnel) return;
-    if (!confirm('Are you sure you want to remove this ingress rule?')) return;
-    let newRules = [...(tunnel.config?.ingress || [])];
-    newRules.splice(idx, 1);
-    await handleUpdateConfig(newRules);
-  }; */
 
   if (loading) return (
     <AppLayout>
@@ -366,7 +322,7 @@ export default function TunnelDetailPage({ params }: { params: Promise<{ id: str
                       {rule.hostname ? <Globe className="w-5 h-5 text-blue-400" /> : <AlertTriangle className="w-5 h-5 text-slate-600" />}
                     </div>
                     <div>
-                      <h4 className="font-bold text-white">{rule.hostname || 'Default (Fallback)'}</h4>
+                      <h4 className="font-bold text-white">{rule.hostname || 'Default (Fallback)'}{rule.path && <span className="text-slate-400"> {rule.path}</span>}</h4>
                       <p className="text-xs text-slate-500 font-mono mt-1">{rule.service}</p>
                     </div>
                   </div>
@@ -377,18 +333,18 @@ export default function TunnelDetailPage({ params }: { params: Promise<{ id: str
                         <a href={`https://${rule.hostname}`} target="_blank" rel="noopener noreferrer" className="p-2 rounded-lg hover:bg-white/5 text-slate-500 hover:text-white transition-all">
                           <ExternalLink className="w-4 h-4" />
                         </a>
-                        {/*  <button
-                          onClick={() => setIngressModal({ open: true, idx: idx, rule: { ...rule } })}
-                          className="p-2 rounded-lg hover:bg-white/5 text-slate-500 hover:text-[#f38020] transition-all opacity-0 group-hover/rule:opacity-100"
-                        >
-                          <Settings className="w-4 h-4" />
-                        </button>
-                        <button
-                          onClick={() => deleteIngressRule(idx)}
-                          className="p-2 rounded-lg hover:bg-red-500/10 text-slate-500 hover:text-red-500 transition-all opacity-0 group-hover/rule:opacity-100"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button> */}
+                        {!rule.hostname.includes('*') && tunnel.cfOverview?.config_src !== 'local' && <>
+                          <button type="button" aria-label={`Edit ${rule.hostname}${rule.path ? ' ' + rule.path : ''}`}
+                            onClick={() => setHostnameModal({ action: 'edit', rule: { hostname: rule.hostname!, service: rule.service, path: rule.path } })}
+                            className="p-2 rounded-lg text-slate-400 hover:bg-white/5 hover:text-[#f38020]">
+                            <Settings className="w-4 h-4" />
+                          </button>
+                          <button type="button" aria-label={`Delete ${rule.hostname}${rule.path ? ' ' + rule.path : ''}`}
+                            onClick={() => setHostnameModal({ action: 'delete', rule: { hostname: rule.hostname!, service: rule.service, path: rule.path } })}
+                            className="p-2 rounded-lg text-slate-400 hover:bg-red-500/10 hover:text-red-400">
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </>}
                       </>
                     )}
                   </div>
@@ -398,6 +354,9 @@ export default function TunnelDetailPage({ params }: { params: Promise<{ id: str
           </div>
         )}
       </div>
+
+      {hostnameModal && <TunnelHostnameModal tunnelId={id} {...hostnameModal} onClose={() => setHostnameModal(undefined)}
+        onSaved={() => { setHostnameModal(undefined); void fetchDetail(); }} />}
 
       {/* Modals */}
       <Modal isOpen={renameModal} onClose={() => setRenameModal(false)} title="Rename Tunnel" maxWidth="sm">
@@ -436,39 +395,6 @@ export default function TunnelDetailPage({ params }: { params: Promise<{ id: str
           </button>
         </div>
       </Modal>
-
-      {/* <Modal
-        isOpen={ingressModal.open}
-        onClose={() => setIngressModal({ ...ingressModal, open: false })}
-        title={ingressModal.idx === -1 ? "Add Application" : "Edit Ingress Rule"}
-        maxWidth="sm"
-      >
-        <div className="space-y-4 py-4">
-          <div className="space-y-1">
-            <label className="text-xs font-bold text-slate-400 uppercase">Hostname</label>
-            <input
-              type="text"
-              value={ingressModal.rule.hostname || ''}
-              onChange={e => setIngressModal({ ...ingressModal, rule: { ...ingressModal.rule, hostname: e.target.value } })}
-              className="input-glass"
-              placeholder="app.example.com"
-            />
-          </div>
-          <div className="space-y-1">
-            <label className="text-xs font-bold text-slate-400 uppercase">Service (Internal Destination)</label>
-            <input
-              type="text"
-              value={ingressModal.rule.service}
-              onChange={e => setIngressModal({ ...ingressModal, rule: { ...ingressModal.rule, service: e.target.value } })}
-              className="input-glass"
-              placeholder="http://localhost:8080"
-            />
-          </div>
-          <button onClick={saveIngressRule} disabled={processing} className="btn-orange w-full py-3">
-            {processing ? <RefreshCw className="w-4 h-4 animate-spin mx-auto" /> : 'Save Application'}
-          </button>
-        </div>
-      </Modal> */}
 
       <Modal
         isOpen={errorModal.open}

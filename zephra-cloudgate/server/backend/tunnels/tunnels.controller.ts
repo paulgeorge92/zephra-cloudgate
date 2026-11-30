@@ -8,11 +8,23 @@ import {
   Query,
 } from '@nestjs/common';
 import { TunnelsService } from './tunnels.service';
-import { IngressRule, Tunnel, TunnelDetail, RequestResponse } from '../shared/types';
+import { ConfirmTunnelHostnameChange, IngressRule, Tunnel, TunnelDetail, RequestResponse, TunnelHostnameChange, TunnelHostnamePreview } from '../shared/types';
+import { TunnelHostnamesService } from './tunnel-hostnames.service';
 
 @Controller('tunnels')
 export class TunnelsController {
-  constructor(private tunnels: TunnelsService) {}
+  constructor(private tunnels: TunnelsService, private hostnames: TunnelHostnamesService) {}
+
+  @Post(':id/hostnames/preview')
+  async previewHostname(@Param('id') id: string, @Body() body: TunnelHostnameChange): Promise<RequestResponse<TunnelHostnamePreview>> {
+    return { success: true, result: await this.hostnames.preview(id, body) };
+  }
+
+  @Post(':id/hostnames')
+  async changeHostname(@Param('id') id: string, @Body() body: ConfirmTunnelHostnameChange): Promise<RequestResponse<{ changed: true }>> {
+    await this.hostnames.apply(id, body);
+    return { success: true, result: { changed: true } };
+  }
 
   @Get()
   async findAll(@Query('page') page?: number, @Query('per_page') per_page?: number): Promise<RequestResponse<Tunnel[]>> {

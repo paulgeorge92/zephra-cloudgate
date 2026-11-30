@@ -436,6 +436,13 @@ export class CloudflareService {
     return this.getAllRecords((page, size) => this.getAccessApps(page, size), 'Access application');
   }
 
+  async getAllZoneAccessApps(zoneId: string): Promise<(CloudflareAccessApplication & { id: string })[]> {
+    const client = await this.getClient();
+    return this.getAllRecords((page, per_page) => this.apiRequest<CloudflareAccessApplication[]>(
+      'GET', `/zones/${encodeURIComponent(zoneId)}/access/apps`, null, { page, per_page }, client,
+    ), 'zone Access application');
+  }
+
   async getAllAccessPolicies(): Promise<CloudflareAccessPolicy[]> {
     return this.getAllRecords((page, size) => this.getAccessPolicies(page, size), 'Access policy');
   }

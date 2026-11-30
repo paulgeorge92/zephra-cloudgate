@@ -174,6 +174,7 @@ export interface CloudflareAppPrivateDestination {
 export interface CloudflareAppPublicDestination {
   type: 'public';
   uri?: string;
+  overrides?: { behavior: 'public'; path_pattern: string }[];
 }
 
 export interface CloudflareContentCategory {

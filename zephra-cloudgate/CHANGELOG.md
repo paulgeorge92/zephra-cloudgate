@@ -6,6 +6,7 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Added
 
+- Edit or delete public hostnames from a remotely managed tunnel. Preview DNS changes and affected applications, and optionally delete CloudGate records that use only the selected hostname.
 - Import DNS-backed public tunnel hostnames with or without Cloudflare Access. Group hostnames by origin and use the matching Access app name or the origin as the application name.
 - Edit an existing application from its details page. Save changes to its origin, exposure, public hostnames, tunnel, or Access while keeping the CloudGate application ID.
 - Create a private Cloudflare Access app from a Local application and optionally attach a reusable policy. The create wizard loads Access apps and policies directly from Cloudflare.
