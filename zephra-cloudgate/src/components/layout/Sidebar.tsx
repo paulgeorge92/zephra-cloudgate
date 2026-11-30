@@ -2,7 +2,8 @@
 
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { LayoutDashboard, Grid, Network, Users, Shield, Activity, Settings, Cloud, LogOut, HardDrive, Flame, List, Database } from 'lucide-react';
+import { LayoutDashboard, Grid, Network, Users, Shield, Activity, Settings, LogOut, HardDrive, Flame, List, Database } from 'lucide-react';
+import ServerLogo from '@/components/branding/ServerLogo';
 
 const navItems = [
   { href: '/dashboard', icon: LayoutDashboard, label: 'Dashboard', order: 1 },
@@ -31,15 +32,8 @@ export default function Sidebar({ serverName, logoUrl }: { serverName?: string; 
       <div className="p-6">
         {/* Logo */}
         <div className="flex items-center gap-3 mb-10">
-          <div className={`w-10 h-10 rounded-xl flex items-center justify-center overflow-hidden shrink-0 ${
-            !logoUrl ? 'bg-[#f38020] shadow-[0_0_15px_rgba(243,128,32,0.4)]' : ''
-          }`}>
-            {logoUrl ? (
-              <img src={logoUrl} alt="Logo" className="w-full h-full object-cover"/>
-            ) : (
-              <Cloud className="w-6 h-6 text-white" />
-            )}
-          </div>
+          <ServerLogo key={logoUrl} src={logoUrl} className="h-10 w-10 rounded-xl" iconClassName="h-6 w-6"
+            fallbackClassName="bg-[#f38020] shadow-[0_0_15px_rgba(243,128,32,0.4)]" />
           <div className="min-w-0">
             <span className="font-bold text-base text-white block leading-tight truncate">{serverName || 'CloudGate'}</span>
             <span className="text-[10px] text-slate-500">Zero Trust Panel</span>

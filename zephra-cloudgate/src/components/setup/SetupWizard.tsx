@@ -9,8 +9,9 @@ import {
 } from 'lucide-react';
 import {
   setupAdmin, saveCloudflareConfig, saveSmtpConfig, saveServerProfile,
-  completeSetup, getMe, login
+  completeSetup, getMe, getServerProfile, login
 } from '@/lib/api';
+import ServerLogoFields from '@/components/branding/ServerLogoFields';
 import {
   Select,
   SelectTrigger,
@@ -35,6 +36,7 @@ const CLOUDFLARE_CHECKS = [
   { key: 'credentials', label: 'Cloudflare Email and Global API Key' },
   { key: 'account', label: 'Cloudflare Account ID and account details' },
 ] as const;
+const emptyServerProfile: ServerProfile = { name: '', website: '', description: '' };
 
 // ─── Inline error banner ──────────────────────────────────────────────────────
 function ErrorBanner({ message, onDismiss }: { message: string; onDismiss: () => void }) {
@@ -78,10 +80,22 @@ export default function SetupWizard({ adminExists }: { adminExists: boolean }) {
   const [adminErrors, setAdminErrors] = useState<Record<string, string>>({});
 
   const [cf, setCf] = useState<CloudflareConfigData & { teamName: string }>({ accountId: '', email: '', globalApiKey: '', teamName: '' });
-  const [server, setServer] = useState<ServerProfile>({ name: '', logoUrl: '', website: '', description: '' });
+  const [server, setServer] = useState<ServerProfile>(emptyServerProfile);
+  const [logoFile, setLogoFile] = useState<File | null>(null);
   const [smtp, setSmtp] = useState<SmtpConfigData & { encryption: string }>({ host: '', port: 587, username: '', password: '', encryption: 'TLS' });
 
   const progress = ((step - 1) / (STEPS.length - 1)) * 100;
+
+  useEffect(() => {
+    if (!adminExists) return;
+    let active = true;
+    getServerProfile().then(({ data }) => {
+      if (active && data.result) {
+        setServer(current => current === emptyServerProfile ? { ...current, ...data.result } : current);
+      }
+    }).catch(() => { /* A partial profile save preserves an existing logo. */ });
+    return () => { active = false; };
+  }, [adminExists]);
 
   useEffect(() => {
     if (!adminExists) return;
@@ -199,7 +213,14 @@ export default function SetupWizard({ adminExists }: { adminExists: boolean }) {
           teamName: cf.teamName.trim(),
         });
       } else if (step === 5) {
-        await saveServerProfile(server);
+        const { data } = await saveServerProfile(server, logoFile);
+        if (!data.success || !data.result) {
+          setBannerError(data.message || 'Could not save the server profile.');
+          return;
+        }
+        const { name, logoUrl, website, description } = data.result;
+        setServer({ name, logoUrl, website, description });
+        setLogoFile(null);
       } else if (step === 6) {
         // Only save if some info is provided, otherwise treat as skip
         if (smtp.host.trim()) {
@@ -456,7 +477,6 @@ export default function SetupWizard({ adminExists }: { adminExists: boolean }) {
                 {[
                   { label: 'Server Name', key: 'name', placeholder: 'e.g. Zephra Nexus' },
                   { label: 'Website (optional)', key: 'website', placeholder: 'https://' },
-                  { label: 'Logo URL (optional)', key: 'logoUrl', placeholder: 'https://...' },
                   { label: 'Description (optional)', key: 'description', placeholder: 'My home server' },
                 ].map(f => (
                   <div key={f.key}>
@@ -466,6 +486,10 @@ export default function SetupWizard({ adminExists }: { adminExists: boolean }) {
                       className="input-glass" />
                   </div>
                 ))}
+                <ServerLogoFields url={server.logoUrl} file={logoFile} disabled={loading} onChange={(logoUrl, file) => {
+                  setServer(s => ({ ...s, logoUrl }));
+                  setLogoFile(file);
+                }} />
               </div>
             </div>
             <div className="w-1/2 flex justify-center items-center shrink-0 hidden md:flex">

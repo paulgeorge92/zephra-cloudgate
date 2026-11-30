@@ -5,11 +5,12 @@ import AppLayout from '@/components/layout/AppLayout';
 import { useRouter, useSearchParams } from 'next/navigation';
 import AddApplicationModal from '@/components/applications/AddApplicationModal';
 import { getApplications, deleteApplication } from '@/lib/api';
-import { Plus, Globe, Lock, ShieldCheck, ExternalLink, Trash2, Layers, AlertTriangle, RefreshCw } from 'lucide-react';
+import { Plus, Globe, Lock, Server, ShieldCheck, ExternalLink, Trash2, Layers, AlertTriangle, RefreshCw } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
 import { Application, Tunnel } from '@shared/types';
 
 const exposureConfig: Record<string, { label: string; color: string; icon: any; glow: string }> = {
+  LOCAL: { label: 'Local', color: 'text-slate-300', icon: Server, glow: 'border-slate-500/30 bg-slate-500/10' },
   PUBLIC: { label: 'Public', color: 'text-green-400', icon: Globe, glow: 'border-green-500/30 bg-green-500/10' },
   PUBLIC_WITH_ACCESS: { label: 'Protected', color: 'text-blue-400', icon: ShieldCheck, glow: 'border-blue-500/30 bg-blue-500/10' },
   WARP: { label: 'Private (WARP)', color: 'text-[#f38020]', icon: Lock, glow: 'border-[#f38020]/30 bg-[#f38020]/10' },
@@ -25,7 +26,7 @@ function ApplicationsContent() {
 
   // Modal state
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
-  const [appToDelete, setAppToDelete] = useState<{ id: string; name: string } | null>(null);
+  const [appToDelete, setAppToDelete] = useState<Application | null>(null);
   const [deleting, setDeleting] = useState(false);
 
   const fetchApps = async () => {
@@ -51,8 +52,8 @@ function ApplicationsContent() {
   }, [searchParams]);
 
 
-  const handleDeleteClick = (id: string, name: string) => {
-    setAppToDelete({ id, name });
+  const handleDeleteClick = (app: Application) => {
+    setAppToDelete(app);
     setDeleteModalOpen(true);
   };
 
@@ -76,7 +77,7 @@ function ApplicationsContent() {
       <div className="flex justify-between items-center mb-8">
         <div>
           <h1 className="text-2xl font-bold text-white">Applications</h1>
-          <p className="text-slate-400 text-sm mt-1">Manage your exposed applications and access policies</p>
+          <p className="text-slate-400 text-sm mt-1">Manage local and published applications</p>
         </div>
         <button onClick={() => setShowModal(true)} className="btn-orange">
           <Plus className="w-4 h-4" /> Add Application
@@ -91,7 +92,7 @@ function ApplicationsContent() {
         <div className="glass-panel p-16 text-center w-full">
           <Layers className="w-16 h-16 text-slate-600 mx-auto mb-4" />
           <h3 className="text-lg font-semibold text-white mb-2">No applications yet</h3>
-          <p className="text-slate-500 text-sm mb-6">Start by adding your first application to expose it through Cloudflare.</p>
+          <p className="text-slate-500 text-sm mb-6">Add a local application or publish one through Cloudflare.</p>
           <button onClick={() => setShowModal(true)} className="btn-orange">
             <Plus className="w-4 h-4" /> Add First Application
           </button>
@@ -108,7 +109,7 @@ function ApplicationsContent() {
                 tabIndex={0}
                 onClick={() => router.push(`/applications/${app.id}`)}
                 onKeyDown={(event) => {
-                  if (event.key === 'Enter' || event.key === ' ') {
+                  if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
                     event.preventDefault();
                     router.push(`/applications/${app.id}`);
                   }
@@ -129,23 +130,27 @@ function ApplicationsContent() {
                   )}
                   <div className="min-w-0">
                     <h3 className="font-semibold text-white truncate">{app.name}</h3>
-                    {app.publicUrl && app.publicUrl.length > 0 && (
-                      <a href={`https://${app.publicUrl[0]}`} target="_blank"
-                        className="text-xs text-slate-400 hover:text-[#f38020] flex items-center gap-1 mt-0.5 transition-colors truncate">
-                        {app.publicUrl} <ExternalLink className="w-3 h-3 shrink-0" />
-                      </a>
+                    {!!app.publicUrl?.length && (
+                      <div className="flex items-center gap-2 mt-0.5 text-xs text-slate-400">
+                        <a href={/^https?:\/\//i.test(app.publicUrl[0]) ? app.publicUrl[0] : `https://${app.publicUrl[0]}`} target="_blank"
+                          rel="noopener noreferrer" onClick={event => event.stopPropagation()}
+                          className="flex min-w-0 items-center gap-1 hover:text-[#f38020] transition-colors">
+                          <span className="truncate">{app.publicUrl[0]}</span> <ExternalLink className="w-3 h-3 shrink-0" />
+                        </a>
+                        {app.publicUrl.length > 1 && <span className="shrink-0">+{app.publicUrl.length - 1} more</span>}
+                      </div>
                     )}
                   </div>
                 </div>
 
                 <div className="bg-black/20 rounded-lg px-3 py-2 mb-4">
                   {
-                    app.destinationUrl ? 
+                    /^https?:\/\//i.test(app.destinationUrl) ?
                       <a href={app.destinationUrl} className="text-xs text-slate-400 hover:text-[#f38020] flex items-center gap-1 mt-0.5 transition-colors truncate">
                         {app.destinationUrl}
                         <ExternalLink className="w-3 h-3 shrink-0" />
                       </a> :
-                    <p className="text-xs text-slate-500 font-mono truncate">-</p>
+                    <p className="text-xs text-slate-500 font-mono truncate">{app.destinationUrl || '-'}</p>
                   }
                 </div>
 
@@ -160,7 +165,7 @@ function ApplicationsContent() {
                   <button
                     onClick={(event) => {
                       event.stopPropagation();
-                      handleDeleteClick(app.id, app.name);
+                      handleDeleteClick(app);
                     }}
                     className="text-slate-500 hover:text-red-400 p-2 rounded-lg hover:bg-red-500/10 transition-all">
                     <Trash2 className="w-4 h-4" />
@@ -202,7 +207,7 @@ function ApplicationsContent() {
           </div>
           <div>
             <p className="text-white font-semibold text-lg">Are you sure?</p>
-            <p className="text-slate-400 text-sm mt-1">You are about to delete <span className="text-white font-medium">&quot;{appToDelete?.name}&quot;</span>. This will stop external access immediately.</p>
+            <p className="text-slate-400 text-sm mt-1">Delete <span className="text-white font-medium">&quot;{appToDelete?.name}&quot;</span> from CloudGate? Any linked Cloudflare resources will remain in Cloudflare.</p>
           </div>
         </div>
       </Modal>

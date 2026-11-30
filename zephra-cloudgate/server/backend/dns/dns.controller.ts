@@ -1,9 +1,7 @@
-import { Controller, Post, Body, UseGuards, Delete } from '@nestjs/common';
+import { Controller, Post, Body, Delete } from '@nestjs/common';
 import { DnsService } from './dns.service';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RequestResponse } from '../shared/types';
 
-@UseGuards(JwtAuthGuard)
 @Controller('dns')
 export class DnsController {
   constructor(private readonly dnsService: DnsService) {}

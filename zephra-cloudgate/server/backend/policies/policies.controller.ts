@@ -1,9 +1,7 @@
-import { Controller, Get, Delete, Param, UseGuards, Query } from '@nestjs/common';
+import { Controller, Get, Delete, Param, Query } from '@nestjs/common';
 import { PoliciesService } from './policies.service';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AccessApp, AccessPolicy, RequestResponse } from '../shared/types';
 
-@UseGuards(JwtAuthGuard)
 @Controller('policies')
 export class PoliciesController {
   constructor(private readonly policiesService: PoliciesService) {}
@@ -11,7 +9,7 @@ export class PoliciesController {
   @Get()
   async findAll(@Query('page') page?: number, @Query('per_page') per_page?: number) {
     const result = await this.policiesService.findAll(page, per_page);
-    return { ...result, success: true };
+    return result;
   }
 
   @Get(':id')

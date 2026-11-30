@@ -105,3 +105,70 @@ This is an append-only operational record for meaningful repository work. It com
 
 - Loaded the app and parent `.env` before launching either subprocess, preserving shell precedence. Passed the same `DATABASE_URL` to SQLite initialization and the watched server. Added explicit subprocess launch errors and preserved nonzero startup exit statuses.
 - Added launcher regression coverage for default, parent, app, and shell database selection and initializer failure. The test and scoped lint passed. `npm run db:init` passed on a disposable database. An isolated `npm run dev` returned HTTP 200 using the database selected by `.env` and did not create a default database.
+
+## 2026-11-29 — Server branding and logo management
+
+- Implemented ONB-08 in setup and Settings. Logo changes preview locally and save with the profile. Login and the sidebar use the default icon for absent or unreadable logos.
+- Aligned upload and public serving with `UPLOADS_DIR`. The server validates PNG, JPEG, and WebP input up to 2 MiB, re-encodes it as WebP, and cleans up superseded managed files after saving. Legacy raster paths remain readable.
+- Verified the logo lifecycle in an isolated Chromium session using the custom production server, a disposable SQLite database, and a custom upload directory. Exercised first-run upload, Settings replacement and removal, and branding refresh on the sidebar and sign-in screen. Added HTTP regression coverage for invalid files, authorization, a failed profile save, and concurrent uploads.
+- All 14 regression tests and the production build passed. Repository lint still reports 13 existing errors outside the changed files.
+
+## 2026-11-30 — Enforce setup completion on management APIs
+
+- Implemented ONB-09 through the global JWT guard. Management handlers check for both a valid local-admin session and the verified setup marker. Public bootstrap and branding routes and authenticated setup handlers keep the wizard resumable. Removed the unused Next health handler.
+- All 15 regression tests and the production build passed. The single-port smoke test used disposable SQLite and confirmed HTTP 401 for missing sessions, HTTP 403 for management before verification, HTTP 200 after verification, and HTTP 404 for the retired health route. Repository lint still reports 13 existing errors.
+
+## 2026-11-30 — Preview and clean up Cloudflare user deletion
+
+- Implemented USR-03. The Users dialog shows direct policy references, matching email lists, and Access or Gateway policies linked through those lists. The deletion API requires a current preview and protects locally identified and remotely verified Cloudflare administrators.
+- The server cleans supported Access policy references and email lists before deleting Cloudflare membership and the SQLite directory record. It preserves the local record on remote failure and surfaces the remaining work on a fresh preview. Direct Gateway expressions and Access changes that would invalidate or broaden a policy require manual resolution.
+- The production build and 20 regression tests passed with no live Cloudflare writes. A Chromium smoke test with mocked responses verified the preview, linked policies, cancel, stale-preview refresh, confirmation, and protected admin UI. Repository lint still reports 13 existing errors.
+
+## 2026-11-30 — Review user deletion options after discovery
+
+- Updated the Users dialog to show policies and lists before explaining deletion. Both actions stay disabled during discovery. Added **Delete User Only** to remove the Cloudflare membership when present and the local directory record while preserving existing references. Cloudflare administrator protection and preview validation apply to both actions.
+- All 21 regression tests and the production build passed. A Chromium smoke test verified loading locks, results before action descriptions, and the user-only choice when cleanup was blocked. Validation used mocked responses. Repository lint still reports 13 existing errors.
+
+## 2026-11-30 — Create independent local applications
+
+- Implemented APP-02. The Add Application wizard offers Local mode with an optional link to an existing Cloudflare Access app. Local metadata is saved in SQLite, and the details page reads linked policy details by the provider ID.
+- Added the unique nullable `Application.accessAppId` with a migration and initializer support. Legacy IDs and application routes are retained. Imports reconcile paginated Access records by provider ID and preserve local records even when a link is missing remotely.
+- The production build, 23 regression tests, repeated standalone initialization, and Prisma migration deployment to disposable SQLite passed. A Chromium smoke test verified unlinked creation, optional Access selection, and linked policy display with mocked responses. Repository lint still reports 13 existing errors.
+
+## 2026-11-30 — Apply the application identity upgrade to the dev database
+
+- Backed up the configured SQLite database and applied the pending APP-02 migration through Prisma. Checked database integrity, confirmed the existing application records and IDs were preserved, and verified Prisma can read the new `accessAppId` column.
+- The import regression passed with mocked Cloudflare responses against disposable SQLite. The live Import action was left for the operator to retry.
+
+## 2026-11-30 — Create Cloudflare Access from Local applications
+
+- Added private Access app provisioning for Local records with optional reusable policy assignment. Existing Access links remain a separate choice, and a new remote app is removed if local persistence fails.
+- App and policy pickers now query Cloudflare directly with pagination. Already-linked Access apps remain visible with their link status. A read-only check of the configured account retrieved six apps and four reusable policies.
+- The production build, 23 regression tests, and a Chromium smoke test passed. Browser and backend creation tests used mocked provider responses. Repository lint still reports 13 existing errors.
+
+## 2026-11-30 — Clarify the existing application edit backlog
+
+- Expanded APP-10 to cover a prefilled edit form from the application details page, editable settings, and synchronization with Cloudflare while preserving application identity.
+
+## 2026-11-30 — Edit existing applications
+
+- Implemented APP-10. The application details page now has a prefilled editor for metadata, origin, exposure, public hostnames, tunnel, and Cloudflare Access. Save keeps the CloudGate application ID and uses the existing Access ID for supported updates.
+- The edit service checks local version and Cloudflare ownership before changing public DNS and ingress. It confirms removals and changes to publication or protection, saves SQLite after provider writes, and attempts to undo provider writes when an edit fails. Private WARP edits use existing routes.
+- All 31 regression tests, the production build, scoped lint, and a Chromium smoke test passed. The smoke test verified prefilled fields, confirmation before hostname changes, retry after a failed save, and refreshed details after saving. Cloudflare mutations were tested with mocks. Repository-wide lint reports the same 13 existing errors.
+
+## 2026-11-30 — Import public tunnel apps by origin
+
+- Implemented APP-14. Import All uses paginated account-scoped zones, DNS CNAMEs, and managed tunnel ingress to discover public hostnames with or without Access. Routes that share the configured origin are grouped unless they belong to distinct Access apps. The name comes from the matching Access app or the configured origin.
+- Application reconciliation runs in one SQLite transaction after provider reads. It uses verified hostnames and Access IDs to reuse local records and preserves Local applications. Application cards show one hostname and the number of additional hostnames. The details view lists each hostname.
+- All 32 regression tests, the production build, scoped lint, and a Chromium smoke test passed. Import verification used mocked Cloudflare responses and disposable SQLite. Repository-wide lint still reports 13 existing errors.
+
+## 2026-11-30 — Align Edit Application controls with Add Application
+
+- Switched Edit Application to the shared dropdowns. The menus open above the dialog, and changing exposure clears Access choices that no longer apply.
+- Add and Edit share the protocol, IP address, and port controls. Edit shows a single URL field for URI origins and preloads the parts of a saved IP origin. Metadata-only edits preserve the stored origin exactly.
+- Production build and scoped lint passed. A Chromium smoke test with mocked APIs verified keyboard and pointer selection, the URI and IP layouts, IPv6 serialization, metadata-only edits, and the shared Add controls. Repository-wide lint still reports 13 existing errors.
+
+## 2026-11-30 — Check the backlog before implementing requests
+
+- Updated the contributor instructions and feature backlog to require checking existing items by ID or scope, updating the matching item or creating a new unchecked entry before implementation, and recording verification afterward.
+- Cross-checked the documentation for consistent workflow and handling of explicit approval and backlog-only requests.

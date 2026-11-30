@@ -1,10 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { CloudflareService } from '../cloudflare/cloudflare.service';
-import { CloudflareDNSRecord, CloudflareResponse, CloudflareIngressRule, CloudflareTunnelConfig } from '../cloudflare/cloudflare.types';
 import { PrismaService } from 'src/prisma.service';
 import { NotificationsService } from 'src/notifications/notifications.service';
-import { ApplicationExposureTypeEnum } from 'src/shared/types';
-import { formatUrl } from '../common/utility';
 
 @Injectable()
 export class ImportService {
@@ -57,125 +54,7 @@ export class ImportService {
   }
 
   async importData() {
-    const db = this.prisma;
-    const results = {
-      users: 0,
-      applications: 0
-    };
-    try {
-      results.users = await this.cloudflareService.importAccountMembers();
-
-      //Read DNS Records
-      const zones = await this.cloudflareService.getZones();
-      const dnsRecords: CloudflareDNSRecord[] = [];
-      const zoneDnsRecordRequests: Promise<CloudflareResponse<CloudflareDNSRecord[]>>[] = [];
-      if (zones.result) {
-        for (const zone of zones.result) zoneDnsRecordRequests.push(this.cloudflareService.getDnsRecords(zone.id));
-        const zoneDnsRes = await Promise.all(zoneDnsRecordRequests);
-        for (const dnsRes of zoneDnsRes) dnsRecords.splice(dnsRecords.length, 0, ...dnsRes.result);
-      }
-
-      //Read Tunnel Configurations
-      const tunnels = await this.cloudflareService.getTunnels();
-      const tunnelConfigurations: CloudflareIngressRule[] = [];
-      const tunnelConfigRequests: Promise<CloudflareResponse<CloudflareTunnelConfig>>[] = [];
-      if (tunnels.result) {
-        for (const tunnel of tunnels.result) tunnelConfigRequests.push(this.cloudflareService.getTunnelConfig(tunnel.id));
-        const tunnelConfigRes = await Promise.all(tunnelConfigRequests);
-        for (const tunnelConfig of tunnelConfigRes) tunnelConfigurations.splice(tunnelConfigurations.length, 0, ...(tunnelConfig.result?.config?.ingress || []));
-      }
-
-      // 2. Import Applications (Access Applications)
-      this.logger.log('Fetching access applications...');
-      const appsRes = await this.cloudflareService.getAccessApps();
-      if (appsRes?.result) {
-        const fetchedAppIds = new Set<string>();
-        this.logger.log(`Found ${appsRes.result.length} apps. Upserting to database...`);
-        for (const cfApp of appsRes.result) {
-          fetchedAppIds.add(cfApp.id || '');
-          let publicUrl = '';
-          let publicUrls: string[] = [];
-          let destinationType = '';
-          let destinationUrl = '';
-          let exposureType = '';
-          let dnsRecordIds: string[] = [];
-          let dnsRecordId = '';
-          let tunnelIds: string[] = [];
-          let tunnelId = '';
-          if (cfApp?.destinations?.[0]?.type === 'public' || cfApp.type === 'bookmark' || cfApp.type === 'warp') {
-            publicUrls = (cfApp?.destinations?.map((url) => (url.type === 'public' ? formatUrl(url.uri) : formatUrl(cfApp.domain))) || [formatUrl(cfApp.domain)]).filter((url): url is string => url !== null && url !== undefined && url !== '');
-
-            publicUrl = JSON.stringify(publicUrls.filter((url) => !!url));
-            exposureType = cfApp?.policies && Array.isArray(cfApp.policies) && cfApp.policies.length > 0 ? ApplicationExposureTypeEnum.PUBLIC_WITH_ACCESS : ApplicationExposureTypeEnum.PUBLIC;
-
-            //Set DNS Record
-            dnsRecordIds = publicUrls.map((url) => dnsRecords.find((dns) => dns.name.toLowerCase() === new URL(url).host.toLowerCase())?.id || '');
-            dnsRecordId = JSON.stringify(dnsRecordIds.filter((id) => !!id));
-
-            //Set TunnelId
-            //tunnelId = dnsRecords.find((dns) => dns.name.toLowerCase() === publicUrl.toLowerCase())?.content?.split('.cfargotunnel.com')[0] || '';
-            tunnelIds = publicUrls.map((url) => dnsRecords.find((dns) => dns.name.toLowerCase() === new URL(url).host.toLowerCase())?.content?.split('.cfargotunnel.com')[0] || '');
-            tunnelId = JSON.stringify(tunnelIds.filter((id) => !!id));
-
-            // Set Destination URL using the first tunnel configuration that matches any public URL hostname
-            const matchingTunnelConfig = tunnelConfigurations.find((config) => publicUrls.some((url) => config.hostname?.toLowerCase() === new URL(url).host.toLowerCase()));
-            destinationUrl = matchingTunnelConfig?.service || '';
-
-            destinationType = 'URI';
-          } else if (cfApp?.destinations?.[0]?.type === 'private') {
-            destinationUrl = `${cfApp.destinations[0].cidr?.split('/')[0]}:${cfApp.destinations[0].port_range || ''}`;
-            destinationType = 'CIDR';
-            exposureType = ApplicationExposureTypeEnum.WARP;
-          }
-
-          await db.application.upsert({
-            where: { id: cfApp.id },
-            update: {
-              name: cfApp.name,
-              publicUrl,
-              destinationType,
-              destinationUrl,
-              exposureType,
-              tunnelId,
-              dnsRecordId,
-              logoUrl: cfApp.logo_url
-            },
-            create: {
-              id: cfApp.id,
-              name: cfApp.name || '',
-              publicUrl,
-              destinationType,
-              destinationUrl,
-              exposureType,
-              tunnelId,
-              dnsRecordId,
-              logoUrl: cfApp.logo_url
-            }
-          });
-          results.applications++;
-        }
-
-        const localApps = await db.application.findMany({
-          select: { id: true }
-        });
-
-        const orphansToDelete = localApps.filter((a) => !fetchedAppIds.has(a.id)).map((a) => a.id);
-
-        if (orphansToDelete.length > 0) {
-          this.logger.log(`Cleaning up ${orphansToDelete.length} orphan applications...`);
-          await db.application.deleteMany({
-            where: { id: { in: orphansToDelete } }
-          });
-        }
-      }
-
-      this.logger.log('Import completed successfully:', results);
-      return results;
-    } catch (e: unknown) {
-      const err = e as Error;
-      this.logger.error('Import failed with error:', err.message);
-      throw e;
-    }
+    return this.cloudflareService.importData();
   }
 
   private async storeDNSLogs(logs) {

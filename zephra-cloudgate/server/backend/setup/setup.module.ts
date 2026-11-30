@@ -7,5 +7,6 @@ import { CloudflareModule } from '../cloudflare/cloudflare.module';
   imports: [CloudflareModule],
   controllers: [SetupController],
   providers: [SetupService],
+  exports: [SetupService],
 })
 export class SetupModule {}

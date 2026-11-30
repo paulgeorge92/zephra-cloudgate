@@ -1,9 +1,7 @@
-import { Controller, Get, Post, Patch, Delete, Param, Body, UseGuards, Query } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Delete, Param, Body, Query } from '@nestjs/common';
 import { ListsService } from './lists.service';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RequestResponse } from '../shared/types';
 
-@UseGuards(JwtAuthGuard)
 @Controller('lists')
 export class ListsController {
   constructor(private readonly listsService: ListsService) {}

@@ -25,6 +25,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     const token = localStorage.getItem('auth_token');
     if (!token) { router.replace('/login'); return; }
     let active = true;
+    let brandingRequest = 0;
     let expiryTimer: ReturnType<typeof setTimeout> | undefined;
     const signOut = () => {
       const current = localStorage.getItem('auth_token');
@@ -37,9 +38,10 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     };
 
     const fetchBranding = async () => {
+      const request = ++brandingRequest;
       try {
         const res = await getServerProfile();
-        if (active && res.data) {
+        if (active && request === brandingRequest && res.data.success) {
           setServerName(res.data.result?.name || '');
           setServerLogo(res.data.result?.logoUrl || '');
         }

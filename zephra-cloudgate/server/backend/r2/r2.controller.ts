@@ -1,10 +1,8 @@
-import { Controller, Get, Delete, Param, UseGuards, Post, Body, Res, Req } from '@nestjs/common';
+import { Controller, Get, Delete, Param, Post, Body, Res, Req } from '@nestjs/common';
 import { Response } from 'express';
 import { R2Service } from './r2.service';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { R2Bucket, R2BucketURL, R2Object, RequestResponse } from '../shared/types';
 
-@UseGuards(JwtAuthGuard)
 @Controller('r2')
 export class R2Controller {
   constructor(private readonly r2Service: R2Service) {}

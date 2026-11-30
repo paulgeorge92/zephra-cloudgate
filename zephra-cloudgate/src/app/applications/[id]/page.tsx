@@ -4,8 +4,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { ArrowLeft, ExternalLink, Globe, Lock, Route, Server, ShieldCheck, Waypoints, } from 'lucide-react';
+import { ArrowLeft, ExternalLink, Globe, Lock, Pencil, Route, Server, ShieldCheck, Waypoints } from 'lucide-react';
 import AppLayout from '@/components/layout/AppLayout';
+import EditApplicationModal from '@/components/applications/EditApplicationModal';
 import { getAccessApp, getApplication, getTunnel } from '@/lib/api';
 import { Application, Tunnel, HealthStatus } from '@shared/types';
 import { ApplicationExposureTypeEnum } from '@shared/types'
@@ -14,6 +15,8 @@ import { CloudflareAccessApplication, CloudflareAccessPolicy } from '@cloudflare
 type ApplicationDetail = Application & {
   publicUrls?: string[];
   tunnel?: Tunnel[];
+  accessName?: string;
+  accessUnavailable?: boolean;
   policy?: Application['policy'] & {
     policyId?: string;
     name?: string;
@@ -22,6 +25,11 @@ type ApplicationDetail = Application & {
 };
 
 const exposureConfig: Record<string, { label: string; icon: typeof Globe; className: string }> = {
+  [ApplicationExposureTypeEnum.LOCAL]: {
+    label: 'Local',
+    icon: Server,
+    className: 'border-slate-500/30 bg-slate-500/10 text-slate-300',
+  },
   [ApplicationExposureTypeEnum.PUBLIC]: {
     label: 'Public',
     icon: Globe,
@@ -109,6 +117,7 @@ export default function ApplicationDetailPage() {
   const [app, setApp] = useState<ApplicationDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [editing, setEditing] = useState(false);
   const [health, setHealth] = useState<HealthStatus>({
     status: 'UNKNOWN',
     message: 'Checking...',
@@ -148,28 +157,24 @@ export default function ApplicationDetailPage() {
   const fetchTunnel = async (appData: ApplicationDetail) => {
     if (!appData || !appData.tunnelIds || appData.tunnelIds.length == 0) return;
     const tunnelsReq = appData.tunnelIds.map(tunnel => getTunnel(tunnel))
-    const tunnelRes = await Promise.all(tunnelsReq);
-    const _data = tunnelRes.map(res => res.data.result).filter(data => !!data);
-    if (_data.length) {
-      setApp({ ...appData, tunnel: _data } as ApplicationDetail)
-    }
+    const tunnelRes = await Promise.allSettled(tunnelsReq);
+    const tunnel = tunnelRes.flatMap(res => res.status === 'fulfilled' && res.value.data.result ? [res.value.data.result] : []);
+    if (tunnel.length) setApp(current => current?.id === appData.id && current.updatedAt === appData.updatedAt ? { ...current, tunnel } : current);
   }
 
   const fetchAppPolicy = async (appData: ApplicationDetail) => {
-    if (!appData) return;
-    const accessApp = await getAccessApp(appData.id);
-    if (accessApp.data.result) {
-      const policy = (accessApp.data.result as CloudflareAccessApplication).policies?.[0] as CloudflareAccessPolicy;
-      if (policy) {
-        setApp({
-          ...appData, policy: {
-            policyId: policy.id,
-            name: policy.name,
-            type: 'RESTRICTED'
-          }
-        })
-
-      }
+    if (!appData?.accessAppId) return;
+    try {
+      const { data } = await getAccessApp(appData.accessAppId);
+      if (!data.success || !data.result) throw new Error('Access application could not be loaded');
+      const access = data.result as CloudflareAccessApplication;
+      const policy = access.policies?.[0] as CloudflareAccessPolicy | undefined;
+      setApp(current => current?.id === appData.id && current.updatedAt === appData.updatedAt ? {
+        ...current, accessName: access.name,
+        policy: policy ? { policyId: policy.id, name: policy.name, type: 'RESTRICTED' } : undefined,
+      } : current);
+    } catch {
+      setApp(current => current?.id === appData.id && current.updatedAt === appData.updatedAt ? { ...current, accessUnavailable: true } : current);
     }
   }
 
@@ -185,7 +190,14 @@ export default function ApplicationDetailPage() {
           <Link href="/applications" className="btn-ghost flex items-center gap-2">
             <ArrowLeft className="w-4 h-4" /> Back
           </Link>
+          {app && !loading && <button type="button" className="btn-orange" onClick={() => setEditing(true)}>
+            <Pencil className="h-4 w-4" /> Edit Application
+          </button>}
         </div>
+        {app && editing && <EditApplicationModal key={app.id} app={app} onClose={() => setEditing(false)} onSaved={() => {
+          setEditing(false);
+          void fetchApplication();
+        }} />}
 
         {loading ? (
           <div className="flex items-center justify-center h-64 w-full">
@@ -235,7 +247,7 @@ export default function ApplicationDetailPage() {
                     {publicUrls.map(url => (
                       <a
                         key={url}
-                        href={`${url}`}
+                        href={/^https?:\/\//i.test(url) ? url : `https://${url}`}
                         target="_blank"
                         className="flex items-center justify-between gap-3 rounded-lg border border-white/10 bg-white/[0.02] px-4 py-3 text-sm text-slate-200 hover:border-[#f38020]/30 hover:text-[#f38020] transition-all"
                       >
@@ -267,7 +279,8 @@ export default function ApplicationDetailPage() {
                   <ShieldCheck className="w-5 h-5 text-[#f38020]" />
                   <h2 className="text-lg font-semibold text-white">Policy</h2>
                 </div>
-                {policy && (
+                {app.accessAppId && <p className="mb-3 text-sm text-slate-300">Linked Access application <span className="font-medium text-white">{app.accessName || app.accessAppId}</span></p>}
+                {app.accessUnavailable ? <p className="text-sm text-amber-300">The linked Access application could not be loaded.</p> : policy && (
                   <div className="rounded-lg border border-white/10 bg-white/[0.02] p-4">
                     <p className={`text-sm font-semibold ${policy.tone}`}>{policy.title}</p>
                     <p className="text-xs text-slate-500 mt-2">{policy.detail}</p>

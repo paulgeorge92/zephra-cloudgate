@@ -5,14 +5,11 @@ import {
   Delete,
   Param,
   Body,
-  UseGuards,
   Query,
 } from '@nestjs/common';
 import { TunnelsService } from './tunnels.service';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { IngressRule, Tunnel, TunnelDetail, RequestResponse } from '../shared/types';
 
-@UseGuards(JwtAuthGuard)
 @Controller('tunnels')
 export class TunnelsController {
   constructor(private tunnels: TunnelsService) {}

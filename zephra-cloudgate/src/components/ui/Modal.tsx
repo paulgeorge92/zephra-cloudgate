@@ -31,10 +31,11 @@ export function Modal({
   useEffect(() => {
     if (isOpen) {
       setMounted(true);
+      const previousOverflow = document.body.style.overflow;
       document.body.style.overflow = 'hidden';
+      return () => { document.body.style.overflow = previousOverflow; };
     } else {
       const timer = setTimeout(() => setMounted(false), 200);
-      document.body.style.overflow = 'unset';
       return () => clearTimeout(timer);
     }
   }, [isOpen]);

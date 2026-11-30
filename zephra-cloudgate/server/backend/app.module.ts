@@ -3,8 +3,7 @@ import { ConfigModule } from '@nestjs/config';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { PrismaModule } from './prisma.module';
-import { AuthModule } from './auth/auth.module';
-import { SetupModule } from './setup/setup.module';
+import { ApiAccessModule } from './auth/api-access.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { ApplicationsModule } from './applications/applications.module';
 import { TunnelsModule } from './tunnels/tunnels.module';
@@ -28,8 +27,7 @@ import { NotificationsModule } from './notifications/notifications.module';
       envFilePath: ['.env', '../.env', '../../.env'],
     }),
     PrismaModule,
-    AuthModule,
-    SetupModule,
+    ApiAccessModule,
     DashboardModule,
     ApplicationsModule,
     TunnelsModule,

@@ -140,19 +140,6 @@ export class UsersService {
     };
   }
 
-  async delete(id: string): Promise<void> {
-    const user = await this.prisma.user.findUnique({ where: { id } });
-    if (!user) throw new NotFoundException('Directory user not found.');
-    if (user.role !== 'GUEST' || user.cloudflareId) {
-      try {
-        await this.cloudflare.deleteAccountMemberByEmail(user.email, user.cloudflareId || undefined);
-      } catch (e) {
-        console.error('Failed to sync user deletion to Cloudflare:', e);
-      }
-    }
-    await this.prisma.user.delete({ where: { id } });
-  }
-
   private validateDirectoryRole(role: unknown) {
     if (role !== 'MEMBER' && role !== 'GUEST') {
       throw new BadRequestException('Choose a valid directory role.');

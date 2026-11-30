@@ -6,6 +6,7 @@
 export type UserRole = 'ADMIN' | 'MEMBER' | 'GUEST' | 'CLOUDFLARE ADMIN';
 
 export enum ApplicationExposureTypeEnum {
+  LOCAL = 'LOCAL',
   PUBLIC = 'PUBLIC',
   PUBLIC_WITH_ACCESS = 'PUBLIC_WITH_ACCESS',
   WARP = 'WARP'
@@ -138,9 +139,30 @@ export interface CreateApplicationData {
   destinationType: 'URI' | 'IP';
   destinationUrl: string;
   exposureType: ApplicationExposureTypeEnum;
+  accessAppId?: string;
+  createAccess?: boolean;
+  accessDestination?: string;
   tunnelId?: string;
   policy?: ApplicationPolicy;
   zoneId?: string;
+}
+
+export interface ApplicationAccessOption {
+  id: string;
+  name: string;
+  linked?: boolean;
+}
+
+export interface UpdateApplicationData extends Partial<CreateApplicationData> {
+  expectedUpdatedAt?: string;
+  accessMode?: 'keep' | 'unlink' | 'link' | 'configure';
+  confirmRoutingChange?: boolean;
+}
+
+export interface ApplicationPolicyOption {
+  id: string;
+  name: string;
+  decision: string;
 }
 
 export interface CreateUserData {
@@ -243,6 +265,10 @@ export interface ServerProfile {
   logoUrl?: string;
   website?: string;
   description?: string;
+}
+
+export interface ServerLogoUploadResult extends ServerProfile {
+  url: string;
 }
 
 export interface DiskStats {
@@ -421,6 +447,36 @@ export interface ReusableListEntry {
   value: string;
   description?: string;
   created_at: string;
+}
+
+export interface UserDeletionList {
+  id: string;
+  name: string;
+}
+
+export interface UserDeletionPolicy {
+  id: string;
+  name: string;
+  scope: string;
+  direct: boolean;
+  lists: UserDeletionList[];
+  blocker?: string;
+}
+
+export interface UserDeletionPreview {
+  name: string;
+  email: string;
+  membership: boolean;
+  lists: UserDeletionList[];
+  policies: UserDeletionPolicy[];
+  confirmation: string;
+}
+
+export type UserDeletionMode = 'cleanup' | 'user-only';
+
+export interface ConfirmUserDeletion {
+  confirmation: string;
+  mode?: UserDeletionMode;
 }
 
 export interface SetupAdminData {

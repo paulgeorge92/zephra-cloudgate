@@ -1,95 +1,86 @@
-import { Controller, Get, Post, Body, UseGuards, UseInterceptors, UploadedFile } from '@nestjs/common';
+import { Controller, Get, Post, Body, UseInterceptors, UploadedFile } from '@nestjs/common';
 import { SetupService } from './setup.service';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { ApiAccess } from '../auth/api-access.decorator';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { diskStorage } from 'multer';
-import { extname } from 'path';
-import { CloudflareConfigData, SmtpConfigData, ServerProfile, RequestResponse, SetupStatus, SetupVerificationResult } from '../shared/types';
+import { SERVER_LOGO_MAX_BYTES } from '../shared/server-branding';
+import { CloudflareConfigData, SmtpConfigData, ServerProfile, ServerLogoUploadResult, RequestResponse, SetupStatus, SetupVerificationResult } from '../shared/types';
 
 @Controller('setup')
 export class SetupController {
   constructor(private setupService: SetupService) {}
 
+  @ApiAccess('public')
   @Get('status')
   async getStatus(): Promise<RequestResponse<SetupStatus>> {
     const result = await this.setupService.getSetupStatus();
     return { success: true, result: result };
   }
 
-  @UseGuards(JwtAuthGuard)
+  @ApiAccess('setup')
   @Post('cloudflare')
   async saveCloudflare(@Body() body: CloudflareConfigData): Promise<RequestResponse<void>> {
     await this.setupService.saveCloudflareConfig(body);
     return { success: true, result: undefined };
   }
 
-  @UseGuards(JwtAuthGuard)
+  @ApiAccess('setup')
   @Post('smtp')
   async saveSmtp(@Body() body: SmtpConfigData): Promise<RequestResponse<void>> {
     await this.setupService.saveSmtpConfig(body);
     return { success: true, result: undefined };
   }
 
-  @UseGuards(JwtAuthGuard)
+  @ApiAccess('setup')
   @Post('server')
-  async saveServer(@Body() body: ServerProfile): Promise<RequestResponse<void>> {
-    await this.setupService.saveServerProfile(body);
-    return { success: true, result: undefined };
+  async saveServer(@Body() body: unknown): Promise<RequestResponse<ServerProfile>> {
+    const result = await this.setupService.saveServerProfile(body);
+    return { success: true, result };
   }
 
-  @UseGuards(JwtAuthGuard)
+  @ApiAccess('setup')
   @Post('verify')
   async verify(): Promise<RequestResponse<SetupVerificationResult>> {
     return await this.setupService.verifySetup();
   }
 
-  @UseGuards(JwtAuthGuard)
+  @ApiAccess('setup')
   @Post('complete')
   async completeSetup(): Promise<RequestResponse<SetupVerificationResult>> {
     return this.setupService.completeSetup();
   }
 
-  @UseGuards(JwtAuthGuard)
   @Post('reset')
   async reset(): Promise<RequestResponse<void>> {
     const resetStatus = await this.setupService.resetDatabase();
     return { success: resetStatus, result: undefined };
   }
 
-  @UseGuards(JwtAuthGuard)
+  @ApiAccess('setup')
   @Post('upload-logo')
-  @UseInterceptors(
-    FileInterceptor('file', {
-      storage: diskStorage({
-        destination: './uploads',
-        filename: (req, file, cb) => {
-          const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1e9);
-          cb(null, `logo-${uniqueSuffix}${extname(file.originalname)}`);
-        }
-      })
-    })
-  )
-  uploadLogo(@UploadedFile() file: { filename: string }): RequestResponse<{ url: string }> {
-    return { success: true, result: { url: `/uploads/${file.filename}` } };
+  @UseInterceptors(FileInterceptor('file', {
+    limits: { fileSize: SERVER_LOGO_MAX_BYTES + 1, files: 1, fields: 1, fieldSize: 32 * 1024 },
+  }))
+  async uploadLogo(@UploadedFile() file: { buffer: Buffer } | undefined, @Body('profile') profile: unknown): Promise<RequestResponse<ServerLogoUploadResult>> {
+    const result = await this.setupService.saveServerLogo(file?.buffer, profile);
+    return { success: true, result };
   }
 
-  @UseGuards(JwtAuthGuard)
   @Get('cloudflare')
   async getCloudflareConfig(): Promise<RequestResponse<CloudflareConfigData>> {
     const result = await this.setupService.getCloudflareConfig();
     return { success: true, result: result as CloudflareConfigData };
   }
 
-  @UseGuards(JwtAuthGuard)
   @Get('smtp')
   async getSmtpConfig(): Promise<RequestResponse<SmtpConfigData>> {
     const result = await this.setupService.getSmtpConfig();
     return { success: true, result: result as SmtpConfigData };
   }
 
+  @ApiAccess('public')
   @Get('server')
   async getServerProfile(): Promise<RequestResponse<ServerProfile>> {
     const result = await this.setupService.getServerProfile();
-    return { success: true, result: result as ServerProfile };
+    return { success: true, result };
   }
 }

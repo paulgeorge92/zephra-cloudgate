@@ -44,17 +44,18 @@ The local admin can share an email with a directory row. Member import reconcile
 
 | Field | Type/constraint | Meaning |
 | --- | --- | --- |
-| `id` | UUID by default, primary key | For created/imported apps this is normally the Cloudflare Access application ID |
+| `id` | UUID by default, primary key | Stable CloudGate identity. Existing records retain their IDs. |
+| `accessAppId` | nullable unique text | Optional Cloudflare Access application reference |
 | `name`, `logoUrl` | text / nullable text | Presentation |
 | `publicUrl` | nullable text | JSON-encoded string array despite singular column name |
 | `destinationType` | text | UI uses `URI` or `IP`; import can write `CIDR` |
 | `destinationUrl` | text | Origin URL or imported private destination |
-| `exposureType` | text | `PUBLIC`, `PUBLIC_WITH_ACCESS`, or `WARP` |
+| `exposureType` | text | `LOCAL`, `PUBLIC`, `PUBLIC_WITH_ACCESS`, or `WARP` |
 | `tunnelId` | nullable text | Usually a single ID; import may store a JSON array string |
 | `dnsRecordId` | nullable text | Usually one ID; import may store a JSON array string |
 | `createdAt`, `updatedAt` | timestamps | Local timestamps |
 
-This table is a projection, not the complete remote resource. Reads parse `publicUrl` as JSON and perform a live destination health request. Shape drift around singular-vs-array tunnel/DNS fields is a current defect risk.
+The table stores local-only records and published or imported projections. Local records own their metadata even when linked to Access. Application responses normalize legacy host and tunnel fields. Reads of published and imported records perform destination health checks. Local origins are saved as metadata.
 
 ### `Configuration`
 
@@ -125,9 +126,13 @@ Normal operations use Prisma CRUD/count/upsert/createMany. Two exceptions use ra
 
 Setup writes one row per configuration key. Secret fields are encrypted before write and decrypted only in backend services. Reads intentionally omit SMTP password and API token, but `getCloudflareConfig` currently returns the decrypted global API key to an authenticated browser.
 
+The `server_profile` JSON stores the logo URL, while uploaded image files live in `UPLOADS_DIR`. A new file is written before saving the profile. A failed profile save cleans up the new file. A successful replacement or removal cleans up the previous managed file after the database commit.
+
 ### Cloudflare reconciliation
 
-`CloudflareService.importData()` fetches members, DNS records, tunnel ingress, and Access applications. Member reconciliation matches Cloudflare member IDs first and uses normalized email to link previously unlinked directory records. It prunes linked directory rows only after receiving a complete provider snapshot. Local administrator credentials and unlinked directory users stay outside that reconciliation. Application reconciliation follows its own fetched sets.
+`CloudflareService.importData()` fetches members, DNS records, tunnel ingress, and Access applications. Member reconciliation matches Cloudflare member IDs first and uses normalized email to link previously unlinked directory records. It prunes linked directory rows only after receiving a complete provider snapshot. Local administrator credentials and unlinked directory users stay outside that reconciliation.
+
+Application import uses matching DNS CNAMEs and exact public ingress rules in remotely managed tunnels. It groups routes by their configured origin and writes hostname, DNS ID, and tunnel ID lists. Import prefers the Access app name and uses the origin as a fallback. Distinct Access app IDs remain separate. Reconciliation uses the Access ID or a verified hostname to reuse the local ID. It can remove superseded duplicate rows and published rows whose linked Access app is missing and that have no matching route. Linked and unlinked `LOCAL` records retain their metadata.
 
 ### Scheduled log import
 
@@ -140,6 +145,7 @@ Committed migrations currently contain:
 1. `20260628074909_add_cloudflare_logs_tables`: creates the three original tables plus all three log tables and unique indexes.
 2. `20260628082618_add_log_import_history`: creates import history.
 3. `20261129000000_separate_local_admin_and_directory`: moves the administrator into `LocalAdmin`, separates its Cloudflare membership if present, and enforces unique directory emails and provider membership IDs.
+4. `20261130000000_separate_application_access_identity` adds the optional `accessAppId` and backfills legacy records from their existing IDs.
 
 `Notification` still has no committed migration. The standalone initializer creates `LocalAdmin`, `User`, `Application`, and `Configuration` on a fresh database. The traffic, import-history, and notification tables are outside that initialization path.
 

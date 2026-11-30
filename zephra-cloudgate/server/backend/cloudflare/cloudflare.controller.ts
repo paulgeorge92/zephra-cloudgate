@@ -1,11 +1,9 @@
-import { Controller, Get, Post, Body, Param, UseGuards, Delete, Patch, Query } from '@nestjs/common';
+import { Controller, Get, Post, Body, Param, Delete, Patch, Query } from '@nestjs/common';
 import { CloudflareService } from './cloudflare.service';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { PrismaService } from '../prisma.service';
 import { RequestResponse } from '../shared/types';
 import { CloudflareAccessApplication, CloudflareDNSLog, CloudflareHTTPLog, CloudflareNetworkLog } from './cloudflare.types';
 
-@UseGuards(JwtAuthGuard)
 @Controller('cloudflare')
 export class CloudflareController {
   constructor(

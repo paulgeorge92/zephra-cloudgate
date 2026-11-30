@@ -8,6 +8,8 @@ The production artifact is one Node.js process. `dist-server/server/index.js` st
 
 Production needs writable persistent storage for SQLite and uploads. Cloudflare and external weather/IP calls require outbound HTTPS. Non-Windows deployments need `pwsh` only if a feature invokes the PowerShell helper.
 
+Persist `UPLOADS_DIR` alongside SQLite so uploaded branding survives redeployment. Existing raster logos can still be served from the legacy `./uploads` directory. Replace any legacy SVG upload with a PNG, JPEG, or WebP file from Settings.
+
 ## 2. Required environment
 
 | Variable | Required production behavior |
@@ -70,6 +72,8 @@ The current Prisma schema includes `Notification`, which has no committed migrat
 For the admin identity upgrade, stop the app and back up SQLite first. Use `prisma migrate deploy` on a Prisma-managed database, or `npm run db:init` on a legacy database without Prisma migration history. The identity migration preserves the admin ID and password hash and moves linked Cloudflare membership into the directory. Conflicting legacy identities abort the migration so they can be reconciled before retrying. Sign in after upgrade because previous JWTs lack the new session version.
 
 If `npm run dev` reports that the database is managed by Prisma, run `npx prisma migrate deploy` from the app directory with the same `DATABASE_URL` the app uses, then restart. On Windows, a file URL such as `file:C:/path/to/data/data.db` makes the target explicit.
+
+The application identity upgrade adds `accessAppId` and preserves existing application URLs. Apply the committed migration with `prisma migrate deploy` on Prisma-managed databases. The standalone initializer applies it for legacy databases without migration history.
 
 A correct release workflow should be one of:
 

@@ -88,6 +88,7 @@ export interface CloudflareAccessCondition {
   email_domain?: { domain: string };
   everyone_domain?: { domain: string };
   email?: { email: string };
+  email_list?: { id: string };
   everyone?: Record<string, never>;
   external_evaluation?: { evaluate_url: string; keys_url: string };
   geo?: { country_code: string };
@@ -108,6 +109,7 @@ export interface CloudflareAccessCondition {
 
 export interface CloudflareAccessPolicy {
   id: string;
+  precedence?: number;
   app_count?: number;
   account_id: string;
   name: string;
@@ -130,6 +132,7 @@ export interface CloudflareAccessPolicy {
   require?: CloudflareAccessCondition[];
   isolation_required?: boolean;
   mfa_config?: CloudflareMFAConfig;
+  policy_resolution_account_id?: string;
   purpose_justification_prompt?: string;
   purpose_justification_required?: boolean;
   reusable?: boolean;

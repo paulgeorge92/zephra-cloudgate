@@ -6,6 +6,8 @@ This is the durable feature/change ledger requested for the memory bank. Dates r
 
 ### Fixed
 
+- Edit Application uses the shared dropdowns and the same IP origin fields as Add Application. URI origins use a single URL field.
+- Enforce verified setup on management APIs while preserving first-run and resume access (`ONB-09`). Removed the unused legacy health endpoint.
 - Development startup uses the same database target for initialization and the server when `DATABASE_URL` is configured in `.env`.
 - An existing local admin can resume interrupted first-run setup without creating a second account.
 - Verification blocks setup completion until Cloudflare confirms the email and key and returns the requested account.
@@ -13,6 +15,13 @@ This is the durable feature/change ledger requested for the memory bank. Dates r
 
 ### Added
 
+- Import All discovers DNS-backed public tunnel hostnames without an Access app and groups them by origin. When one matching Access app can represent the group, the import uses its name and retains its link (`APP-14`).
+- Edit existing applications from their details page. CloudGate verifies ownership before updating public DNS and tunnel ingress, updates supported Access apps in place, and attempts to restore remote changes if a save fails (`APP-10`).
+- Local applications can create private Cloudflare Access apps with optional reusable policies. The wizard loads live Access apps and policies (`APP-02`).
+- Independent local application records and optional existing Cloudflare Access links (`APP-02`).
+- User deletion now offers a separate membership-only and directory removal option after reviewing affected policies and lists (`USR-03`).
+- User deletion impact preview, policy and list cleanup, and Cloudflare administrator protection (`USR-03`).
+- Server logo upload, preview, replacement, and removal in setup and Settings (`ONB-08`). The app serves validated images from `UPLOADS_DIR`.
 - Current-password-confirmed administrator profile edits, session revocation after password changes, and separate local and Cloudflare identities (`ONB-07`, `ONB-11`, `USR-05`).
 - R2 Storage backend module and UI for bucket creation/deletion, bucket detail, object browsing, upload, preview, download, public-domain discovery, and object deletion.
 - Local notification model, guarded notification API, dashboard unread-notification display, and cron success/failure notifications.

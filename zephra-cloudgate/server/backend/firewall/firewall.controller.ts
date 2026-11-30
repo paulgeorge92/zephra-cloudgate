@@ -1,9 +1,7 @@
-import { Controller, Get, Post, Delete, Body, Param, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Delete, Body, Param } from '@nestjs/common';
 import { FirewallService } from './firewall.service';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { FirewallPolicy, RequestResponse, FirewallContentCategory, FirewallAppType } from '../shared/types';
 
-@UseGuards(JwtAuthGuard)
 @Controller('firewall/policies')
 export class FirewallController {
   constructor(private readonly firewallService: FirewallService) {}

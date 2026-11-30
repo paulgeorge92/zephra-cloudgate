@@ -3,9 +3,10 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { isAxiosError } from 'axios';
-import { Save, Cloud, Server, Mail, ShieldCheck, Hash, AlertCircle, CheckCircle, File, X, Download } from 'lucide-react';
+import { Save, Cloud, Server, Mail, ShieldCheck, Hash, AlertCircle, CheckCircle, Download } from 'lucide-react';
 import AppLayout from '@/components/layout/AppLayout';
-import { getCloudflareConfig, getSmtpConfig, getServerProfile, saveCloudflareConfig, saveSmtpConfig, saveServerProfile, getMe, updateAdminProfile, uploadLogo, importCloudflareData, default as api } from '@/lib/api';
+import ServerLogoFields from '@/components/branding/ServerLogoFields';
+import { getCloudflareConfig, getSmtpConfig, getServerProfile, saveCloudflareConfig, saveSmtpConfig, saveServerProfile, getMe, updateAdminProfile, importCloudflareData } from '@/lib/api';
 import { Select, SelectTrigger, SelectContent, SelectItem, SelectPortal } from '@/components/ui/select';
 import { CloudflareConfigData, SmtpConfigData, ServerProfile } from '@shared/types';
 
@@ -13,7 +14,8 @@ export default function SettingsPage() {
   const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState<string | null>(null);
-  const [uploading, setUploading] = useState(false);
+  const [logoFile, setLogoFile] = useState<File | null>(null);
+  const [serverProfileLoaded, setServerProfileLoaded] = useState(false);
   const [message, setMessage] = useState<{ type: 'success' | 'error', text: string } | null>(null);
 
   const [cf, setCf] = useState<CloudflareConfigData & { teamName: string }>({
@@ -44,7 +46,10 @@ export default function SettingsPage() {
         ]);
         if (cfRes.status === 'fulfilled') setCf(prev => ({ ...prev, ...cfRes.value.data.result }));
         if (smtpRes.status === 'fulfilled') setSmtp(prev => ({ ...prev, ...smtpRes.value.data.result }));
-        if (serverRes.status === 'fulfilled') setServer(prev => ({ ...prev, ...serverRes.value.data.result }));
+        if (serverRes.status === 'fulfilled' && serverRes.value.data.success) {
+          setServer(prev => ({ ...prev, ...serverRes.value.data.result }));
+          setServerProfileLoaded(true);
+        }
         const profile = meRes.status === 'fulfilled' ? meRes.value.data.result : null;
         if (profile?.role === 'ADMIN') {
           setAccount(prev => ({ ...prev, email: profile.email }));
@@ -58,24 +63,6 @@ export default function SettingsPage() {
     };
     loadData();
   }, []);
-
-  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    setUploading(true);
-    try {
-      const res = await uploadLogo(file);
-      const url = res.data.result?.url.startsWith('/') ? `${api.defaults.baseURL}${res.data.result?.url}` : res.data.result?.url;
-      setServer({ ...server, logoUrl: url });
-      setMessage({ type: 'success', text: 'Logo uploaded successfully. Don\'t forget to save profile changes.' });
-    } catch (err: any) {
-      setMessage({ type: 'error', text: 'Failed to upload logo.' });
-      console.log(err);
-    } finally {
-      setUploading(false);
-    }
-  };
 
   const handleSaveCf = async () => {
     setSaving('cf');
@@ -111,13 +98,19 @@ export default function SettingsPage() {
   };
 
   const handleSaveServer = async () => {
+    if (!serverProfileLoaded || saving) return;
     setSaving('server');
     try {
-      await saveServerProfile(server);
+      const { data } = await saveServerProfile(server, logoFile);
+      if (!data.success || !data.result) throw new Error(data.message || 'Failed to update server profile.');
+      const { name, logoUrl, website, description } = data.result;
+      setServer({ name, logoUrl, website, description });
+      setLogoFile(null);
       setMessage({ type: 'success', text: 'Server profile updated successfully.' });
       window.dispatchEvent(new CustomEvent('server-branding-updated'));
-    } catch (err: any) {
-      setMessage({ type: 'error', text: err.response?.data?.message || 'Failed to update server profile.' });
+    } catch (error) {
+      const detail = isAxiosError<{ message?: string }>(error) ? error.response?.data?.message : undefined;
+      setMessage({ type: 'error', text: detail || 'Failed to update server profile.' });
     } finally {
       setSaving(null);
     }
@@ -227,65 +220,29 @@ export default function SettingsPage() {
                   <h2 className="text-lg font-bold text-white">Server Profile</h2>
                   <p className="text-xs text-slate-500 uppercase tracking-wider font-bold">Public Identity</p>
                 </div>
-                <button onClick={handleSaveServer} disabled={!!saving} className="ml-auto btn-orange !py-2 !px-4 text-sm flex items-center gap-2">
+                <button onClick={handleSaveServer} disabled={!!saving || !serverProfileLoaded} className="ml-auto btn-orange !py-2 !px-4 text-sm flex items-center gap-2 disabled:opacity-50">
                   {saving === 'server' ? <span className="w-4 h-4 rounded-full border-2 border-white/50 border-t-white animate-spin" /> : <Save className="w-4 h-4" />}
                   Save
                 </button>
               </div>
 
-              <div className="grid grid-cols-1 gap-6">
-                <div className="flex flex-col md:flex-row gap-6">
-                  <div className="shrink-0 flex flex-col items-center">
-                    <label className="block text-xs font-semibold text-white mb-2 self-start">Logo Preview</label>
-                    <div className={`w-24 h-24 rounded-2xl flex items-center justify-center border border-white/10 overflow-hidden ${!server.logoUrl ? 'bg-[#f38020]' : 'bg-transparent'}`}>
-                      {server.logoUrl ? (
-                        <img src={server.logoUrl} alt="Logo" className="w-full h-full object-cover" />
-                      ) : (
-                        <Cloud className="w-10 h-10 text-white" />
-                      )}
-                    </div>
-                  </div>
-                  <div className="flex-1 space-y-4">
-                    <div>
-                      <label className="block text-xs font-semibold text-white mb-2 ml-0.5">Instance Name</label>
-                      <input type="text" value={server.name} onChange={e => setServer({ ...server, name: e.target.value })}
-                        placeholder="e.g. Zephra Nexus" className="input-glass" />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-white mb-2 ml-0.5">Upload Logo Icon</label>
-                      <div className="flex items-center gap-3">
-                        <label className="flex-1 cursor-pointer">
-                          <input type="file" accept="image/*" onChange={handleLogoUpload} className="hidden" />
-                          <div className="input-glass flex items-center gap-3 text-slate-400 hover:text-white transition-colors">
-                            <File className="w-4 h-4" />
-                            <span className="text-sm">{uploading ? 'Uploading...' : 'Click to upload icon...'}</span>
-                          </div>
-                        </label>
-                        {server.logoUrl && (
-                          <button onClick={() => setServer({ ...server, logoUrl: '' })} className="p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 hover:bg-red-500/20 transition-all">
-                            <X className="w-4 h-4" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-white mb-2 ml-0.5 flex items-center justify-between">
-                        Logo URL
-                        <span className="text-[10px] text-slate-500 font-normal">Optional if file uploaded</span>
-                      </label>
-                      <input type="text" value={server.logoUrl || ''} onChange={e => setServer({ ...server, logoUrl: e.target.value })}
-                        placeholder="https://..." className="input-glass" />
-                    </div>
-                  </div>
+              {!serverProfileLoaded && <p role="alert" className="mb-4 text-sm text-red-400">Could not load the server profile. Reload Settings to try again.</p>}
+              <fieldset disabled={saving === 'server' || !serverProfileLoaded} className="space-y-5">
+                <div>
+                  <label htmlFor="instance-name" className="mb-2 block text-xs font-semibold text-white">Instance Name</label>
+                  <input id="instance-name" type="text" value={server.name} onChange={e => setServer(s => ({ ...s, name: e.target.value }))}
+                    placeholder="e.g. Zephra Nexus" className="input-glass" />
                 </div>
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="col-span-2">
-                    <label className="block text-xs font-semibold text-white mb-2 ml-0.5">Description</label>
-                    <textarea value={server.description || ''} onChange={e => setServer({ ...server, description: e.target.value })}
-                      placeholder="My home server" className="input-glass min-h-[80px]" />
-                  </div>
+                <ServerLogoFields url={server.logoUrl} file={logoFile} onChange={(logoUrl, file) => {
+                  setServer(s => ({ ...s, logoUrl }));
+                  setLogoFile(file);
+                }} />
+                <div>
+                  <label htmlFor="instance-description" className="mb-2 block text-xs font-semibold text-white">Description</label>
+                  <textarea id="instance-description" value={server.description || ''} onChange={e => setServer(s => ({ ...s, description: e.target.value }))}
+                    placeholder="My home server" className="input-glass min-h-[80px]" />
                 </div>
-              </div>
+              </fieldset>
             </section>
 
             {/* Admin Account Section */}

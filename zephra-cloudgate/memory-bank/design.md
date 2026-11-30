@@ -35,7 +35,7 @@ Reusable primitives include `Button`, Base UI-backed `Select`, animated `Modal`,
 
 `AppLayout` reserves a fixed left sidebar and a scrollable main content region. It authenticates before rendering protected content. `Sidebar` contains Dashboard, Users, Tunnels, Applications, Devices, Firewall, Policies, Reusable Lists, R2 Storage, Logs, and Settings, plus logout.
 
-Server branding is stored as a JSON `ServerProfile` and used by setup, login, and the shell. The logo may be a remote URL or an uploaded `/uploads/...` path.
+Server branding is stored as a JSON `ServerProfile` and used by setup, login, and the shell. Setup and Settings let the admin preview a file or URL, then save it with the profile. Removing the logo and saving restores the default icon. The login and sidebar also show that icon if the configured image cannot load.
 
 ## 4. Route and screen design
 
@@ -47,8 +47,8 @@ Server branding is stored as a JSON `ServerProfile` and used by setup, login, an
 | `/users` | Paginated member/guest create, edit, delete | SQLite plus best-effort Cloudflare member sync |
 | `/tunnels` | List/create/delete tunnels, install guidance/token | Cloudflare |
 | `/tunnels/[id]` | Status, routes, ingress, token, rename | Cloudflare |
-| `/applications` | Local application cards, health/exposure, create/delete | SQLite plus destination health |
-| `/applications/[id]` | Local and Access app detail, public URLs, policy/tunnel | SQLite and Cloudflare |
+| `/applications` | Local and published cards, app creation, live Access app and policy selection | SQLite and Cloudflare |
+| `/applications/[id]` | App detail, public URLs, policy and tunnel details, prefilled editor with a URL field for URI origins and shared protocol, IP address, and port fields for IP origins, and confirmation for changes to existing publication or protection | SQLite and Cloudflare |
 | `/devices` | Device cards and recent-online calculation | Cloudflare |
 | `/firewall` | Gateway rule list grouped by network/DNS/HTTP | Cloudflare |
 | `/firewall/create` | Metadata-driven traffic/identity expression builder and rule settings | Local JSON plus Cloudflare metadata/lists |
@@ -130,6 +130,8 @@ The global error shape uses `response: null` instead of `result: null`. Existing
 - Cloudflare import reconciles non-admin local users and applications, deleting local projections absent remotely.
 - Cron stores an execution record before import and creates success/failure notifications.
 - Configuration access supports legacy `config.json` migration and application-level duplicate cleanup.
+
+The Users deletion dialog shows policy and list impacts before it explains the deletion options. Both actions require a successful preview. **Delete User and Clean Up** removes the displayed references before deleting the user, and **Delete User Only** preserves them. Cloudflare administrators remain protected. A policy requiring a manual edit disables the cleanup option.
 
 ## 9. Design constraints for new work
 

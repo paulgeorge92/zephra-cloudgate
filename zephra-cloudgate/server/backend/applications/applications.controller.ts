@@ -1,9 +1,7 @@
-import { Controller, Get, Post, Put, Delete, Param, Body, UseGuards, Query } from '@nestjs/common';
+import { Controller, Get, Post, Put, Delete, Param, Body } from '@nestjs/common';
 import { ApplicationsService } from './applications.service';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import { Application, CreateApplicationData, RequestResponse } from '../shared/types';
+import { Application, ApplicationAccessOption, ApplicationPolicyOption, CreateApplicationData, RequestResponse, UpdateApplicationData } from '../shared/types';
 
-@UseGuards(JwtAuthGuard)
 @Controller('applications')
 export class ApplicationsController {
   constructor(private applications: ApplicationsService) {}
@@ -25,6 +23,16 @@ export class ApplicationsController {
     };
   }
 
+  @Get('access-options')
+  async accessOptions(): Promise<RequestResponse<ApplicationAccessOption[]>> {
+    return { success: true, result: await this.applications.getAccessOptions() };
+  }
+
+  @Get('policy-options')
+  async policyOptions(): Promise<RequestResponse<ApplicationPolicyOption[]>> {
+    return { success: true, result: await this.applications.getPolicyOptions() };
+  }
+
   @Get(':id')
   async findOne(@Param('id') id: string): Promise<RequestResponse<Application>> {
     const result = await this.applications.get(id);
@@ -38,7 +46,7 @@ export class ApplicationsController {
   }
 
   @Put(':id')
-  async update(@Param('id') id: string, @Body() body: Partial<CreateApplicationData>): Promise<RequestResponse<Application>> {
+  async update(@Param('id') id: string, @Body() body: UpdateApplicationData): Promise<RequestResponse<Application>> {
     const result = await this.applications.update(id, body);
     return { success: true, result: result };
   }

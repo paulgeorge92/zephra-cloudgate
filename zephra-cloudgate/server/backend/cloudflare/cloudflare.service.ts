@@ -5,8 +5,9 @@ import { decrypt } from '../utils/crypto.util';
 import { normalizeEmail, requireEmail } from '../users/identity.util';
 import axios, { AxiosResponse } from 'axios';
 
-import { CloudflareTunnelConfig, CloudflareAccessApplication, CloudflareMember, CloudflareResponse, CloudflareNetworkRoute, CloudflareAccountRole, CloudflareZone, CloudflareTunnelWithToken, CloudflareTunnel, CloudflareDevice, CloudflareTunnelConnectionDetail, CloudflareDNSRecord, CloudflareAccessPolicy, CloudflareContentCategory, CloudflareDevicePostureRule, CloudflareGatewayRule, CloudflareTrafficLog, CloudflareHTTPLog, CloudflareDNSLog, CloudflareNetworkLog, CloudflareIngressRule, CloudflareR2ObjectStorage, CloudflareR2BucketDomain, CloudflareR2Object } from './cloudflare.types';
-import { ApplicationExposureTypeEnum, FirewallAppType, ReusableList, SetupVerificationResult } from '../shared/types';
+import { CloudflareTunnelConfig, CloudflareAccessApplication, CloudflareMember, CloudflareResponse, CloudflareNetworkRoute, CloudflareAccountRole, CloudflareZone, CloudflareTunnelWithToken, CloudflareTunnel, CloudflareDevice, CloudflareTunnelConnectionDetail, CloudflareDNSRecord, CloudflareAccessPolicy, CloudflareContentCategory, CloudflareDevicePostureRule, CloudflareGatewayRule, CloudflareTrafficLog, CloudflareHTTPLog, CloudflareDNSLog, CloudflareNetworkLog, CloudflareR2ObjectStorage, CloudflareR2BucketDomain, CloudflareR2Object } from './cloudflare.types';
+import { ApplicationExposureTypeEnum, FirewallAppType, ReusableList, ReusableListEntry, SetupVerificationResult } from '../shared/types';
+import { findTunnelRoutes, projectApplications, reconcileApplications } from './application-import';
 
 const CONFIG_KEYS = {
   CF_ACCOUNT_ID: 'cf_account_id',
@@ -49,7 +50,7 @@ export class CloudflareService {
       throw new Error('No valid Cloudflare credentials found');
     }
 
-    return { accountId, headers };
+    return { accountId, email, headers };
   }
 
   private async getConfigEntries(keys: ConfigKey[]): Promise<Record<string, string | undefined>> {
@@ -126,12 +127,12 @@ export class CloudflareService {
     if (legacyConfig.cf_api_token) await this.setConfigValue(CONFIG_KEYS.CF_API_TOKEN, legacyConfig.cf_api_token);
   }
 
-  private async apiRequest<T>(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, data?: any, params?: any): Promise<CloudflareResponse<T>> {
-    const { headers } = await this.getClient();
+  private async apiRequest<T>(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, data?: unknown, params?: unknown, client?: Awaited<ReturnType<CloudflareService['getClient']>>): Promise<CloudflareResponse<T>> {
+    const { headers } = client ?? await this.getClient();
     const url = `${this.BASE_URL}${path}`;
 
     try {
-      const response: AxiosResponse<any> = await axios({ method, url, data, params, headers });
+      const response: AxiosResponse<any> = await axios({ method, url, data, params, headers, timeout: client ? 15_000 : undefined });
 
       const cfData = response.data;
       return {
@@ -150,15 +151,6 @@ export class CloudflareService {
   //#endregion
 
   //#region Helper Functions
-  private formatUrl(url: string | undefined): string {
-    if (!url) return '';
-    const protocolRegex = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//;
-    if (protocolRegex.test(url)) {
-      return url;
-    }
-    return `https://${url}`;
-  }
-
   private handleError(method: string, e: Error) {
     console.error(`Cloudflare API Error [${method}]:`, {
       message: e.message,
@@ -228,25 +220,30 @@ export class CloudflareService {
     }
   }
 
-  async deleteAccountMemberByEmail(email: string, cloudflareId?: string) {
-    const { accountId } = await this.getClient();
-    try {
-      let memberId = cloudflareId;
+  async createUserDeletionClient() {
+    const client = await this.getClient();
+    const account = `/accounts/${encodeURIComponent(client.accountId)}`;
+    const get = <T>(resource: string, params?: object) => this.apiRequest<T>('GET', account + resource, undefined, params, client);
+    const policyPath = (appId?: string) => appId
+      ? `/access/apps/${encodeURIComponent(appId)}/policies` : '/access/policies';
 
-      if (!memberId) {
-        const membersRes = await this.getAccountMembers(1, 100);
-        const member = membersRes.result?.find(m => normalizeEmail(m.user?.email || m.email || '') === normalizeEmail(email));
-        if (!member) {
-          console.warn(`Member with email ${email} not found in Cloudflare`);
-          return;
-        }
-        memberId = member.id;
-      }
-
-      return this.apiRequest('DELETE', `/accounts/${accountId}/members/${memberId}`);
-    } catch (e: unknown) {
-      this.handleError('deleteAccountMemberByEmail', e as Error);
-    }
+    return {
+      accountId: client.accountId,
+      accountEmail: client.email,
+      members: (page: number, per_page: number) => get<CloudflareMember[]>('/members', { page, per_page }),
+      member: (id: string) => get<CloudflareMember>(`/members/${encodeURIComponent(id)}`),
+      apps: (page: number, per_page: number) => get<CloudflareAccessApplication[]>('/access/apps', { page, per_page }),
+      policies: (page: number, per_page: number, appId?: string) => get<CloudflareAccessPolicy[]>(policyPath(appId), { page, per_page }),
+      policy: (id: string, appId?: string) => get<CloudflareAccessPolicy>(`${policyPath(appId)}/${encodeURIComponent(id)}`),
+      lists: () => get<ReusableList[]>('/gateway/lists'),
+      listItems: (id: string, page: number, per_page: number) => get<ReusableListEntry[]>(`/gateway/lists/${encodeURIComponent(id)}/items`, { page, per_page }),
+      rules: () => get<CloudflareGatewayRule[]>('/gateway/rules'),
+      updatePolicy: (id: string, data: Partial<CloudflareAccessPolicy>, appId?: string) => this.apiRequest<CloudflareAccessPolicy>('PUT',
+        `${account}${policyPath(appId)}/${encodeURIComponent(id)}`, data, undefined, client),
+      removeListValues: (id: string, remove: string[]) => this.apiRequest<ReusableList>('PATCH',
+        `${account}/gateway/lists/${encodeURIComponent(id)}`, { remove }, undefined, client),
+      deleteMember: (id: string) => this.apiRequest<unknown>('DELETE', `${account}/members/${encodeURIComponent(id)}`, undefined, undefined, client),
+    };
   }
 
   async updateAccountMemberRoleByEmail(email: string, roleName: 'ADMIN' | 'MEMBER', cloudflareId?: string) {
@@ -373,8 +370,15 @@ export class CloudflareService {
 
   //#region Domain API Requests
 
-  async getZones(): Promise<CloudflareResponse<CloudflareZone[]>> {
+  async getZones(accountOnly = false): Promise<CloudflareResponse<CloudflareZone[]>> {
     try {
+      if (accountOnly) {
+        const client = await this.getClient();
+        const zones = await this.getAllRecords((page, per_page) => this.apiRequest<CloudflareZone[]>(
+          'GET', '/zones', null, { page, per_page, 'account.id': client.accountId }, client,
+        ), 'DNS zone', 50);
+        return { success: true, result: zones.filter(zone => zone.account?.id === client.accountId), errors: [], messages: [] };
+      }
       const response = await this.apiRequest<CloudflareZone[]>('GET', '/zones', null, { per_page: 50 });
       let zones = response.result || [];
       const info = response.result_info;
@@ -382,6 +386,7 @@ export class CloudflareService {
       if (info && info.total_pages > 1) {
         for (let p = 2; p <= info.total_pages; p++) {
           const paginated = await this.apiRequest<CloudflareZone[]>('GET', '/zones', null, { per_page: 50, page: p });
+          if (!paginated.success) return paginated;
           zones = zones.concat(paginated.result || []);
         }
       }
@@ -398,8 +403,8 @@ export class CloudflareService {
     }
   }
 
-  async getDnsRecords(zoneId: string, name?: string): Promise<CloudflareResponse<CloudflareDNSRecord[]>> {
-    const params: any = { per_page: 5000 };
+  async getDnsRecords(zoneId: string, name?: string, page?: number, per_page = 5000): Promise<CloudflareResponse<CloudflareDNSRecord[]>> {
+    const params: { page?: number; per_page: number; name?: string } = { page, per_page };
     if (name) {
       params.name = name;
     }
@@ -414,18 +419,60 @@ export class CloudflareService {
     return this.apiRequest('DELETE', `/zones/${zoneId}/dns_records/${recordId}`);
   }
 
+  async updateDnsRecord(zoneId: string, recordId: string, data: Partial<CloudflareDNSRecord>): Promise<CloudflareResponse<CloudflareDNSRecord>> {
+    return this.apiRequest('PATCH', `/zones/${encodeURIComponent(zoneId)}/dns_records/${encodeURIComponent(recordId)}`, data);
+  }
+
   //#endregion
 
   //#region Application and Access API Requests
 
-  async getAccessApps(): Promise<CloudflareResponse<CloudflareAccessApplication[]>> {
-    const { accountId } = await this.getClient();
-    return this.apiRequest<CloudflareAccessApplication[]>('GET', `/accounts/${accountId}/access/apps`, null, { per_page: 100 });
+  async getAccessApps(page = 1, per_page = 100): Promise<CloudflareResponse<CloudflareAccessApplication[]>> {
+    const client = await this.getClient();
+    return this.apiRequest<CloudflareAccessApplication[]>('GET', `/accounts/${client.accountId}/access/apps`, null, { page, per_page }, client);
+  }
+
+  async getAllAccessApps(): Promise<(CloudflareAccessApplication & { id: string })[]> {
+    return this.getAllRecords((page, size) => this.getAccessApps(page, size), 'Access application');
+  }
+
+  async getAllAccessPolicies(): Promise<CloudflareAccessPolicy[]> {
+    return this.getAllRecords((page, size) => this.getAccessPolicies(page, size), 'Access policy');
+  }
+
+  private async getAllRecords<T extends { id?: string }>(read: (page: number, size: number) => Promise<CloudflareResponse<T[]>>, resource: string, pageSize = 100): Promise<(T & { id: string })[]> {
+    const records: (T & { id: string })[] = [];
+    const ids = new Set<string>();
+    let expectedCount: number | undefined;
+    let expectedPages: number | undefined;
+    for (let page = 1; page <= 1000; page++) {
+      const { success, result, result_info: info } = await read(page, pageSize);
+      if (!success || !Array.isArray(result) || (info?.page !== undefined && info.page !== page) ||
+          (info?.total_count !== undefined && expectedCount !== undefined && info.total_count !== expectedCount) ||
+          (info?.total_pages !== undefined && expectedPages !== undefined && info.total_pages !== expectedPages)) {
+        throw new Error(`Cloudflare returned an incomplete ${resource} list.`);
+      }
+      expectedCount ??= info?.total_count;
+      expectedPages ??= info?.total_pages;
+      for (const record of result) {
+        if (!record.id || ids.has(record.id)) throw new Error(`Cloudflare returned a missing or repeated ${resource} ID.`);
+        ids.add(record.id);
+        records.push({ ...record, id: record.id });
+      }
+      const done = expectedPages !== undefined ? page >= expectedPages : expectedCount !== undefined
+        ? records.length >= expectedCount : result.length < (info?.per_page || pageSize);
+      if (done) {
+        if (expectedCount !== undefined && records.length !== expectedCount) throw new Error(`Cloudflare returned an incomplete ${resource} list.`);
+        return records;
+      }
+      if (!result.length) throw new Error(`Cloudflare returned an incomplete ${resource} list.`);
+    }
+    throw new Error(`Cloudflare ${resource} pagination did not finish.`);
   }
 
   async getAccessApp(id: string): Promise<CloudflareResponse<CloudflareAccessApplication>> {
-    const { accountId } = await this.getClient();
-    return this.apiRequest<CloudflareAccessApplication>('GET', `/accounts/${accountId}/access/apps/${id}`);
+    const client = await this.getClient();
+    return this.apiRequest<CloudflareAccessApplication>('GET', `/accounts/${client.accountId}/access/apps/${encodeURIComponent(id)}`, undefined, undefined, client);
   }
 
   async createAccessApp(data: CloudflareAccessApplication): Promise<CloudflareResponse<CloudflareAccessApplication>> {
@@ -444,14 +491,16 @@ export class CloudflareService {
   }
 
   async getAccessPolicies(page?: number, per_page?: number): Promise<CloudflareResponse<CloudflareAccessPolicy[]>> {
-    const { accountId } = await this.getClient();
-    return this.apiRequest<CloudflareAccessPolicy[]>('GET', `/accounts/${accountId}/access/policies`, null, { page: page || 1, per_page: per_page || 5000 });
+    const client = await this.getClient();
+    return this.apiRequest<CloudflareAccessPolicy[]>('GET', `/accounts/${client.accountId}/access/policies`, undefined, {
+      page: Math.max(1, Number(page) || 1), per_page: Math.min(1000, Math.max(1, Number(per_page) || 100)),
+    }, client);
   }
 
   async getAccessPolicy(policyId: string): Promise<CloudflareResponse<CloudflareAccessPolicy>> {
-    const { accountId } = await this.getClient();
-    const res = await this.apiRequest<CloudflareAccessPolicy>('GET', `/accounts/${accountId}/access/policies/${policyId}`);
-    res.result = { ...res.result, account_id: accountId };
+    const client = await this.getClient();
+    const res = await this.apiRequest<CloudflareAccessPolicy>('GET', `/accounts/${client.accountId}/access/policies/${encodeURIComponent(policyId)}`, undefined, undefined, client);
+    if (res.result) res.result = { ...res.result, account_id: client.accountId };
     return { ...res };
   }
 
@@ -798,126 +847,58 @@ export class CloudflareService {
 
   async importData(): Promise<{ users: number; applications: number }> {
     console.log('Starting Cloudflare data import...');
-    const db = this.prisma;
-    const results = {
-      users: 0,
-      applications: 0
-    };
-
     try {
-      results.users = await this.importAccountMembers();
-
-      //Read DNS Records
-      const zones = await this.getZones();
-      const dnsRecords: CloudflareDNSRecord[] = [];
-      const zoneDnsRecordRequests: Promise<CloudflareResponse<CloudflareDNSRecord[]>>[] = [];
-      if (zones.result) {
-        for (const zone of zones.result) zoneDnsRecordRequests.push(this.getDnsRecords(zone.id));
-        const zoneDnsRes = await Promise.all(zoneDnsRecordRequests);
-        for (const dnsRes of zoneDnsRes) dnsRecords.splice(dnsRecords.length, 0, ...dnsRes.result);
+      const users = await this.importAccountMembers();
+      const [zoneResponse, tunnels, accessApps] = await Promise.all([
+        this.getZones(true),
+        this.getAllRecords((page, size) => this.getTunnels(page, size), 'tunnel'),
+        this.getAllAccessApps(),
+      ]);
+      if (!zoneResponse.success || !Array.isArray(zoneResponse.result)) {
+        throw new Error('Cloudflare returned an incomplete DNS zone list.');
       }
-
-      //Read Tunnel Configurations
-      const tunnels = await this.getTunnels();
-      const tunnelConfigurations: CloudflareIngressRule[] = [];
-      const tunnelConfigRequests: Promise<CloudflareResponse<CloudflareTunnelConfig>>[] = [];
-      if (tunnels.result) {
-        for (const tunnel of tunnels.result) tunnelConfigRequests.push(this.getTunnelConfig(tunnel.id));
-        const tunnelConfigRes = await Promise.all(tunnelConfigRequests);
-        for (const tunnelConfig of tunnelConfigRes) tunnelConfigurations.splice(tunnelConfigurations.length, 0, ...(tunnelConfig.result?.config?.ingress || []));
-      }
-
-      // 2. Import Applications (Access Applications)
-      console.log('Fetching access applications...');
-      const appsRes = await this.getAccessApps();
-      if (appsRes?.result) {
-        const fetchedAppIds = new Set<string>();
-        console.log(`Found ${appsRes.result.length} apps. Upserting to database...`);
-        for (const cfApp of appsRes.result) {
-          fetchedAppIds.add(cfApp.id || '');
-          let publicUrl = '';
-          let publicUrls: string[] = [];
-          let destinationType = '';
-          let destinationUrl = '';
-          let exposureType = '';
-          let dnsRecordIds: string[] = [];
-          let dnsRecordId = '';
-          let tunnelIds: string[] = [];
-          let tunnelId = '';
-          if (cfApp?.destinations?.[0]?.type === 'public' || cfApp.type === 'bookmark' || cfApp.type === 'warp') {
-            publicUrls = (cfApp?.destinations?.map((url) => (url.type === 'public' ? this.formatUrl(url.uri) : this.formatUrl(cfApp.domain))) || [this.formatUrl(cfApp.domain)]).filter((url): url is string => url !== null && url !== undefined && url !== '');
-
-            publicUrl = JSON.stringify(publicUrls.filter((url) => !!url));
-            exposureType = cfApp?.policies && Array.isArray(cfApp.policies) && cfApp.policies.length > 0 ? ApplicationExposureTypeEnum.PUBLIC_WITH_ACCESS : ApplicationExposureTypeEnum.PUBLIC;
-
-            //Set DNS Record
-            dnsRecordIds = publicUrls.map((url) => dnsRecords.find((dns) => dns.name.toLowerCase() === new URL(url).host.toLowerCase())?.id || '');
-            dnsRecordId = JSON.stringify(dnsRecordIds.filter((id) => !!id));
-
-            //Set TunnelId
-            //tunnelId = dnsRecords.find((dns) => dns.name.toLowerCase() === publicUrl.toLowerCase())?.content?.split('.cfargotunnel.com')[0] || '';
-            tunnelIds = publicUrls.map((url) => dnsRecords.find((dns) => dns.name.toLowerCase() === new URL(url).host.toLowerCase())?.content?.split('.cfargotunnel.com')[0] || '');
-            tunnelId = JSON.stringify(tunnelIds.filter((id) => !!id));
-
-            // Set Destination URL using the first tunnel configuration that matches any public URL hostname
-            const matchingTunnelConfig = tunnelConfigurations.find((config) => publicUrls.some((url) => config.hostname?.toLowerCase() === new URL(url).host.toLowerCase()));
-            destinationUrl = matchingTunnelConfig?.service || '';
-
-            destinationType = 'URI';
-          } else if (cfApp?.destinations?.[0]?.type === 'private') {
-            destinationUrl = `${cfApp.destinations[0].cidr?.split('/')[0]}:${cfApp.destinations[0].port_range || ''}`;
-            destinationType = 'CIDR';
-            exposureType = ApplicationExposureTypeEnum.WARP;
-          }
-
-          await db.application.upsert({
-            where: { id: cfApp.id },
-            update: {
-              name: cfApp.name,
-              publicUrl,
-              destinationType,
-              destinationUrl,
-              exposureType,
-              tunnelId,
-              dnsRecordId,
-              logoUrl: cfApp.logo_url
-            },
-            create: {
-              id: cfApp.id,
-              name: cfApp.name || '',
-              publicUrl,
-              destinationType,
-              destinationUrl,
-              exposureType,
-              tunnelId,
-              dnsRecordId,
-              logoUrl: cfApp.logo_url
-            }
-          });
-          results.applications++;
+      const dns = (await Promise.all(zoneResponse.result.map(zone =>
+        this.getAllRecords((page, size) => this.getDnsRecords(zone.id, undefined, page, size), 'DNS record'),
+      ))).flat();
+      const tunnelTargets = new Set(dns.flatMap(record => record.type === 'CNAME' && record.content
+        ? [record.content.trim().toLowerCase().replace(/\.$/, '')] : []));
+      const publishedTunnels = tunnels.filter(tunnel => {
+        const id = tunnel.id.toLowerCase();
+        const locallyManaged = tunnel.config_src === 'local' || (!tunnel.config_src && tunnel.remote_config === false);
+        return !tunnel.deleted_at && !locallyManaged &&
+          (tunnelTargets.has(id + '.cfargotunnel.com') || tunnelTargets.has(id + '.fed-cfargotunnel.com'));
+      });
+      const ingressByTunnel = new Map(await Promise.all(publishedTunnels.map(async tunnel => {
+        const { success, result } = await this.getTunnelConfig(tunnel.id);
+        if (!success || !Array.isArray(result?.config?.ingress)) {
+          throw new Error('Could not read ingress for Cloudflare tunnel ' + tunnel.name + '. Applications were not changed.');
         }
+        return [tunnel.id.toLowerCase(), result.config.ingress] as const;
+      })));
 
-        const localApps = await db.application.findMany({
-          select: { id: true }
-        });
-
-        const orphansToDelete = localApps.filter((a) => !fetchedAppIds.has(a.id)).map((a) => a.id);
-
-        if (orphansToDelete.length > 0) {
-          console.log(`Cleaning up ${orphansToDelete.length} orphan applications...`);
-          await db.application.deleteMany({
-            where: { id: { in: orphansToDelete } }
-          });
+      const routes = findTunnelRoutes(dns, ingressByTunnel);
+      const accessIds = new Set(accessApps.map(app => app.id));
+      const applications = await this.prisma.$transaction(async db => {
+        const existing = await db.application.findMany({ orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] });
+        const reservedAccessIds = new Set(existing.flatMap(row =>
+          row.exposureType === ApplicationExposureTypeEnum.LOCAL && row.accessAppId ? [row.accessAppId] : [],
+        ));
+        const projected = projectApplications(accessApps, routes, reservedAccessIds);
+        const { writes, removed } = reconcileApplications(projected, existing, accessIds);
+        for (const { id, data } of writes) {
+          if (id) await db.application.update({ where: { id }, data });
+          else await db.application.create({ data });
         }
-      }
+        if (removed.length) await db.application.deleteMany({ where: { id: { in: removed } } });
+        return writes.length;
+      });
 
+      const results = { users, applications };
       console.log('Import completed successfully:', results);
       return results;
-    } catch (e: unknown) {
-      const err = e as Error;
-      console.error('Import failed with error:', err.message);
-      this.handleError('importData', err);
-      throw e;
+    } catch (error) {
+      this.handleError('importData', error as Error);
+      throw error;
     }
   }
   //#endregion

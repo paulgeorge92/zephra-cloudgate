@@ -1,8 +1,10 @@
-import { Injectable, BadRequestException } from '@nestjs/common';
+import { Injectable, BadRequestException, ConflictException, PayloadTooLargeException } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
 import { encrypt, decrypt } from '../utils/crypto.util';
 import { CloudflareConfigData, SmtpConfigData, ServerProfile, SetupVerificationResult, RequestResponse } from '../shared/types';
 import { CloudflareService } from '../cloudflare/cloudflare.service';
+import { normalizeServerLogoUrl, SERVER_LOGO_MAX_BYTES, serverLogoFilename } from '../shared/server-branding';
+import { createServerLogoStorage } from './server-logo';
 
 const CONFIG_KEYS = {
   CF_ACCOUNT_ID: 'cf_account_id',
@@ -23,6 +25,7 @@ type ConfigKey = (typeof CONFIG_KEYS)[keyof typeof CONFIG_KEYS];
 type ConfigStore = Pick<PrismaService, 'configuration'>;
 const CLOUDFLARE_CREDENTIAL_KEYS = [CONFIG_KEYS.CF_EMAIL, CONFIG_KEYS.CF_ACCOUNT_ID, CONFIG_KEYS.CF_GLOBAL_API_KEY];
 const VERIFIED_SETUP = 'cloudflare-verified-v1';
+const SERVER_PROFILE_FIELDS = ['name', 'logoUrl', 'website', 'description'] as const;
 
 export interface AccountConfig {
   cf_account_id?: string;
@@ -47,6 +50,7 @@ export interface AccountConfig {
 @Injectable()
 export class SetupService {
   private legacyConfigChecked = false;
+  private readonly logos = createServerLogoStorage();
 
   constructor(
     private prisma: PrismaService,
@@ -170,17 +174,88 @@ export class SetupService {
     };
   }
 
-  async saveServerProfile(data: ServerProfile) {
-    await this.setConfigValue(CONFIG_KEYS.SERVER_PROFILE, JSON.stringify(data));
-    return data;
+  async saveServerProfile(data: unknown): Promise<ServerProfile> {
+    return this.updateServerProfile(this.validateServerProfile(data));
+  }
+
+  async saveServerLogo(buffer: Buffer | undefined, profile: unknown) {
+    if (!buffer?.length) throw new BadRequestException('Choose a logo image to upload.');
+    if (buffer.length > SERVER_LOGO_MAX_BYTES) throw new PayloadTooLargeException('The logo must be 2 MiB or smaller.');
+
+    let data: unknown = {};
+    if (profile !== undefined) {
+      try {
+        if (typeof profile !== 'string') throw new Error();
+        data = JSON.parse(profile);
+      } catch {
+        throw new BadRequestException('The server profile is invalid.');
+      }
+    }
+    const updates = this.validateServerProfile(data);
+    const url = await this.logos.write(buffer);
+    let saved: ServerProfile;
+    try {
+      saved = await this.updateServerProfile(updates, url);
+    } catch (error) {
+      await this.logos.remove(url);
+      throw error;
+    }
+    return { ...saved, url };
+  }
+
+  private validateServerProfile(data: unknown): Partial<ServerProfile> {
+    if (typeof data !== 'object' || data === null || Array.isArray(data)) {
+      throw new BadRequestException('The server profile is invalid.');
+    }
+    const updates: Partial<ServerProfile> = {};
+    for (const field of SERVER_PROFILE_FIELDS) {
+      const value = (data as Record<string, unknown>)[field];
+      if (value === undefined) continue;
+      if (typeof value !== 'string') throw new BadRequestException(`Invalid ${field} in the server profile.`);
+      updates[field] = value;
+    }
+    return updates;
+  }
+
+  private async updateServerProfile(updates: Partial<ServerProfile>, uploadedUrl?: string): Promise<ServerProfile> {
+    await this.ensureLegacyConfigMigrated();
+    const { previousUrl, profile } = await this.prisma.$transaction(async (db) => {
+      const entries = await this.readConfigEntries([CONFIG_KEYS.SERVER_PROFILE], db);
+      const current = this.parseServerProfile(entries[CONFIG_KEYS.SERVER_PROFILE]);
+      const previousUrl = current?.logoUrl;
+      const profile = { name: '', ...current, ...updates };
+      if (uploadedUrl !== undefined) {
+        profile.logoUrl = uploadedUrl;
+      } else if (updates.logoUrl !== undefined) {
+        const url = normalizeServerLogoUrl(updates.logoUrl);
+        if (url === undefined) throw new BadRequestException('Enter a valid logo URL or choose an image file.');
+        if (serverLogoFilename(url) && url !== previousUrl) {
+          throw new ConflictException('The server logo changed. Reload the profile and try again.');
+        }
+        profile.logoUrl = url;
+      }
+      await this.setConfigValue(CONFIG_KEYS.SERVER_PROFILE, JSON.stringify(profile), db);
+      return { previousUrl, profile };
+    });
+    if (previousUrl !== profile.logoUrl) await this.logos.remove(previousUrl);
+    return profile;
   }
 
   async getServerProfile() {
-    const profile = await this.getConfigValue(CONFIG_KEYS.SERVER_PROFILE);
-    if (!profile) return null;
+    return this.parseServerProfile(await this.getConfigValue(CONFIG_KEYS.SERVER_PROFILE));
+  }
 
+  private parseServerProfile(value?: string): ServerProfile | null {
+    if (!value) return null;
     try {
-      return JSON.parse(profile) as ServerProfile;
+      const parsed = JSON.parse(value) as Partial<ServerProfile> | null;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+      return {
+        name: typeof parsed.name === 'string' ? parsed.name : '',
+        logoUrl: typeof parsed.logoUrl === 'string' ? normalizeServerLogoUrl(parsed.logoUrl) || '' : '',
+        website: typeof parsed.website === 'string' ? parsed.website : undefined,
+        description: typeof parsed.description === 'string' ? parsed.description : undefined,
+      };
     } catch {
       return null;
     }

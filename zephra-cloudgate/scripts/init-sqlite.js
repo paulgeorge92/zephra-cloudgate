@@ -47,13 +47,19 @@ db.exec(`
 
 try {
   const hasLocalAdmin = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'LocalAdmin'").get();
-  if (!hasLocalAdmin) {
-    const hasMigrationHistory = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_prisma_migrations'").get();
-    if (hasMigrationHistory) {
+  const hasAccessAppId = db.pragma('table_info(Application)').some(column => column.name === 'accessAppId');
+  const pending = [
+    [hasLocalAdmin, '20261129000000_separate_local_admin_and_directory'],
+    [hasAccessAppId, '20261130000000_separate_application_access_identity'],
+  ].filter(([applied]) => !applied);
+  if (pending.length) {
+    if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_prisma_migrations'").get()) {
       throw new Error('This database is managed by Prisma. Run prisma migrate deploy before starting CloudGate.');
     }
-    const migration = path.join(__dirname, '..', 'prisma', 'migrations', '20261129000000_separate_local_admin_and_directory', 'migration.sql');
-    db.exec(fs.readFileSync(migration, 'utf8'));
+    for (const [, name] of pending) {
+      const migration = path.join(__dirname, '..', 'prisma', 'migrations', name, 'migration.sql');
+      db.exec(fs.readFileSync(migration, 'utf8'));
+    }
   }
 } finally {
   db.close();

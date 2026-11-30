@@ -1,7 +1,7 @@
 import axios from 'axios';
 import { User, Application, DashboardSummary, SystemStats, WeatherStats, Tunnel, TunnelDetail, Device, FirewallPolicy, SetupStatus, ServerProfile, SetupAdminData, CloudflareConfigData, SmtpConfigData, CreateApplicationData, CreateUserData, UpdateUserData, IngressRule, AuthResponse, RequestResponse, AccessApp, DevicePostureRule, FirewallContentCategory, ReusableList, DiskStats, SetupVerificationResult, R2Object, R2Bucket, R2BucketURL } from '@shared/types';
 import {CloudflareAccessApplication} from '@cloudflare'
-import type { UpdateAdminProfileData, UpdateAdminProfileResult } from '@shared/types';
+import type { ApplicationAccessOption, ApplicationPolicyOption, ConfirmUserDeletion, ServerLogoUploadResult, UpdateAdminProfileData, UpdateAdminProfileResult, UpdateApplicationData, UserDeletionPreview } from '@shared/types';
 const api = axios.create({
   headers: { 'Content-Type': 'application/json' }
 });
@@ -56,18 +56,20 @@ export const getSetupStatus = () => api.get<RequestResponse<SetupStatus>>('/api/
 export const resetSetup = () => api.post<RequestResponse<void>>('/api/v1/setup/reset');
 export const saveCloudflareConfig = (data: CloudflareConfigData) => api.post<void>('/api/v1/setup/cloudflare', data);
 export const saveSmtpConfig = (data: SmtpConfigData) => api.post<void>('/api/v1/setup/smtp', data);
-export const saveServerProfile = (data: Partial<ServerProfile>) => api.post<void>('/api/v1/setup/server', data);
+export const saveServerProfile = (data: Partial<ServerProfile>, file?: File | null) => {
+  if (!file) return api.post<RequestResponse<ServerProfile>>('/api/v1/setup/server', data);
+
+  const formData = new FormData();
+  formData.append('profile', JSON.stringify(data));
+  formData.append('file', file);
+  return api.post<RequestResponse<ServerLogoUploadResult>>('/api/v1/setup/upload-logo', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' }
+  });
+};
 export const verifySetup = () => api.post<RequestResponse<SetupVerificationResult>>('/api/v1/setup/verify');
 export const getCloudflareConfig = () => api.get<RequestResponse<CloudflareConfigData>>('/api/v1/setup/cloudflare');
 export const getSmtpConfig = () => api.get<RequestResponse<SmtpConfigData>>('/api/v1/setup/smtp');
 export const getServerProfile = () => api.get<RequestResponse<ServerProfile>>('/api/v1/setup/server');
-export const uploadLogo = (file: File) => {
-  const formData = new FormData();
-  formData.append('file', file);
-  return api.post<RequestResponse<{ url: string }>>('/api/v1/setup/upload-logo', formData, {
-    headers: { 'Content-Type': 'multipart/form-data' }
-  });
-};
 export const completeSetup = () => api.post<RequestResponse<SetupVerificationResult>>('/api/v1/setup/complete');
 //#endregion
 
@@ -90,8 +92,10 @@ export const createNotification = (data: { title: string; message: string; type?
 //#region Local Applications API requests
 export const getApplications = (page?: number, per_page?: number) => api.get<RequestResponse<Application[]>>('/api/v1/applications', { params: { page, per_page } });
 export const getApplication = (id: string) => api.get<RequestResponse<Application>>(`/api/v1/applications/${id}`);
+export const getApplicationAccessOptions = () => api.get<RequestResponse<ApplicationAccessOption[]>>('/api/v1/applications/access-options');
+export const getApplicationPolicyOptions = () => api.get<RequestResponse<ApplicationPolicyOption[]>>('/api/v1/applications/policy-options');
 export const createApplication = (data: CreateApplicationData) => api.post<RequestResponse<Application>>('/api/v1/applications', data);
-export const updateApplication = (id: string, data: Partial<CreateApplicationData>) => api.put<RequestResponse<Application>>(`/api/v1/applications/${id}`, data);
+export const updateApplication = (id: string, data: UpdateApplicationData) => api.put<RequestResponse<Application>>(`/api/v1/applications/${id}`, data);
 export const deleteApplication = (id: string) => api.delete<void>(`/api/v1/applications/${id}`);
 //#endregion
 
@@ -112,7 +116,9 @@ export const deleteTunnel = (id: string) => api.delete<void>(`/api/v1/tunnels/${
 export const getUsers = (page?: number, per_page?: number) => api.get<RequestResponse<User[]>>('/api/v1/users', { params: { page, per_page } });
 export const createUser = (data: CreateUserData) => api.post<RequestResponse<User>>('/api/v1/users', data);
 export const updateUser = (id: string, data: UpdateUserData) => api.put<RequestResponse<User>>(`/api/v1/users/${id}`, data);
-export const deleteUser = (id: string) => api.delete<void>(`/api/v1/users/${id}`);
+export const getUserDeletionPreview = (id: string, signal?: AbortSignal) =>
+  api.get<RequestResponse<UserDeletionPreview>>(`/api/v1/users/${id}/deletion-preview`, { signal });
+export const deleteUser = (id: string, data: ConfirmUserDeletion) => api.delete<RequestResponse<void>>(`/api/v1/users/${id}`, { data });
 //#endregion
 
 //#region Devices & Profiles API requests

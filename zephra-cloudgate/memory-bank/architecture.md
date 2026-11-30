@@ -37,7 +37,7 @@ src/lib/api.ts (Axios, localStorage JWT)
   | same-origin /api/v1/*
   v
 server/index.ts (one HTTP port)
-  +-- /uploads/* ------> static UPLOADS_DIR
+  +-- /uploads/* ------> generated logo filenames in UPLOADS_DIR
   +-- /api/* ----------> NestJS Express adapter
   |                       +-- JwtAuthGuard
   |                       +-- controller -> service
@@ -106,7 +106,7 @@ The Nest composition root imports global configuration and Prisma plus these act
 | `r2` | None | R2 bucket/object/domain proxy |
 | `notifications` | `Notification` | Unread list, create, mark read |
 
-Controllers should remain thin: parse HTTP inputs, call a service, return the shared envelope. Services own orchestration and adapters own external request details. All management controllers are protected at class level by `JwtAuthGuard`. Auth login/setup and setup status/server profile are intentionally public; setup mutation/config-read endpoints are guarded.
+Controllers parse HTTP inputs, call a service, and return the shared envelope. Services own orchestration and adapters own external request details. The global `JwtAuthGuard` requires a valid local-admin session and verified setup for management handlers. Individual endpoints use `@ApiAccess('public')` for anonymous access or `@ApiAccess('setup')` for authenticated wizard operations. The guard returns HTTP 401 for invalid sessions and HTTP 403 when an authenticated admin tries to use management APIs before finishing setup.
 
 `HttpExceptionFilter` emits `{ success: false, response: null, message }`. Successful controllers normally emit `{ success: true, result, result_info? }`. There are several nested-envelope inconsistencies in the current code, especially Cloudflare, logs, DNS, list creation, and R2 paths; new work should normalize rather than copy them.
 
@@ -116,7 +116,7 @@ Controllers should remain thin: parse HTTP inputs, call a service, return the sh
 
 The adapter covers account members/roles, Cloudflare Tunnels, private network routes, zones/DNS, Access applications/policies/groups, devices/posture, Gateway lists/rules/metadata, Gateway analytics logs, data import, and R2 endpoints. It also migrates an old `config.json` when no database configuration exists.
 
-Application creation is a multi-system, non-transactional saga: create DNS records, alter tunnel ingress, create an Access app, then insert a local application. The catch path attempts compensating DNS, ingress, and Access deletion. Application update only changes SQLite; deletion currently only deletes SQLite and has a TODO for remote cleanup.
+Local application creation writes to SQLite and can optionally link or create a Cloudflare Access app. Creating a private Access app validates the destination and selected policy before calling Cloudflare. It uses an existing private route. Published creation provisions remote resources before inserting a local record and attempts to undo remote writes on failure. Existing app IDs remain stable, and new records use a separate provider ID for Access. The application edit service checks local version and provider ownership, updates DNS, ingress, and Access as needed, and saves SQLite after provider operations succeed. It attempts to restore earlier provider changes on failure. Application deletion currently removes the SQLite record.
 
 ## 8. Background processing
 
@@ -133,7 +133,6 @@ An additional `server/backend/import/` feature contains manual range/data-import
 - Passwords use bcrypt with cost 10.
 - Cloudflare global key/API token and SMTP password are encrypted with AES-256-GCM. `ENCRYPTION_KEY` is read at module load and must be exactly 32 bytes; changing it makes stored secrets unreadable.
 - Setup reset is destructive: it disables foreign keys and deletes all rows from every non-system SQLite table.
-- Logo upload currently has no documented MIME/size validation and writes to hard-coded `./uploads`, while serving uses `UPLOADS_DIR`.
 - `executePowerShellCommand` runs trusted raw commands with execution-policy bypass and expects exactly one JSON value. Never expose user-composed command text to it.
 - Application health checks are server-side requests to stored destinations. Treat destination input as an SSRF boundary and validate allowed networks/protocols before expanding this behavior.
 
@@ -145,6 +144,6 @@ An additional `server/backend/import/` feature contains manual range/data-import
 - The logs page displays hard-coded example events and does not consume the live or persisted log data.
 - R2 is implemented as Cloudflare v4 HTTP paths through the same adapter; verify endpoint support and binary-body handling before production reliance.
 - Test coverage is effectively one scaffold controller test and no configured `test` script.
-- `server/backend/main.ts`, `src/app/api/config`, and `src/app/api/application-health` overlap older architecture and are not the normal typed API path.
+- `server/backend/main.ts` and `src/app/api/config` are legacy entry points outside the normal typed API path.
 - The working tree contains active uncommitted features. Future work must inspect diffs before changing overlapping files.
 

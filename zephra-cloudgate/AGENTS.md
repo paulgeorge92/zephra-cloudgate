@@ -30,8 +30,14 @@
 4. Add or update tests with feature changes. The current suite is minimal, so call out untested behavior explicitly.
 5. Update `CHANGELOG.md` for user-facing or release-relevant work and append a factual entry to `docs/DEVELOPMENT_ACTIVITY_LOG.md` for every meaningful development activity.
 
+## Feature intake
+
+- Before implementing requested functionality, check [the feature backlog](memory-bank/feature-backlog.md). Match the request by task ID or scope.
+- If an item already covers the work, use its existing ID. Update that item before implementation if the request expands or clarifies its scope.
+- If no item covers the work, add an unchecked entry with a stable ID in the relevant section, then start the requested implementation. Follow any explicit approval or backlog-only instructions, and clarify material ambiguity before implementing.
+- Update the item after verification and record evidence for completed work.
+
 ## Documentation upkeep
 
-- Update [the feature backlog](memory-bank/feature-backlog.md) when adding, developing, or completing a feature. Keep stable IDs and record evidence for completed work.
 - Keep `docs/MEMORY_BANK.md` factual and implementation-based; distinguish current behavior from known gaps.
 - Do not overwrite another developer's working-tree changes. Generated artifacts and SQLite databases may be locally modified; inspect them but avoid treating them as source.

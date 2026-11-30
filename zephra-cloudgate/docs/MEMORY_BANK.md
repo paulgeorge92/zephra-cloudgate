@@ -23,7 +23,7 @@ Express custom server (`server/index.ts`)
 
 `server/index.ts` is the production runtime entry point. It prepares Next.js, mounts the NestJS Express adapter at `/api`, and assigns the Nest global prefix `v1`; therefore API URLs are `/api/v1/...`. `server/backend/main.ts` is a standalone two-port bootstrap that is excluded from the server build and is not the normal runtime path.
 
-The default port is `3000` (`PORT`, with legacy `FRONTEND_PORT` fallback). The app uses `HOST` (default `0.0.0.0`). `UPLOADS_DIR` is mounted at `/uploads` by the custom server.
+The default port is `3000` (`PORT`, with legacy `FRONTEND_PORT` fallback). The app uses `HOST` (default `0.0.0.0`). The custom server serves generated logo filenames from `UPLOADS_DIR` under `/uploads`. The upload handler resolves the same directory.
 
 ## Code map
 
@@ -45,17 +45,22 @@ Path aliases: `@/*` maps to `src/*`; `@shared/*` maps to `server/backend/shared/
 
 `AppLayout` is a client-side auth gate for management pages. It checks `auth_token`, calls `getMe`, fetches server branding, and uses `Sidebar`. The sidebar defines the primary navigation: Dashboard, Users, Tunnels, Applications, Devices, Firewall, Policies, Reusable Lists, R2 Storage, Logs, and Settings. Login/setup entry is at `/` and `/login`.
 
-Feature routes live in `src/app`: dashboard; users; tunnels and tunnel detail; applications and detail; devices; firewall list/create/detail; policies list/create/detail; reusable lists list/create/detail; R2 buckets list/detail; logs; settings. `src/app/api/config` and `src/app/api/application-health` are Next route handlers. Reusable specialised components include `SetupWizard`, `LoginPage`, `AddApplicationModal`, `ExpressionBuilder`, charts, pagination, modal, and select.
+Feature routes live in `src/app`: dashboard; users; tunnels and tunnel detail; applications and detail; devices; firewall list/create/detail; policies list/create/detail; reusable lists list/create/detail; R2 buckets list/detail; logs; settings. `src/app/api/config` is a legacy Next route handler. Reusable specialised components include `SetupWizard`, `LoginPage`, `AddApplicationModal`, `ExpressionBuilder`, charts, pagination, modal, and select.
 
 Styling is Tailwind CSS v4 with shared global styling in `src/app/globals.css`, Lucide icons, and a dark visual theme. Most pages are client components that fetch via the centralized API layer.
 
 ## Backend module map
 
-All management controllers use `JwtAuthGuard` at class level except `AuthController` and public pieces of `SetupController`. Main modules are:
+`ApiAccessModule` registers `JwtAuthGuard` globally. Management handlers require a valid local-admin JWT and the verified setup marker. `@ApiAccess('public')` permits anonymous requests to the API greeting, login, first-admin creation, setup status, and server profile. `@ApiAccess('setup')` permits the authenticated admin to read their session and complete wizard steps before setup is verified.
+
+The main feature modules are listed here.
 
 - `auth`: local bcrypt credentials, first-admin creation, seven-day revocable JWTs, and current-password-confirmed profile updates through `PATCH /auth/me`.
-- `setup`: persists Cloudflare, SMTP, and server branding configuration; credentials are encrypted; supports verification, logo upload, completion, reset, and legacy `config.json` migration. Public: status and server profile. Reset deletes data from all non-system SQLite tables.
-- `applications`: local application CRUD plus Cloudflare/DNS/Access orchestration and destination health checks.
+- `setup`: persists Cloudflare, SMTP, and server branding configuration. Supports verification, logo upload, replacement and removal, completion, reset, and legacy `config.json` migration. The public status, server profile, and logo support the sign-in view. Reset deletes data from all non-system SQLite tables.
+- `applications`: local application CRUD plus Cloudflare/DNS/Access orchestration and destination health checks for published records. `LOCAL` mode saves a SQLite record and can link an existing Access app or create a private Access app with an optional reusable policy. Both links use `accessAppId`. A private Access destination relies on existing routing. Import reconciles by Access ID or verified hostname and preserves Local records.
+  - `PUT /api/v1/applications/:id` preserves the local application ID. Edits use an optimistic timestamp and check stored DNS IDs and live ingress before changing app-owned public routes. The service retires obsolete ingress, applies Access changes, publishes ingress and DNS, and then saves SQLite. On failure it attempts to undo provider writes in reverse order. Existing private routes stay under tunnel management.
+  - Settings **Import All** reads account-scoped DNS, remotely managed tunnel ingress, and Access apps. It groups exact DNS-backed public hostnames by origin. The projection uses the matching Access app name or the origin and preserves distinct Access IDs. The application sync commits in one SQLite transaction after provider reads succeed.
+- `users`: local directory projections and guarded deletion. `GET /users/:id/deletion-preview` scans configured-account memberships, Access policies, Gateway email lists, and Gateway rule references. `DELETE /users/:id` requires confirmation from a current preview. Default mode `cleanup` applies policy and list cleanup before membership and SQLite deletion. Mode `user-only` skips policy and list edits. Both modes check Cloudflare administrator status and keep the local record if membership removal fails.
 - `cloudflare`: central external API adapter for Access, tunnels, routes, members, DNS, import, logs, and R2. Keep external request composition here rather than controllers.
 - `tunnels`, `domains`, `dns`, `devices`, `policies`, `lists`, `firewall`: authenticated Cloudflare Zero Trust operations, with local application mapping where required.
 - `dashboard`: system, disk, and weather statistics plus dashboard summary.
@@ -74,7 +79,7 @@ Prisma uses SQLite through `@prisma/adapter-better-sqlite3`. `PrismaService` res
 | --- | --- |
 | `LocalAdmin` | Singleton local login with stable ID, normalized email, bcrypt hash, and session version |
 | `User` | Directory users with unique normalized email and nullable unique Cloudflare membership ID |
-| `Application` | Local application state plus public URL, destination/exposure, Tunnel and DNS IDs |
+| `Application` | Independent local ID and metadata with optional unique `accessAppId`, plus publication details |
 | `Configuration` | Key/value setup state; values may hold encrypted secrets |
 | `CloudflareDNSLog` | Imported DNS logs; unique `query_id` |
 | `CloudflareNetworkLog` | Imported network/L4 logs; unique `session_id` |
@@ -114,14 +119,13 @@ The utility captures stdout/stderr, rejects on process launch errors or non-zero
 - The existing `README.md` is still the default Next.js scaffold. This memory bank and `ARCHITECTURE_AND_TDD.md` are more useful technical references.
 - Automated tests cover setup resume and verification, administrator account workflows, and the identity migration. There is no package-wide test command. Lint and build have separate npm scripts.
 - The standalone initializer covers only the core tables. The committed Prisma migration chain also creates traffic log and import-history tables. `Notification` still needs a migration.
-- `SetupController` upload storage is hard-coded to `./uploads`, while the custom server static path honors `UPLOADS_DIR`; align these before relying on a custom upload directory.
 - `executePowerShellCommand` bypasses PowerShell execution policy and accepts raw command text. Restrict future callers to fixed command templates with validated arguments, and do not expose arbitrary command execution through an HTTP API.
 - The current working tree has uncommitted changes in application/dashboard/settings/sidebar/setup/API/Cloudflare/cron/schema areas and untracked R2, import, notification, bucket, and utility source. Treat them as active user work, not historical baseline.
 - Build outputs (`dist-server`) and local SQLite data are currently tracked/modified, so inspect diffs carefully and avoid manual generated-file edits.
 
 ## Development decision guide
 
-Use the [feature backlog](../memory-bank/feature-backlog.md) to track implemented capabilities and pending work. Update it alongside feature changes and keep validation evidence with completed items.
+Check the [feature backlog](../memory-bank/feature-backlog.md) before implementing requested functionality. Reuse and update the matching item by ID or scope. Add a new unchecked item with a stable ID when needed and then proceed with the requested implementation, subject to any explicit approval or backlog-only instructions. Keep validation evidence with completed items.
 
 1. For a new Cloudflare capability, add types and an adapter method in `cloudflare.service.ts`, expose it via a guarded feature controller/service, add a typed API wrapper, then add a page/component.
 2. For local persistence, update Prisma schema and migration together; update `scripts/init-sqlite.js` if its supported fresh-install contract is retained.

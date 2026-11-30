@@ -1,9 +1,7 @@
-import { Controller, Get, UseGuards, Query } from '@nestjs/common';
+import { Controller, Get, Query } from '@nestjs/common';
 import { DevicesService } from './devices.service';
-import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { Device, RequestResponse } from '../shared/types';
 
-@UseGuards(JwtAuthGuard)
 @Controller('devices')
 export class DevicesController {
   constructor(private readonly devicesService: DevicesService) {}

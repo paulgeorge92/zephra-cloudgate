@@ -23,8 +23,8 @@
 
 ## 3. Authentication and authorization
 
-- Protect new management endpoints with `JwtAuthGuard` by default.
-- Public endpoints must be intentional, minimal, and documented. Current public behavior is auth login/setup plus setup status/server profile.
+- Add management endpoints under the globally registered `JwtAuthGuard`, which checks both the admin session and verified setup.
+- Use `@ApiAccess('public')` or `@ApiAccess('setup')` only on individual handlers that need anonymous access or support completing setup with an authenticated admin. Document and test new exceptions.
 - Never expose password hashes, JWT secrets, encryption keys, SMTP passwords, Cloudflare keys/tokens, or raw provider error bodies to the browser.
 - Do not rely on fallback JWT/encryption secrets outside local development.
 - Consider authorization as well as authentication; current guards do not enforce role-specific permissions.
@@ -102,7 +102,8 @@ When adding a test framework, separate service unit tests, controller/API integr
 
 ## 11. Documentation and change tracking
 
-- Update the [feature backlog](feature-backlog.md) when adding, developing, or completing a feature. Keep stable IDs and record evidence for completed work.
+- Check the [feature backlog](feature-backlog.md) before implementing requested functionality. Match by task ID or scope, and update the existing item if the request changes its scope. Add an unchecked item with a stable ID when no item covers the request.
+- Begin the requested implementation after recording the scope. Follow any explicit approval or backlog-only instructions and clarify material ambiguity before implementing. Update the item after verification and record evidence for completed work.
 - Update root `CHANGELOG.md` for user-facing or release-relevant changes.
 - Append a factual entry to `docs/DEVELOPMENT_ACTIVITY_LOG.md` for every meaningful development activity.
 - Update `docs/MEMORY_BANK.md` and relevant `memory-bank/*.md` when architecture, data, integrations, release procedures, design conventions, or known constraints change.

@@ -1,9 +1,10 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { isAxiosError } from 'axios';
 import AppLayout from '@/components/layout/AppLayout';
-import { getUsers, createUser, deleteUser, updateUser } from '@/lib/api';
-import { Plus, Users, Trash2, Shield, UserCheck, AlertTriangle, X, RefreshCw, CloudDownload, Pencil } from 'lucide-react';
+import { getUsers, createUser, deleteUser, getUserDeletionPreview, updateUser } from '@/lib/api';
+import { Plus, Users, Trash2, Shield, UserCheck, X, RefreshCw, Pencil } from 'lucide-react';
 import { Pagination } from '@/components/ui/Pagination';
 import {
   Select,
@@ -13,7 +14,7 @@ import {
   SelectPortal,
 } from '@/components/ui/select';
 import { Modal } from '@/components/ui/Modal';
-import { User, CreateUserData } from '@shared/types';
+import { User, CreateUserData, UserDeletionMode, UserDeletionPreview } from '@shared/types';
 
 export default function UsersPage() {
   const [users, setUsers] = useState<User[]>([]);
@@ -27,8 +28,14 @@ export default function UsersPage() {
   const [currentPage, setCurrentPage] = useState(1);
 
   // Modal state
-  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
-  const [userToDelete, setUserToDelete] = useState<{ id: string; name: string } | null>(null);
+  const [userToDelete, setUserToDelete] = useState<User | null>(null);
+  const [deletionPreview, setDeletionPreview] = useState<UserDeletionPreview | null>(null);
+  const [deletionError, setDeletionError] = useState('');
+  const [checkingDeletion, setCheckingDeletion] = useState(false);
+  const [deletingMode, setDeletingMode] = useState<UserDeletionMode | null>(null);
+  const previewRequest = useRef<AbortController | null>(null);
+  const deletionBlocked = deletionPreview?.policies.some(policy => policy.blocker);
+  const canDelete = !!deletionPreview && !checkingDeletion && !deletingMode;
   const [errorModalOpen, setErrorModalOpen] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const [processing, setProcessing] = useState(false);
@@ -94,29 +101,56 @@ export default function UsersPage() {
     setForm({ name: '', email: '', role: 'MEMBER' });
   }
 
-  function handleDeleteClick(id: string, name: string) {
-    setUserToDelete({ id, name });
-    setDeleteModalOpen(true);
+  async function loadDeletionPreview(user: User) {
+    previewRequest.current?.abort();
+    const request = new AbortController();
+    previewRequest.current = request;
+    setUserToDelete(user);
+    setDeletionPreview(null);
+    setDeletionError('');
+    setCheckingDeletion(true);
+    try {
+      const { data } = await getUserDeletionPreview(user.id, request.signal);
+      if (!data.success || !data.result) throw new Error('Preview was empty');
+      setDeletionPreview(data.result);
+    } catch (error) {
+      if (request.signal.aborted) return;
+      const detail = isAxiosError<{ message?: string }>(error) ? error.response?.data?.message : undefined;
+      setDeletionError(detail || 'CloudGate could not check this user’s Cloudflare access.');
+    } finally {
+      if (!request.signal.aborted) setCheckingDeletion(false);
+    }
   }
 
-  async function confirmDelete() {
-    if (!userToDelete) return;
-    setProcessing(true);
+  function closeDeletionPreview() {
+    if (deletingMode) return;
+    previewRequest.current?.abort();
+    setCheckingDeletion(false);
+    setUserToDelete(null);
+    setDeletionPreview(null);
+  }
+
+  async function confirmDelete(mode: UserDeletionMode) {
+    if (!userToDelete || !deletionPreview || !canDelete || (mode === 'cleanup' && deletionBlocked)) return;
+    setDeletingMode(mode);
     try {
-      await deleteUser(userToDelete.id);
-      setDeleteModalOpen(false);
+      const { data } = await deleteUser(userToDelete.id, { confirmation: deletionPreview.confirmation, mode });
+      if (!data.success) throw new Error('Deletion was not confirmed');
       setUserToDelete(null);
-      fetchUsers();
-    } catch (e: any) {
-      setErrorMessage(e?.response?.data?.message || 'Failed to delete user');
-      setErrorModalOpen(true);
+      setDeletionPreview(null);
+      fetchUsers(users.length === 1 ? Math.max(1, currentPage - 1) : currentPage);
+    } catch (error) {
+      const detail = isAxiosError<{ message?: string }>(error) ? error.response?.data?.message : undefined;
+      setDeletionPreview(null);
+      setDeletionError(detail || 'CloudGate could not confirm deletion. Refresh the preview before retrying.');
     } finally {
-      setProcessing(false);
+      setDeletingMode(null);
     }
   }
 
   const roleConfig: Record<string, { color: string; icon: any; bg: string }> = {
     ADMIN: { color: 'text-[#f38020]', icon: Shield, bg: 'bg-[#f38020]/10 border-[#f38020]/30' },
+    'CLOUDFLARE ADMIN': { color: 'text-[#f38020]', icon: Shield, bg: 'bg-[#f38020]/10 border-[#f38020]/30' },
     MEMBER: { color: 'text-blue-400', icon: UserCheck, bg: 'bg-blue-500/10 border-blue-500/30' },
     GUEST: { color: 'text-slate-400', icon: Users, bg: 'bg-white/5 border-white/10' },
   };
@@ -212,10 +246,12 @@ export default function UsersPage() {
                             className="text-slate-500 hover:text-white p-1.5 rounded transition-all">
                             <Pencil className="w-4 h-4" />
                           </button>
-                          <button onClick={() => handleDeleteClick(u.id, u.name || '')}
-                            className="text-slate-500 hover:text-red-400 p-1.5 rounded transition-all">
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                          {u.role !== 'CLOUDFLARE ADMIN' && (
+                            <button onClick={() => loadDeletionPreview(u)} aria-label={`Delete ${u.name || u.email}`}
+                              className="text-slate-500 hover:text-red-400 p-1.5 rounded transition-all">
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
                         </>
                       )}
                     </td>
@@ -240,25 +276,61 @@ export default function UsersPage() {
 
       {/* Delete Confirmation Modal */}
       <Modal
-        isOpen={deleteModalOpen}
-        onClose={() => !processing && setDeleteModalOpen(false)}
-        title="Delete User"
-        maxWidth="sm"
+        isOpen={!!userToDelete}
+        onClose={closeDeletionPreview}
+        title="Review User Deletion"
+        maxWidth="xl"
         footer={(
-          <div className="flex gap-3 justify-end">
-            <button onClick={() => setDeleteModalOpen(false)} disabled={processing} className="btn-ghost">Cancel</button>
-            <button onClick={confirmDelete} disabled={processing} className="px-6 py-2.5 rounded-lg bg-red-500 hover:bg-red-600 text-white font-semibold flex items-center gap-2 transition-all">
-              {processing ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
-              Delete
+          <div className="flex flex-wrap items-center justify-end gap-3">
+            <button onClick={closeDeletionPreview} disabled={!!deletingMode} className="btn-ghost">Cancel</button>
+            {userToDelete && (deletionError || deletionBlocked) && (
+              <button onClick={() => loadDeletionPreview(userToDelete)} disabled={!!deletingMode || checkingDeletion} className="btn-ghost">Refresh Preview</button>
+            )}
+            <button onClick={() => confirmDelete('user-only')} disabled={!canDelete} className="btn-ghost text-red-300 disabled:opacity-50">
+              {deletingMode === 'user-only' && <RefreshCw className="w-4 h-4 animate-spin" aria-hidden="true" />}
+              Delete User Only
+            </button>
+            <button onClick={() => confirmDelete('cleanup')} disabled={!canDelete || deletionBlocked} className="px-4 py-2.5 rounded-lg bg-red-500 hover:bg-red-600 text-white font-semibold flex items-center gap-2 transition-all disabled:opacity-50">
+              {deletingMode === 'cleanup' ? <RefreshCw className="w-4 h-4 animate-spin" aria-hidden="true" /> : <Trash2 className="w-4 h-4" aria-hidden="true" />}
+              Delete User and Clean Up
             </button>
           </div>
         )}
       >
-        <div className="flex flex-col items-center text-center space-y-4">
-          <div className="w-16 h-16 rounded-full bg-red-500/10 border border-red-500/20 flex items-center justify-center">
-            <AlertTriangle className="w-8 h-8 text-red-500" />
-          </div>
-          <p className="text-slate-300">Are you sure you want to delete <span className="text-white font-bold">{userToDelete?.name}</span>? This action is permanent.</p>
+        <div className="max-h-[55vh] overflow-y-auto space-y-4 text-sm text-slate-300">
+          <p><strong className="text-white">{userToDelete?.name || userToDelete?.email}</strong> ({userToDelete?.email})</p>
+          {checkingDeletion && <p role="status">Checking Cloudflare policies, lists, and account membership…</p>}
+          {deletionError && <p role="alert" className="text-red-300">{deletionError}</p>}
+          {deletionPreview && (
+            <>
+              <div>
+                <h4 className="font-semibold text-white">Policies and Gateway Rules ({deletionPreview.policies.length})</h4>
+                {deletionPreview.policies.length ? (
+                  <ul className="mt-2 space-y-2">
+                    {deletionPreview.policies.map((policy, index) => (
+                      <li key={`${policy.scope}-${policy.id}-${index}`} className="rounded-lg border border-white/10 p-3">
+                        <span className="font-semibold text-white">{policy.name}</span>
+                        <p className="text-xs text-slate-400">{policy.scope}</p>
+                        {policy.direct && <p>Direct email reference</p>}
+                        {!!policy.lists.length && <p>Via {policy.lists.map(list => list.name).join(', ')}</p>}
+                        {policy.blocker && <p className="text-amber-300">{policy.blocker}</p>}
+                      </li>
+                    ))}
+                  </ul>
+                ) : <p className="text-slate-400">No policy references found.</p>}
+              </div>
+              <div>
+                <h4 className="font-semibold text-white">Email Lists ({deletionPreview.lists.length})</h4>
+                {deletionPreview.lists.length ? <ul className="ml-5 mt-1 list-disc">{deletionPreview.lists.map(list => <li key={list.id}>{list.name}</li>)}</ul> : <p className="text-slate-400">No list memberships found.</p>}
+              </div>
+              <div className="space-y-2 border-t border-white/10 pt-4">
+                <p>Both options remove {deletionPreview.membership ? 'the Cloudflare account membership and the Users directory record' : 'the Users directory record'}. Choose how to handle the references above.</p>
+                <p><strong className="text-white">Delete User and Clean Up</strong> removes the user’s email from the affected policies and lists before deleting the user.</p>
+                <p><strong className="text-white">Delete User Only</strong> leaves policy and list references in place. Those references may still grant access.</p>
+                {deletionBlocked && <p className="text-amber-300">Resolve the policy warnings to enable cleanup.</p>}
+              </div>
+            </>
+          )}
         </div>
       </Modal>
 

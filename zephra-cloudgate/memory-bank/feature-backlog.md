@@ -4,7 +4,9 @@ Baseline reviewed on 2026-11-29. CloudGate serves one local administrator, one C
 
 A checked item means the stated capability is wired in the current checkout. It may have separate hardening or release work. **Partial** means a screen, endpoint, or local path exists and the item describes what remains. Unchecked items without a label are planned work. **Needs decision** means scope or behavior still needs approval. The owner performs live Cloudflare mutation testing and approves product behavior and releases.
 
-Update this checklist in the same change that adds, develops, or completes a feature. Give new items a stable ID in the relevant section, retain completed items, and record validation or link to the relevant change before checking off a feature. Put outstanding follow-up on an unchecked item. The [changelog](changelog.md) records changes, the [gap audit](gaps.md) describes technical defects, and the [discovery answers](open-questions.md) provide requirement context.
+Check this checklist before implementing requested functionality. Use the existing item when it covers the request and update its scope when needed. If the request is new, add an unchecked item with a stable ID in the relevant section, then begin the requested implementation. Follow explicit approval or backlog-only instructions and clarify material ambiguity before implementing.
+
+Retain completed items and record validation or link to the relevant change before checking off a feature. Put outstanding follow-up on an unchecked item. The [changelog](changelog.md) records changes, the [gap audit](gaps.md) describes technical defects, and the [discovery answers](open-questions.md) provide requirement context.
 
 ## Console and first run
 
@@ -17,8 +19,8 @@ Update this checklist in the same change that adds, develops, or completes a fea
 - [x] **ONB-05** Provide login/logout, a profile endpoint, seven-day bearer tokens, first-run routing, and a signed-in management shell.
 - [x] **ONB-06** Show configured server name and logo in the app shell and sign-in flow, with fallback branding.
 - [x] **ONB-07** Edit the signed-in administrator's email and password in Settings after confirming the current password. The profile reads current SQLite data. [API regression coverage](../server/backend/auth/admin-account.spec.ts).
-- [ ] **ONB-08** **Partial.** Upload, replace, and remove the server logo. Align upload and serving directories, fix relative URL handling, and enforce safe file types and sizes.
-- [ ] **ONB-09** **Partial.** Authentication only accepts the singleton local admin. The browser shell checks setup completion. Enforce the setup-completion boundary on management APIs.
+- [x] **ONB-08** Upload, replace, and remove the server logo from setup and Settings. Preview changes before saving. Serve same-origin logo URLs from `UPLOADS_DIR` and validate PNG, JPEG, or WebP files up to 2 MiB. [API regression coverage](../server/backend/setup/server-logo.spec.ts).
+- [x] **ONB-09** Require the singleton local administrator and verified setup for management APIs. Public login, bootstrap, status, and branding remain available. The authenticated wizard can resume and complete setup. [API regression coverage](../server/backend/auth/admin-account.spec.ts).
 - [ ] **ONB-10** **Needs decision.** Specify which Zero Trust team or capability checks should gate setup and which should disable individual features. Account verification already works independently.
 - [x] **ONB-11** Revoke all sessions on password change and enforce seven-day expiry. Reject stale tokens and prevent competing first-admin inserts. [API regression coverage](../server/backend/auth/admin-account.spec.ts).
 - [ ] **ONB-12** Add an explicit restart for unfinished setup that clears only incomplete local setup state when chosen. Resume remains available.
@@ -32,8 +34,8 @@ Update this checklist in the same change that adds, develops, or completes a fea
 
 - [x] **USR-01** List and paginate local Cloudflare user and guest projections. Hide the local admin from the Users page.
 - [ ] **USR-02** **Partial.** Add and edit users. Local mutations and best-effort member sync exist. Verify Cloudflare role mapping, editable fields, and local-only guest behavior without granting console access.
-- [ ] **USR-03** **Partial.** Delete a Cloudflare user. The current flow confirms deletion and attempts membership removal. Show affected policies and lists, confirm, remove the email references and membership, and surface partial failures without silently deleting the local record.
-- [ ] **USR-04** **Partial.** Import users and apps from Settings. Counts and reconciliation exist. Add a warning and confirmation, read all required pages, preserve the local admin and local-only apps, and prune linked records only after a complete fetch confirms absence.
+- [x] **USR-03** Preview direct Access policy references, email lists, and policies linked through those lists. Protect Cloudflare administrators. After the preview, choose between deleting with cleanup or deleting the user while preserving references. Retain the directory record when Cloudflare membership removal fails. [Regression tests](../server/backend/users/user-deletion.spec.ts).
+- [ ] **USR-04** **Partial.** Import users and apps from Settings. The sync pages through account members, Access apps, zones, tunnel records, and DNS. It preserves the local admin and Local apps. Add a warning and confirmation before reconciliation removes local projections.
 - [x] **USR-05** Keep the local admin separate from directory users sharing its email. Normalize directory email and reconcile imported memberships by Cloudflare member ID. [Migration and API regression coverage](../server/backend/auth/admin-account.spec.ts).
 
 ## Applications and publication
@@ -41,7 +43,7 @@ Update this checklist in the same change that adds, develops, or completes a fea
 [App list](../src/app/applications/page.tsx), [app detail](../src/app/applications/%5Bid%5D/page.tsx), [create wizard](../src/components/applications/AddApplicationModal.tsx), [orchestration](../server/backend/applications/applications.service.ts).
 
 - [x] **APP-01** Browse application cards and details showing the local app, origin, public URLs, exposure, and available provider policy or tunnel data.
-- [ ] **APP-02** **Partial.** Create an independent local app with an optional Cloudflare Access link. SQLite stores app records, but the create service currently always creates an Access resource.
+- [x] **APP-02** Save a Local application independently, link an existing Access app, or create a private Access app with an optional reusable policy. App and policy pickers read live Cloudflare data. Imports preserve Local records and their metadata.
 - [ ] **APP-03** **Partial.** Publish public apps using DNS and tunnel ingress. Make the launcher bookmark selectable and off by default. The current public path creates it automatically.
 - [ ] **APP-04** **Partial.** Publish protected apps with DNS, ingress, and a Cloudflare Access app bound to an explicit policy. Complete policy validation and multi-host destination handling.
 - [ ] **APP-05** **Partial.** Publish private WARP apps using a private route and optional Access policy. The existing branch assembles an Access app but does not provision a private route.
@@ -49,10 +51,11 @@ Update this checklist in the same change that adds, develops, or completes a fea
 - [ ] **APP-07** **Partial.** Validate each wizard step and check hostname ownership before advancing. Continue when the app already owns the hostname. Otherwise require a new hostname or explicit confirmation before removing the old hostname/DNS and reassigning it.
 - [ ] **APP-08** **Partial.** Support provider-compatible origin protocols and address formats, including IPv6 and private routes. The current form accepts URI/IP input and the health check supports HTTP and HTTPS.
 - [ ] **APP-09** **Partial.** Show origin reachability, external availability, and tunnel status separately. Distinguish unavailable, unsupported, protected, and failed checks. Restrict server-side probes to permitted destinations.
-- [ ] **APP-10** **Partial.** Edit metadata, origins, exposure, hostnames, policies, and tunnel references. The update endpoint changes SQLite. Add UI and provider synchronization, retaining the Access application where possible.
+- [x] **APP-10** Edit existing applications from the details page. The prefilled editor supports name, logo, origin, exposure, public hostnames, tunnel, and Cloudflare Access app or policy. Saving preserves the CloudGate ID, updates supported Access apps in place, and synchronizes verified app-owned DNS and ingress. Private WARP edits use existing routes (route provisioning is APP-05). Conflicting hostname takeover (APP-07) and app deletion (APP-11) are separate tasks.
 - [ ] **APP-11** **Partial.** Unpublish and delete owned DNS, ingress, Access app, private routes where applicable, and dedicated custom policies. Delete a tunnel only when dedicated to the app and unused elsewhere. The current delete removes only the local record.
 - [ ] **APP-12** **Partial.** Roll back local and Cloudflare changes on intermediate failure. Creation has compensation code. Cover all resources, failed cleanup, and an actionable recovery state.
 - [ ] **APP-13** Email Cloudflare users when access to an app or service is granted, once SMTP delivery is configured.
+- [x] **APP-14** Discover published tunnel hostnames during Import All, including routes without Access. Group verified routes by configured origin. Use the matching Access app name when available, or the origin when it is missing. Preserve distinct Access app links and reuse existing CloudGate application IDs when routes and Access links reconcile.
 
 ## Tunnels zones and DNS
 
