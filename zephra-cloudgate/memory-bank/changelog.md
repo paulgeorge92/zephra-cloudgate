@@ -6,6 +6,7 @@ This is the durable feature/change ledger requested for the memory bank. Dates r
 
 ### Fixed
 
+- Repeated imports preserve application names and logos managed in CloudGate, including removed logos, while refreshing Cloudflare routing (`APP-14`).
 - Edit Application uses the shared dropdowns and the same IP origin fields as Add Application. URI origins use a single URL field.
 - Enforce verified setup on management APIs while preserving first-run and resume access (`ONB-09`). Removed the unused legacy health endpoint.
 - Development startup uses the same database target for initialization and the server when `DATABASE_URL` is configured in `.env`.
@@ -15,6 +16,7 @@ This is the durable feature/change ledger requested for the memory bank. Dates r
 
 ### Added
 
+- Edit applications directly from their cards with the shared application editor (`APP-10`).
 - Edit or delete tunnel public hostnames from Published Applications. Preview DNS and application impact and optionally delete eligible single-hostname CloudGate records (`TUN-04`).
 - Import All discovers DNS-backed public tunnel hostnames without an Access app and groups them by origin. When one matching Access app can represent the group, the import uses its name and retains its link (`APP-14`).
 - Edit existing applications from their details page. CloudGate verifies ownership before updating public DNS and tunnel ingress, updates supported Access apps in place, and attempts to restore remote changes if a save fails (`APP-10`).

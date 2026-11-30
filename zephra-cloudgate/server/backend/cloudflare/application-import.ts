@@ -129,12 +129,27 @@ export function reconcileApplications(projected: AppProjection[], existing: Appl
     const matches = candidates.get(app) ?? [];
     const current = linked ?? matches[0]?.row;
     if (current) kept.add(current.id);
+    const mergeable = matches.filter(match => match.allHostsMatched && !match.row.accessAppId).map(match => match.row);
+    const localName = current?.nameManagedLocally ? current : mergeable.find(row => row.nameManagedLocally);
+    const localLogo = current?.logoManagedLocally ? current : mergeable.find(row => row.logoManagedLocally);
+    const name = localName?.name ?? app.name;
+    const logoUrl = localLogo ? localLogo.logoUrl : app.logoUrl;
     for (const { row, allHostsMatched } of matches) {
-      if (row.id !== current?.id && !row.accessAppId && allHostsMatched) removed.add(row.id);
+      if (row.id !== current?.id && !row.accessAppId && allHostsMatched &&
+          (!row.nameManagedLocally || row.name === name) && (!row.logoManagedLocally || row.logoUrl === logoUrl)) {
+        removed.add(row.id);
+      }
     }
     const { publicUrls, routes, ...metadata } = app;
+    const destinationUrl = current && !metadata.destinationUrl && !routes.length ? current.destinationUrl : metadata.destinationUrl;
     return { id: current?.id, data: {
       ...metadata,
+      name,
+      logoUrl,
+      nameManagedLocally: !!localName,
+      logoManagedLocally: !!localLogo,
+      destinationUrl,
+      destinationType: current?.destinationUrl === destinationUrl ? current.destinationType : metadata.destinationType,
       publicUrl: JSON.stringify(unique(publicUrls).sort()),
       tunnelId: JSON.stringify(unique(routes.map(route => route.tunnelId)).sort()),
       dnsRecordId: JSON.stringify(unique(routes.map(route => route.dnsId)).sort()),

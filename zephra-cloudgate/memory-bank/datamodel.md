@@ -134,6 +134,8 @@ The `server_profile` JSON stores the logo URL, while uploaded image files live i
 
 Application import uses matching DNS CNAMEs and exact public ingress rules in remotely managed tunnels. It groups routes by their configured origin and writes hostname, DNS ID, and tunnel ID lists. Import prefers the Access app name and uses the origin as a fallback. Distinct Access app IDs remain separate. Reconciliation uses the Access ID or a verified hostname to reuse the local ID. It can remove superseded duplicate rows and published rows whose linked Access app is missing and that have no matching route. Linked and unlinked `LOCAL` records retain their metadata.
 
+`Application.nameManagedLocally` and `Application.logoManagedLocally` track which display fields CloudGate owns. Import seeds new projections with provider-managed fields and preserves fields the user later changes, including a null logo. The migration marks existing presentation as CloudGate-owned. When import consolidates duplicate projections, it preserves local presentation and retains a separate record when collapsing it would discard a conflicting local value.
+
 ### Scheduled log import
 
 The cron creates history, fetches paginated 24-hour logs, maps epoch seconds to `Date`, serializes structured fields, performs three `createMany` calls, updates history, and creates a notification. There is no database transaction across these steps, so partial category imports are possible.

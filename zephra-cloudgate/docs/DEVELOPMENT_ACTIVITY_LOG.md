@@ -183,3 +183,14 @@ This is an append-only operational record for meaningful repository work. It com
 - Implemented TUN-04 for exact hostnames on remotely managed tunnels. Published Apps now offers Edit and Delete with a fresh impact preview, optional removal of eligible CloudGate application records, and automatic reconciliation of retained apps.
 - Hostname edits preserve ingress order and settings. Renames replace DNS and verify Access at account and zone level. Origin-only edits retain DNS. Deletes preserve DNS and app links when a sibling path rule still uses the hostname. The service attempts to restore Cloudflare changes when reconciliation fails.
 - The production build, 38 regression tests, scoped lint, and a Chromium smoke test passed. Cloudflare mutation tests used mocked responses. Repository-wide lint still reports 13 existing errors.
+
+## 2026-11-30 — Preserve application names and logos during import
+
+- Updated APP-14 after Import All was found to overwrite saved application names and logos. Added separate ownership flags for each field. Verified routing and provider-managed display values still refresh, and a deliberately cleared logo stays cleared.
+- Validated initialization and Prisma migrations against disposable SQLite. Backed up and migrated the configured development database. Verified its integrity and confirmed that existing application IDs, names, and logos matched the pre-migration backup.
+- The production build and all 39 regression tests passed, including repeated imports with mocked Cloudflare responses. Repository-wide lint still reports 13 existing errors.
+
+## 2026-11-30 — Edit from the application list
+
+- Added APP-10's Edit action to each application card. It opens the shared prefilled editor and refreshes the list after saving. Card navigation, outbound links, and action buttons use separate controls.
+- Production build and scoped lint passed. A Chromium smoke test with mocked API responses verified keyboard and pointer editing, prefilled fields, save and refresh, cancellation, the delete dialog, and navigation to details. Repository-wide lint still reports 13 existing errors.

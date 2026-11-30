@@ -47,10 +47,11 @@ db.exec(`
 
 try {
   const hasLocalAdmin = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'LocalAdmin'").get();
-  const hasAccessAppId = db.pragma('table_info(Application)').some(column => column.name === 'accessAppId');
+  const applicationColumns = new Set(db.pragma('table_info(Application)').map(column => column.name));
   const pending = [
     [hasLocalAdmin, '20261129000000_separate_local_admin_and_directory'],
-    [hasAccessAppId, '20261130000000_separate_application_access_identity'],
+    [applicationColumns.has('accessAppId'), '20261130000000_separate_application_access_identity'],
+    [applicationColumns.has('nameManagedLocally') && applicationColumns.has('logoManagedLocally'), '20261130010000_preserve_application_presentation'],
   ].filter(([applied]) => !applied);
   if (pending.length) {
     if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_prisma_migrations'").get()) {

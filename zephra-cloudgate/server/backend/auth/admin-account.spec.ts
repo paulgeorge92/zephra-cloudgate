@@ -71,6 +71,23 @@ test('the Access identity migration preserves existing local IDs and backfills l
   }
 });
 
+test('the presentation migration preserves existing names and deliberately empty logos', () => {
+  const db = new Database(':memory:');
+  try {
+    const presentation = migrationNames.indexOf('20261130010000_preserve_application_presentation');
+    assert.ok(presentation > 0);
+    for (const migration of migrations.slice(0, presentation)) db.exec(migration);
+    db.exec(`INSERT INTO Application (id, name, destinationType, destinationUrl, exposureType, updatedAt)
+      VALUES ('legacy', 'Existing name', 'URI', 'http://internal', 'PUBLIC', CURRENT_TIMESTAMP)`);
+    db.exec(migrations[presentation]);
+    assert.deepEqual(db.prepare('SELECT name, logoUrl, nameManagedLocally, logoManagedLocally FROM Application').get(), {
+      name: 'Existing name', logoUrl: null, nameManagedLocally: 1, logoManagedLocally: 1,
+    });
+  } finally {
+    db.close();
+  }
+});
+
 test('admin credentials, session expiry, and Cloudflare identities work through the API', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'cloudgate-admin-test-'));
   const databasePath = join(dir, 'test.db');
@@ -302,6 +319,7 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
         result_info: { page, per_page: 1, total_count: all.length, total_pages: all.length, count: incompletePage ? 0 : 1 },
       });
       let failDns = false;
+      let otherOrigin = 'http://other.internal:8080';
       const getZones = importTest.mock.method(cloudflare, 'getZones', async (accountOnly: boolean) => {
         assert.equal(accountOnly, true);
         return reply([{ id: 'example-zone' }]);
@@ -313,7 +331,7 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
         assert.equal(id, 'wiki-tunnel');
         return reply({ config: { ingress: [
           ...hosts.map(hostname => ({ hostname, service: origin })),
-          { hostname: 'other.example.test', service: 'http://other.internal:8080' },
+          { hostname: 'other.example.test', service: otherOrigin },
           { hostname: 'path.example.test', path: '/api', service: origin },
           { hostname: 'unmatched.example.test', service: origin },
           { hostname: 'no-dns.example.test', service: origin },
@@ -367,6 +385,32 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
       assert.equal(protectedRows[0].id, row.id);
       assert.ok(protectedRows.every(app => app.exposureType === ApplicationExposureTypeEnum.PUBLIC_WITH_ACCESS));
       assert.deepEqual(protectedRows.map(app => JSON.parse(app.publicUrl!)), hosts.map(host => ['https://' + host]));
+
+      const other = await applications.findFirstOrThrow({ where: { destinationUrl: otherOrigin } });
+      const editUrl = '/applications/' + other.id;
+      const editedName = 'My custom application name';
+      assert.equal((await request('PUT', editUrl, { name: editedName }, token)).status, 200);
+      const providerLogo = 'https://assets.example.test/provider.png';
+      remote.push({ id: 'named-other', name: 'Cloudflare name', type: 'bookmark', domain: 'other.example.test', logo_url: providerLogo });
+      await cloudflare.importData();
+      const updated = await applications.findUniqueOrThrow({ where: { id: other.id } });
+      assert.deepEqual([updated.accessAppId, updated.name, updated.logoUrl], ['named-other', editedName, providerLogo]);
+      assert.equal(updated.nameManagedLocally, true);
+      assert.equal(updated.logoManagedLocally, false);
+
+      importTest.mock.method(cloudflare, 'updateAccessApp', async (id: string, data: CloudflareAccessApplication) => reply({ ...data, id }));
+      const customLogo = 'https://assets.example.test/custom.png';
+      assert.equal((await request('PUT', editUrl, { logoUrl: customLogo }, token)).status, 200);
+      otherOrigin = 'http://updated.internal:8081';
+      await cloudflare.importData();
+      const customized = await applications.findUniqueOrThrow({ where: { id: other.id } });
+      assert.deepEqual([customized.name, customized.logoUrl, customized.destinationUrl], [editedName, customLogo, otherOrigin]);
+
+      assert.equal((await request('PUT', editUrl, { logoUrl: '' }, token)).status, 200);
+      await cloudflare.importData();
+      const cleared = await applications.findUniqueOrThrow({ where: { id: other.id } });
+      assert.equal(cleared.logoUrl, null);
+      assert.equal(cleared.logoManagedLocally, true);
     });
   });
   assert.equal((await request('PATCH', '/auth/me', {})).status, 401);

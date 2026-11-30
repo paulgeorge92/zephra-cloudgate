@@ -24,7 +24,8 @@ function dnsRecord(id: string, name: string, content = 'tunnel-a.cfargotunnel.co
 
 function fixture() {
   const row = {
-    id: 'local-id', name: 'App', logoUrl: null, destinationType: 'URI', destinationUrl: 'http://origin:8080',
+    id: 'local-id', name: 'App', logoUrl: null, nameManagedLocally: true, logoManagedLocally: true,
+    destinationType: 'URI', destinationUrl: 'http://origin:8080',
     exposureType: Exposure.PUBLIC_WITH_ACCESS, accessAppId: 'existing-access', tunnelId: 'tunnel-a',
     publicUrl: JSON.stringify([oldHost]), dnsRecordId: 'original-dns', createdAt: changedAt, updatedAt: changedAt,
   } as Application;

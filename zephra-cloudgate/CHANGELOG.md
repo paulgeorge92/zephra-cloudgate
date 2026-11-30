@@ -6,6 +6,7 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Added
 
+- Open Edit Application directly from an application card and refresh the list after saving.
 - Edit or delete public hostnames from a remotely managed tunnel. Preview DNS changes and affected applications, and optionally delete CloudGate records that use only the selected hostname.
 - Import DNS-backed public tunnel hostnames with or without Cloudflare Access. Group hostnames by origin and use the matching Access app name or the origin as the application name.
 - Edit an existing application from its details page. Save changes to its origin, exposure, public hostnames, tunnel, or Access while keeping the CloudGate application ID.
@@ -19,6 +20,7 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Fixed
 
+- Preserve application names and logos edited in CloudGate during Cloudflare imports, including intentionally cleared logos.
 - Use shared dropdown controls in Edit Application and show the same protocol, IP address, and port fields as Add Application for IP origins.
 - Management APIs now require verified setup as well as local-admin authentication. The setup wizard remains available until verification completes.
 - Use the same SQLite database for development initialization and the running server when `DATABASE_URL` is set in `.env`.

@@ -52,10 +52,12 @@ Retain completed items and record validation or link to the relevant change befo
 - [ ] **APP-08** **Partial.** Support provider-compatible origin protocols and address formats, including IPv6 and private routes. The current form accepts URI/IP input and the health check supports HTTP and HTTPS.
 - [ ] **APP-09** **Partial.** Show origin reachability, external availability, and tunnel status separately. Distinguish unavailable, unsupported, protected, and failed checks. Restrict server-side probes to permitted destinations.
 - [x] **APP-10** Edit existing applications from the details page. The prefilled editor supports name, logo, origin, exposure, public hostnames, tunnel, and Cloudflare Access app or policy. Saving preserves the CloudGate ID, updates supported Access apps in place, and synchronizes verified app-owned DNS and ingress. Private WARP edits use existing routes (route provisioning is APP-05). Conflicting hostname takeover (APP-07) and app deletion (APP-11) are separate tasks.
+  - [x] Open the same editor directly from an application card and refresh the list after saving. Verified in Chromium with mocked API responses.
 - [ ] **APP-11** **Partial.** Unpublish and delete owned DNS, ingress, Access app, private routes where applicable, and dedicated custom policies. Delete a tunnel only when dedicated to the app and unused elsewhere. The current delete removes only the local record.
 - [ ] **APP-12** **Partial.** Roll back local and Cloudflare changes on intermediate failure. Creation has compensation code. Cover all resources, failed cleanup, and an actionable recovery state.
 - [ ] **APP-13** Email Cloudflare users when access to an app or service is granted, once SMTP delivery is configured.
 - [x] **APP-14** Discover published tunnel hostnames during Import All, including routes without Access. Group verified routes by configured origin. Use the matching Access app name when available, or the origin when it is missing. Preserve distinct Access app links and reuse existing CloudGate application IDs when routes and Access links reconcile.
+  - [x] Preserve CloudGate-edited application names and logos during repeated imports, including deliberately removed logos. Continue refreshing verified Cloudflare routing and provider-managed display values. [API and migration regression coverage](../server/backend/auth/admin-account.spec.ts).
 
 ## Tunnels zones and DNS
 

@@ -24,7 +24,7 @@ function row(id: string, hosts: string[], refs: string[]): Application {
   return {
     id, name: id, exposureType: Exposure.PUBLIC, destinationType: 'URI', destinationUrl: origin,
     publicUrl: JSON.stringify(hosts), dnsRecordId: JSON.stringify(refs), tunnelId: 'tunnel',
-    logoUrl: null, accessAppId: null, createdAt: new Date(0), updatedAt: new Date(0),
+    logoUrl: null, nameManagedLocally: true, logoManagedLocally: true, accessAppId: null, createdAt: new Date(0), updatedAt: new Date(0),
   };
 }
 

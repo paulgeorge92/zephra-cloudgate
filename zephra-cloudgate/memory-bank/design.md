@@ -47,7 +47,7 @@ Server branding is stored as a JSON `ServerProfile` and used by setup, login, an
 | `/users` | Paginated member/guest create, edit, delete | SQLite plus best-effort Cloudflare member sync |
 | `/tunnels` | List/create/delete tunnels, install guidance/token | Cloudflare |
 | `/tunnels/[id]` | Status, routes, ingress, token, rename | Cloudflare |
-| `/applications` | Local and published cards, app creation, live Access app and policy selection | SQLite and Cloudflare |
+| `/applications` | Local and published cards with direct editing, app creation, live Access app and policy selection | SQLite and Cloudflare |
 | `/applications/[id]` | App detail, public URLs, policy and tunnel details, prefilled editor with a URL field for URI origins and shared protocol, IP address, and port fields for IP origins, and confirmation for changes to existing publication or protection | SQLite and Cloudflare |
 | `/devices` | Device cards and recent-online calculation | Cloudflare |
 | `/firewall` | Gateway rule list grouped by network/DNS/HTTP | Cloudflare |

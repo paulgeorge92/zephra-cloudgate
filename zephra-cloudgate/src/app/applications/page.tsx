@@ -2,10 +2,12 @@
 
 import { useEffect, useState, Suspense } from 'react';
 import AppLayout from '@/components/layout/AppLayout';
-import { useRouter, useSearchParams } from 'next/navigation';
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import AddApplicationModal from '@/components/applications/AddApplicationModal';
+import EditApplicationModal from '@/components/applications/EditApplicationModal';
 import { getApplications, deleteApplication } from '@/lib/api';
-import { Plus, Globe, Lock, Server, ShieldCheck, ExternalLink, Trash2, Layers, AlertTriangle, RefreshCw } from 'lucide-react';
+import { Plus, Globe, Lock, Server, ShieldCheck, ExternalLink, Pencil, Trash2, Layers, AlertTriangle, RefreshCw } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
 import { Application, Tunnel } from '@shared/types';
 
@@ -21,12 +23,12 @@ function ApplicationsContent() {
   const [showModal, setShowModal] = useState(false);
   const [loading, setLoading] = useState(true);
   const searchParams = useSearchParams();
-  const router = useRouter();
   const initialTunnelId = searchParams.get('tunnelId') || undefined;
 
   // Modal state
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const [appToDelete, setAppToDelete] = useState<Application | null>(null);
+  const [appToEdit, setAppToEdit] = useState<Application | null>(null);
   const [deleting, setDeleting] = useState(false);
 
   const fetchApps = async () => {
@@ -103,18 +105,9 @@ function ApplicationsContent() {
             const cfg = exposureConfig[app.exposureType] || exposureConfig.PUBLIC;
             const Icon = cfg.icon;
             return (
-              <div
+              <article
                 key={app.id}
-                role="button"
-                tabIndex={0}
-                onClick={() => router.push(`/applications/${app.id}`)}
-                onKeyDown={(event) => {
-                  if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
-                    event.preventDefault();
-                    router.push(`/applications/${app.id}`);
-                  }
-                }}
-                className="glass-panel p-6 relative group cursor-pointer hover:border-[#f38020]/30 transition-all"
+                className="glass-panel relative p-6 transition-all hover:border-[#f38020]/30"
               >
                 <div className={`absolute top-3 right-3 flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-full border ${cfg.glow} ${cfg.color}`}>
                   <Icon className="w-3 h-3" /> {cfg.label}
@@ -129,12 +122,17 @@ function ApplicationsContent() {
                     </div>
                   )}
                   <div className="min-w-0">
-                    <h3 className="font-semibold text-white truncate">{app.name}</h3>
+                    <h3 className="font-semibold text-white truncate">
+                      <Link href={`/applications/${app.id}`}
+                        className="after:absolute after:inset-0 after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-[#f38020]">
+                        {app.name}
+                      </Link>
+                    </h3>
                     {!!app.publicUrl?.length && (
                       <div className="flex items-center gap-2 mt-0.5 text-xs text-slate-400">
                         <a href={/^https?:\/\//i.test(app.publicUrl[0]) ? app.publicUrl[0] : `https://${app.publicUrl[0]}`} target="_blank"
-                          rel="noopener noreferrer" onClick={event => event.stopPropagation()}
-                          className="flex min-w-0 items-center gap-1 hover:text-[#f38020] transition-colors">
+                          rel="noopener noreferrer"
+                          className="relative z-10 flex min-w-0 items-center gap-1 hover:text-[#f38020] transition-colors">
                           <span className="truncate">{app.publicUrl[0]}</span> <ExternalLink className="w-3 h-3 shrink-0" />
                         </a>
                         {app.publicUrl.length > 1 && <span className="shrink-0">+{app.publicUrl.length - 1} more</span>}
@@ -146,7 +144,7 @@ function ApplicationsContent() {
                 <div className="bg-black/20 rounded-lg px-3 py-2 mb-4">
                   {
                     /^https?:\/\//i.test(app.destinationUrl) ?
-                      <a href={app.destinationUrl} className="text-xs text-slate-400 hover:text-[#f38020] flex items-center gap-1 mt-0.5 transition-colors truncate">
+                      <a href={app.destinationUrl} className="relative z-10 flex items-center gap-1 mt-0.5 text-xs text-slate-400 hover:text-[#f38020] transition-colors truncate">
                         {app.destinationUrl}
                         <ExternalLink className="w-3 h-3 shrink-0" />
                       </a> :
@@ -162,16 +160,16 @@ function ApplicationsContent() {
                 )}
 
                 <div className="flex items-center justify-end gap-2 pt-3 border-t border-white/5">
-                  <button
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      handleDeleteClick(app);
-                    }}
-                    className="text-slate-500 hover:text-red-400 p-2 rounded-lg hover:bg-red-500/10 transition-all">
+                  <button type="button" aria-label={`Edit ${app.name}`} onClick={() => setAppToEdit(app)}
+                    className="relative z-10 flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-slate-300 transition-colors hover:bg-[#f38020]/10 hover:text-[#f38020]">
+                    <Pencil className="w-4 h-4" /> Edit
+                  </button>
+                  <button type="button" aria-label={`Delete ${app.name}`} onClick={() => handleDeleteClick(app)}
+                    className="relative z-10 text-slate-500 hover:text-red-400 p-2 rounded-lg hover:bg-red-500/10 transition-all">
                     <Trash2 className="w-4 h-4" />
                   </button>
                 </div>
-              </div>
+              </article>
             );
           })}
         </div>
@@ -182,6 +180,12 @@ function ApplicationsContent() {
           onClose={() => setShowModal(false)}
           onCreated={() => { setShowModal(false); fetchApps(); }}
           initialTunnelId={initialTunnelId || undefined}
+        />
+      )}
+
+      {appToEdit && (
+        <EditApplicationModal key={appToEdit.id} app={appToEdit} onClose={() => setAppToEdit(null)}
+          onSaved={() => { setAppToEdit(null); void fetchApps(); }}
         />
       )}
 

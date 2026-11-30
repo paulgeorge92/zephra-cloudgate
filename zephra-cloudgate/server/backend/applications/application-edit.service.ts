@@ -55,6 +55,8 @@ export class ApplicationEditService {
       const dnsRecordId = routing ? await this.applyDns(routing, current, undo, restoredDns) : current.dnsRecordId;
       const saved = await this.db.application.updateMany({ where, data: {
         name: state.name, logoUrl: state.logoUrl, destinationType: state.destinationType, destinationUrl: state.destinationUrl,
+        nameManagedLocally: current.nameManagedLocally || state.name !== current.name,
+        logoManagedLocally: current.logoManagedLocally || input.logoUrl !== undefined,
         exposureType: state.exposureType, accessAppId, dnsRecordId,
         tunnelId: state.tunnelChanged || state.exposureChanged ? state.tunnelId || null : current.tunnelId,
         publicUrl: state.publicRoutingChanged ? JSON.stringify(state.hosts) : current.publicUrl,
