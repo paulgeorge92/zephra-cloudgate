@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { CloudflareService } from '../cloudflare/cloudflare.service';
 import { Device } from '../shared/types';
-import { CloudflareDevice, CloudflareResponse, CloudflareResponseResultInfo } from '../cloudflare/cloudflare.types';
+import { CloudflareResponse, CloudflareResponseResultInfo } from '../cloudflare/cloudflare.types';
 
 @Injectable()
 export class DevicesService {
@@ -15,7 +15,7 @@ export class DevicesService {
       const mapped = cfDevices.map((cf):Device => ({
         id: cf.id,
         active_registrations: cf.active_registrations,
-        last_seen_at: cf.last_seen_at || new Date().toISOString(),
+        last_seen_at: cf.last_seen || new Date().toISOString(),
         name: cf.name,
         user: cf.user,
         client_version: cf.client_version,
@@ -37,7 +37,7 @@ export class DevicesService {
       };
     } catch (error) {
       console.error('Error in DevicesService.findAll:', error);
-      return { result: [], success: false, errors: [{ code: 500, message: error.message || 'An error occurred while fetching devices' }], messages: [] };
+      return { result: [], success: false, errors: [{ code: 500, message: ((error as unknown) as Error).message || 'An error occurred while fetching devices' }], messages: [] };
     }
   }
 

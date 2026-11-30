@@ -191,7 +191,7 @@ export interface CloudflareDevice {
   id: string;
   active_registrations: number;
   created_at: string;
-  last_seen_at: string;
+  last_seen: string;
   name: string;
   updated_at: string;
   client_version?: string;
