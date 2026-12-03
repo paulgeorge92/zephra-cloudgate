@@ -6,6 +6,7 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Added
 
+- Preview and delete an application’s verified Cloudflare resources and resume cleanup after a failure.
 - Edit reusable Cloudflare Access policies and manage ordered reusable or app-only policies from Add and Edit Application.
 - Configure Cloudflare Access Login Methods from Add and Edit Application, including Instant Auth for a single identity provider.
 - Deploy Private (WARP) applications with IPv4, IPv6, or private hostname routing and an optional Cloudflare Access policy.
@@ -24,6 +25,7 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Fixed
 
+- Apply pending SQLite migrations on startup for databases with Prisma migration history. Preserve existing rows and roll back the schema and migration history together on failure.
 - Require an explicit reusable Access policy for Protected application deployment. Review all hostnames in the wizard and verify Cloudflare Access before publishing tunnel ingress or DNS.
 - Deleting a tunnel hostname previews its Cloudflare Access changes, deletes Access apps serving only that hostname, and removes it from Access apps with other destinations.
 - Reject public hostnames and origin host and port combinations assigned to another application when adding or editing an application. The error names the application using the value.

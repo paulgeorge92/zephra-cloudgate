@@ -32,6 +32,7 @@
 
 ## Feature intake
 
+- Before starting a different approved feature, commit the completed previous feature if it has uncommitted changes. Keep follow-up fixes with the current feature.
 - When asked to implement an existing backlog item, explain the proposed implementation and wait for explicit approval before making changes. For partially implemented features, list the existing functionality and the remaining work alongside the plan.
 - Before implementing requested functionality, check [the feature backlog](memory-bank/feature-backlog.md). Match the request by task ID or scope.
 - If an item already covers the work, use its existing ID. Update that item before implementation if the request expands or clarifies its scope.

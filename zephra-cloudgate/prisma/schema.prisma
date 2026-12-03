@@ -43,6 +43,8 @@ model Application {
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
   dnsRecordId        String?  // Cloudflare DNS Record UUID (stored as plain string)
+  managedResources   String?
+  deletionProgress   String?
 }
 
 model UnpublishedTunnelHostname {

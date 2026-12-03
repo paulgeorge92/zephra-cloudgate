@@ -6,6 +6,7 @@ This is the durable feature/change ledger requested for the memory bank. Dates r
 
 ### Fixed
 
+- Start development and packaged installations with pending SQLite migrations by upgrading Prisma-managed databases in place (`OPS-02`, `APP-11`).
 - Require a verified reusable policy for Protected app publication, show all hostnames in the final review, and confirm Access before publishing across zones (`APP-04`).
 - Propagate tunnel hostname deletion to account- and zone-scoped Cloudflare Access apps and show the changes in the deletion preview (`TUN-04`).
 - Prevent Add and Edit Application from assigning a public hostname or origin host and port already used by another CloudGate application (`APP-07`).
@@ -23,6 +24,7 @@ This is the durable feature/change ledger requested for the memory bank. Dates r
 
 ### Added
 
+- Preview and resume application cleanup for verified Cloudflare resources while preserving shared and externally managed resources (`APP-11`).
 - Edit reusable Access policies in place and manage ordered reusable or app-only attachments (`POL-03`).
 - Configure account identity providers and Instant Auth for supported Cloudflare Access apps from Add and Edit (`APP-15`).
 - Publish or edit WARP applications with effective private route checks, route creation, and optional Access policy protection (`APP-05`).

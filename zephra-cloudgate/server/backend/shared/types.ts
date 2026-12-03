@@ -104,12 +104,32 @@ export interface HealthStatus {
 }
 
 export interface Application extends CreateApplicationData {
+  deletionPending?: boolean;
   sharedPublicHostnames?: string[];
   id: string;
   createdAt: string;
   updatedAt: string;
   health: HealthStatus;
   tunnelIds?: string[];
+}
+
+export interface ApplicationCleanupItem {
+  kind: 'dns' | 'ingress' | 'access' | 'policy' | 'private-ip' | 'private-hostname' | 'tunnel';
+  id: string;
+  name: string;
+  reason?: string;
+}
+
+export interface ApplicationDeletionPreview {
+  confirmation: string;
+  remove: ApplicationCleanupItem[];
+  keep: ApplicationCleanupItem[];
+  completed: ApplicationCleanupItem[];
+}
+
+export interface ConfirmApplicationDeletion {
+  confirmation: string;
+  deleteDedicatedTunnel?: boolean;
 }
 
 export interface ApplicationPolicy {

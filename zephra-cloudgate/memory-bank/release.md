@@ -67,20 +67,13 @@ For database changes, create a disposable SQLite database, apply committed migra
 
 ## 5. Database release requirement
 
-The current Prisma schema includes `Notification`, which has no committed migration. `db:init` provisions the core application and identity tables. It omits traffic log, job history, and notification tables.
+The current Prisma schema includes `Notification`, which has no committed migration. For databases without Prisma history, `db:init` provisions the core application and identity tables. This legacy path omits traffic log, job history, and notification tables.
 
-For the admin identity upgrade, stop the app and back up SQLite first. Use `prisma migrate deploy` on a Prisma-managed database, or `npm run db:init` on a legacy database without Prisma migration history. The identity migration preserves the admin ID and password hash and moves linked Cloudflare membership into the directory. Conflicting legacy identities abort the migration so they can be reconciled before retrying. Sign in after upgrade because previous JWTs lack the new session version.
+Development, portable, and Docker startup run the SQLite initializer against their configured database. For a standalone upgrade, set `DATABASE_URL` to the deployed database before running `npm run db:init`. On Windows a file URL such as `file:C:/path/to/data/data.db` makes the target explicit.
 
-If `npm run dev` reports that the database is managed by Prisma, run `npx prisma migrate deploy` from the app directory with the same `DATABASE_URL` the app uses, then restart. On Windows, a file URL such as `file:C:/path/to/data/data.db` makes the target explicit.
+For a Prisma-managed database, package the entire `prisma/migrations` directory. The initializer validates the existing migration history and applies pending SQL in order. SQLite rolls back the schema, data, and history changes together if an upgrade fails. Unfinished migrations and history mismatches stop startup and must be reconciled before retrying.
 
-The application identity upgrade adds `accessAppId` and preserves existing application URLs. Apply the committed migration with `prisma migrate deploy` on Prisma-managed databases. The standalone initializer applies it for legacy databases without migration history.
-
-A correct release workflow should be one of:
-
-- Preferred: package Prisma migrations and run `prisma migrate deploy` against the configured SQLite database before application start.
-- Alternative: make `scripts/init-sqlite.js` a tested migration runner that produces exactly the current Prisma schema.
-
-Whichever path is selected must be used by local first-run, portable bundles, Docker, and upgrade documentation.
+For the admin identity upgrade, stop the app and back up SQLite first. The migration preserves the admin ID and password hash and moves linked Cloudflare membership into the directory. Conflicting legacy identities abort the migration so they can be reconciled before retrying. Sign in after the upgrade because earlier JWTs lack the session version. The application identity and cleanup migrations add metadata columns and preserve existing applications and their URLs.
 
 ## 6. Portable release bundle
 

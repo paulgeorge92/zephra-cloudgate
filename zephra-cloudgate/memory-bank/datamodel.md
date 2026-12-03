@@ -142,6 +142,8 @@ Application import uses matching DNS CNAMEs and exact public ingress rules in re
 
 WARP application records store the configured origin and tunnel and can optionally store a Cloudflare Access application ID. Cloudflare owns private route IDs and routing. Import retains route-only records and preserves the configured origin and tunnel on reconciled WARP records.
 
+`Application.managedResources` records Cloudflare Access app and private route IDs created by CloudGate. Older records start without inferred Access or private route ownership. Public DNS ownership is verified using the stored record ID and matching CloudGate application comment. `Application.deletionProgress` records completed cleanup and unpublished hostname candidates until the application row is deleted in the final transaction.
+
 ### Scheduled log import
 
 The cron creates history, fetches paginated 24-hour logs, maps epoch seconds to `Date`, serializes structured fields, performs three `createMany` calls, updates history, and creates a notification. There is no database transaction across these steps, so partial category imports are possible.

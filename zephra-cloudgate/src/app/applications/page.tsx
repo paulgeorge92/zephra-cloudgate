@@ -6,9 +6,9 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import AddApplicationModal from '@/components/applications/AddApplicationModal';
 import EditApplicationModal from '@/components/applications/EditApplicationModal';
-import { getApplications, deleteApplication } from '@/lib/api';
-import { Plus, Globe, Lock, Server, ShieldCheck, ExternalLink, Pencil, Trash2, Layers, AlertTriangle, RefreshCw } from 'lucide-react';
-import { Modal } from '@/components/ui/Modal';
+import { getApplications } from '@/lib/api';
+import { Plus, Globe, Lock, Server, ShieldCheck, ExternalLink, Pencil, Trash2, Layers } from 'lucide-react';
+import DeleteApplicationModal from '@/components/applications/DeleteApplicationModal';
 import { Application, Tunnel } from '@shared/types';
 
 const exposureConfig: Record<string, { label: string; color: string; icon: any; glow: string }> = {
@@ -26,10 +26,8 @@ function ApplicationsContent() {
   const initialTunnelId = searchParams.get('tunnelId') || undefined;
 
   // Modal state
-  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const [appToDelete, setAppToDelete] = useState<Application | null>(null);
   const [appToEdit, setAppToEdit] = useState<Application | null>(null);
-  const [deleting, setDeleting] = useState(false);
 
   const fetchApps = async () => {
     setLoading(true);
@@ -53,26 +51,6 @@ function ApplicationsContent() {
     }
   }, [searchParams]);
 
-
-  const handleDeleteClick = (app: Application) => {
-    setAppToDelete(app);
-    setDeleteModalOpen(true);
-  };
-
-  const confirmDelete = async () => {
-    if (!appToDelete) return;
-    setDeleting(true);
-    try {
-      await deleteApplication(appToDelete.id);
-      setDeleteModalOpen(false);
-      setAppToDelete(null);
-      fetchApps();
-    } catch (e) {
-      console.error('Failed to delete application', e);
-    } finally {
-      setDeleting(false);
-    }
-  };
 
   return (
     <>
@@ -126,6 +104,7 @@ function ApplicationsContent() {
                       <Link href={`/applications/${app.id}`}
                         className="after:absolute after:inset-0 after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-[#f38020]">
                         {app.name}
+                        {app.deletionPending && <span className="ml-2 text-xs text-amber-300">Cleanup pending</span>}
                       </Link>
                     </h3>
                     {!!app.publicUrl?.length && (
@@ -160,11 +139,11 @@ function ApplicationsContent() {
                 )}
 
                 <div className="flex items-center justify-end gap-2 pt-3 border-t border-white/5">
-                  <button type="button" aria-label={`Edit ${app.name}`} onClick={() => setAppToEdit(app)}
+                  <button type="button" disabled={app.deletionPending} aria-label={`Edit ${app.name}`} onClick={() => setAppToEdit(app)}
                     className="relative z-10 flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-slate-300 transition-colors hover:bg-[#f38020]/10 hover:text-[#f38020]">
                     <Pencil className="w-4 h-4" /> Edit
                   </button>
-                  <button type="button" aria-label={`Delete ${app.name}`} onClick={() => handleDeleteClick(app)}
+                  <button type="button" aria-label={`Delete ${app.name}`} onClick={() => setAppToDelete(app)}
                     className="relative z-10 text-slate-500 hover:text-red-400 p-2 rounded-lg hover:bg-red-500/10 transition-all">
                     <Trash2 className="w-4 h-4" />
                   </button>
@@ -189,32 +168,9 @@ function ApplicationsContent() {
         />
       )}
 
-      {/* Delete Confirmation Modal */}
-      <Modal
-        isOpen={deleteModalOpen}
-        onClose={() => !deleting && setDeleteModalOpen(false)}
-        title="Delete Application"
-        maxWidth="sm"
-        footer={(
-          <div className="flex gap-3 justify-end">
-            <button onClick={() => setDeleteModalOpen(false)} disabled={deleting} className="btn-ghost">Cancel</button>
-            <button onClick={confirmDelete} disabled={deleting} className="px-6 py-2.5 rounded-lg bg-red-500 hover:bg-red-600 text-white font-semibold flex items-center gap-2 transition-all shadow-[0_4px_14px_rgba(239,68,68,0.35)]">
-              {deleting ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
-              Delete
-            </button>
-          </div>
-        )}
-      >
-        <div className="flex flex-col items-center text-center space-y-4">
-          <div className="w-16 h-16 rounded-full bg-red-500/10 border border-red-500/20 flex items-center justify-center">
-            <AlertTriangle className="w-8 h-8 text-red-500" />
-          </div>
-          <div>
-            <p className="text-white font-semibold text-lg">Are you sure?</p>
-            <p className="text-slate-400 text-sm mt-1">Delete <span className="text-white font-medium">&quot;{appToDelete?.name}&quot;</span> from CloudGate? Any linked Cloudflare resources will remain in Cloudflare.</p>
-          </div>
-        </div>
-      </Modal>
+      {appToDelete && <DeleteApplicationModal key={appToDelete.id} app={appToDelete}
+        onClose={() => { setAppToDelete(null); void fetchApps(); }}
+        onDeleted={() => { setAppToDelete(null); void fetchApps(); }} />}
     </>
   );
 }

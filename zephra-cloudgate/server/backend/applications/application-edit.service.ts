@@ -9,6 +9,7 @@ import { ApplicationExposureTypeEnum as Exposure, type CreateApplicationData, ty
 import { getPrivateAccessDestination, parseStoredList, validateLocalDestination } from './application-fields';
 import { assertApplicationAssignmentsAvailable, newApplicationAssignments } from './application-assignments';
 import { findWarpRoute, matchesWarpDestination, provisionWarpRoute, verifyWarpTunnel, warpAccessDestination, warpOrigin } from './application-private-routing';
+import { rememberResources, type ManagedApplicationResource } from './application-resources';
 import { loginMethodsPayload, supportsLoginMethods } from './application-login-methods';
 import { policyJson, policyWriteList, preparePolicySet, readApplicationPolicySettings, requireReusablePolicy } from './application-policy-set';
 
@@ -30,6 +31,7 @@ export class ApplicationEditService {
     return this.withApplicationChange(async () => {
       const current = await this.db.application.findUnique({ where: { id } });
       if (!current) throw new NotFoundException('Application not found.');
+      if (current.deletionProgress) throw new ConflictException('Finish the pending application deletion before editing this app.');
       if (input.expectedUpdatedAt !== undefined && input.expectedUpdatedAt !== current.updatedAt.toISOString()) {
         throw new ConflictException('This application changed. Reload its settings before saving.');
       }
@@ -42,6 +44,7 @@ export class ApplicationEditService {
     const draft: StoredApplication = {
       id: randomUUID(), name: '', logoUrl: null, nameManagedLocally: true, logoManagedLocally: true,
       publicUrl: null, dnsRecordId: null, sharedPublicHostnames: null, accessAppId: null, tunnelId: null,
+      managedResources: null, deletionProgress: null,
       destinationUrl: '', destinationType: 'URI', exposureType: Exposure.LOCAL, createdAt: now, updatedAt: now,
     };
     return this.withApplicationChange(() => this.save(draft, input, true));
@@ -119,6 +122,8 @@ export class ApplicationEditService {
       // Retire old routes before moving Access coverage. Install new routes only after Access is ready.
       if (routing) await this.applyIngress(routing, undo, 'retire');
       const accessAppId = await this.applyAccess(access, (creating && protectedApp) || warp ? undoAfterRouting : undo);
+      const createdResources: ManagedApplicationResource[] = [];
+      if (accessAppId && !access.id) createdResources.push({ kind: 'access', id: accessAppId });
       if (protection) await this.confirmProtection(accessAppId, protection);
       if (warpAccess?.verify && accessAppId) {
         const live = await call('verify the private Access destination', () => this.cloudflare.getAccessApp(accessAppId));
@@ -128,7 +133,10 @@ export class ApplicationEditService {
           throw new BadGatewayException('Cloudflare did not confirm the required policy and private destination for WARP.');
         }
       }
-      if (warpRouteChanged && warpTarget) await provisionWarpRoute(this.cloudflare, warpTarget, state.tunnelId, undo);
+      if (warpRouteChanged && warpTarget) {
+        const route = await provisionWarpRoute(this.cloudflare, warpTarget, state.tunnelId, undo);
+        if (route) createdResources.push(route);
+      }
       if (routing) await this.applyIngress(routing, undo, 'publish');
       const dnsRecordId = routing ? await this.applyDns(routing, current, undo, restoredDns) : current.dnsRecordId;
       if (routing?.newTunnel && [...routing.next.values()].some(host => host.reused || routing.retainedHosts.has(host.hostname))) {
@@ -148,6 +156,7 @@ export class ApplicationEditService {
         tunnelId: state.tunnelChanged || state.exposureChanged ? state.tunnelId || null : current.tunnelId,
         publicUrl: state.publicRoutingChanged ? JSON.stringify(state.hosts) : current.publicUrl,
         sharedPublicHostnames: routing ? (borrowed.size ? JSON.stringify([...borrowed]) : null) : current.sharedPublicHostnames,
+        managedResources: rememberResources(current.managedResources, createdResources),
       };
       return await this.db.$transaction(async db => {
         await assertApplicationAssignmentsAvailable(db, assignments, previous?.id);

@@ -425,6 +425,21 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
       assert.equal(cleared.logoManagedLocally, true);
     });
   });
+  await t.test('requires a current application deletion preview and removes a Local record', async () => {
+    const local = requireResult(await request<Application>('POST', '/applications', {
+      name: 'Local cleanup fixture', destinationUrl: 'tcp://localhost:6681', destinationType: 'URI',
+      exposureType: ApplicationExposureTypeEnum.LOCAL,
+    }, token));
+    const url = '/applications/' + local.id;
+    assert.equal((await request('GET', url + '/deletion-preview')).status, 401);
+    assert.equal((await request('DELETE', url, undefined, token)).status, 400);
+    const preview = requireResult(await request<{ confirmation: string; remove: unknown[] }>('GET', url + '/deletion-preview', undefined, token));
+    assert.deepEqual(preview.remove, []);
+    assert.equal((await request('DELETE', url, { confirmation: 'stale' }, token)).status, 409);
+    assert.equal((await request('DELETE', url, { confirmation: preview.confirmation }, token)).status, 200);
+    assert.equal((await request('GET', url + '/deletion-preview', undefined, token)).status, 404);
+  });
+
   await t.test('edits a reusable Access policy in place without dropping provider-only fields or app associations', async policyTest => {
     const cloudflare = app.get(CloudflareService);
     const reply = <T,>(result: T): CloudflareResponse<T> => ({ success: true, result: structuredClone(result), errors: [], messages: [] });

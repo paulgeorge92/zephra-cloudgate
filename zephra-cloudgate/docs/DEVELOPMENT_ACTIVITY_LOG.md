@@ -261,3 +261,14 @@ This is an append-only operational record for meaningful repository work. It com
 
 - Completed POL-03 after approval. Reusable policy edits preserve provider settings and show linked applications. Add and Edit stage ordered reusable or app-only policies and require confirmation before replacing one type with the other.
 - The production build, 88 regression tests, and Chromium checks passed with mocked Cloudflare and browser APIs. Repository-wide lint reports 13 existing errors.
+
+## 2026-12-03 — Preview and resume application cleanup
+
+- Began APP-11 after approval. POL-03 was already committed as `04222af`. Recorded the requirement to commit completed feature work before starting a different feature.
+- Added live deletion previews, verified Cloudflare resource ownership, and resumable SQLite cleanup progress. Preserve shared resources and Access protection for reachable destinations. Dedicated tunnel deletion requires an explicit choice and live connector, route, ingress, and DNS checks.
+- The production build, 96 regression tests, Chromium checks with mocked APIs, Prisma schema validation, and `npm run db:init` on a fresh SQLite database passed. Scoped lint reported no errors. Repository-wide lint reports 13 existing errors. The separate Windows Prisma `migrate deploy` command returned a generic schema-engine error on disposable databases.
+
+## 2026-12-03 — Upgrade existing SQLite databases at startup
+
+- Fixed the APP-11 startup failure under OPS-02. Startup applies committed migrations to Prisma-managed databases in place and commits schema changes and migration history together. A read-only check confirmed the configured database had only the two-column APP-11 migration pending.
+- The production build, 99 regression tests, and two successive initializations of a fresh disposable database passed. The upgrade tests verified record preservation, concurrent startup, and rollback after a failed migration. Scoped lint passed. Repository-wide lint reports 10 remaining errors outside the changed scripts.

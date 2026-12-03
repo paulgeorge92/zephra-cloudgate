@@ -9,6 +9,7 @@ import { getPrivateAccessDestination, parseStoredList, validateLocalDestination 
 import { ApplicationEditService, type AccessPlan } from './application-edit.service';
 import { readLoginMethods } from './application-login-methods';
 import { readApplicationPolicySettings } from './application-policy-set';
+import { rememberResources } from './application-resources';
 import { assertApplicationAssignmentsAvailable, newApplicationAssignments } from './application-assignments';
 
 @Injectable()
@@ -228,6 +229,7 @@ export class ApplicationsService {
         return db.application.create({ data: {
           name, logoUrl: logoUrl || null, destinationUrl, destinationType: data.destinationType,
           exposureType: ApplicationExposureTypeEnum.LOCAL, accessAppId,
+          managedResources: rememberResources(null, accessAppId && !existingAccessId ? [{ kind: 'access', id: accessAppId }] : []),
         } });
       });
     } catch (error) {

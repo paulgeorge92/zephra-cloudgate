@@ -1,10 +1,11 @@
-import { Controller, Get, Post, Put, Delete, Param, Body } from '@nestjs/common';
+import { Controller, Get, Post, Put, Delete, Param, Body, Query } from '@nestjs/common';
 import { ApplicationsService } from './applications.service';
-import { Application, ApplicationAccessOption, ApplicationPolicyOption, CreateApplicationData, RequestResponse, UpdateApplicationData } from '../shared/types';
+import { Application, ApplicationAccessOption, ApplicationDeletionPreview, ApplicationPolicyOption, ConfirmApplicationDeletion, CreateApplicationData, RequestResponse, UpdateApplicationData } from '../shared/types';
+import { ApplicationDeleteService } from './application-delete.service';
 
 @Controller('applications')
 export class ApplicationsController {
-  constructor(private applications: ApplicationsService) {}
+  constructor(private applications: ApplicationsService, private deletion: ApplicationDeleteService) {}
 
   @Get()
   async findAll(): Promise<RequestResponse<Application[]>> {
@@ -67,8 +68,13 @@ export class ApplicationsController {
   }
 
   @Delete(':id')
-  async delete(@Param('id') id: string): Promise<RequestResponse<{ id: string }>> {
-    const result = await this.applications.delete(id);
+  async delete(@Param('id') id: string, @Body() input: ConfirmApplicationDeletion): Promise<RequestResponse<{ id: string }>> {
+    const result = await this.deletion.delete(id, input);
     return { success: true, result: result };
+  }
+
+  @Get(':id/deletion-preview')
+  async deletionPreview(@Param('id') id: string, @Query('deleteDedicatedTunnel') dedicated?: string): Promise<RequestResponse<ApplicationDeletionPreview>> {
+    return { success: true, result: await this.deletion.preview(id, dedicated === 'true') };
   }
 }

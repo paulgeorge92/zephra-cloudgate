@@ -60,7 +60,8 @@ Retain completed items and record validation or link to the relevant change befo
 - [x] **APP-10** Edit existing applications from the details page. The prefilled editor supports name, logo, origin, exposure, public hostnames, tunnel, and Cloudflare Access app or policy. Saving preserves the CloudGate ID, updates supported Access apps in place, and synchronizes verified app-owned DNS and ingress. Private WARP edits check or provision routes under APP-05. Conflicting hostname takeover (APP-07) and app deletion (APP-11) are separate tasks.
   - [x] Use the same subdomain fields and Cloudflare zone dropdowns in Add and Edit Application. Verified in Chromium with mocked API responses.
   - [x] Open the same editor directly from an application card and refresh the list after saving. Verified in Chromium with mocked API responses.
-- [ ] **APP-11** **Partial.** Unpublish and delete owned DNS, ingress, Access app, private routes where applicable, and dedicated custom policies. Delete a tunnel only when dedicated to the app and unused elsewhere. The current delete removes only the local record.
+- [x] **APP-11** Preview and delete verified app-owned DNS, ingress, private routes, Access apps, and their app-only policies. Preserve shared or unverified resources and protect reachable destinations. Delete a tunnel only after explicit dedication and live dependency checks.
+  - [x] Require a current confirmation, record cleanup progress, and delete the local record last. [Cleanup regression coverage](../server/backend/applications/application-delete.spec.ts) and [authenticated API coverage](../server/backend/auth/admin-account.spec.ts).
 - [ ] **APP-12** **Partial.** Roll back local and Cloudflare changes on intermediate failure. Creation has compensation code. Cover all resources, failed cleanup, and an actionable recovery state.
 - [ ] **APP-13** Email Cloudflare users when access to an app or service is granted, once SMTP delivery is configured.
 - [x] **APP-14** Discover published tunnel hostnames during Import All, including routes without Access. Group verified routes by configured origin. Use the matching Access app name when available, or the origin when it is missing. Preserve distinct Access app links and reuse existing CloudGate application IDs when routes and Access links reconcile.
@@ -160,6 +161,7 @@ Retain completed items and record validation or link to the relevant change befo
 
 - [x] **OPS-01** Serve Next.js and the internal Nest API through a single port, backed by SQLite and local upload storage.
 - [x] **OPS-02** Provide development, lint, production build, startup, portable bundle generation, Dockerfile, and Compose tooling.
+  - [x] Apply committed SQLite migrations in place at startup for databases with Prisma migration history. Preserve existing records and roll back schema and history together on failure. [SQLite upgrade regression coverage](../scripts/dev-watch.spec.js).
   - [x] Keep Node watch dependency messages out of Next.js workers while retaining development reloads. [Launcher regression coverage](../scripts/dev-watch.spec.js).
 - [ ] **OPS-03** **Partial.** Align clean initialization, committed migrations, and upgrade paths, including Notification. Test empty databases and existing installations.
 - [ ] **OPS-04** **Partial.** Protect Cloudflare and SMTP secrets. Encryption at rest exists. Remove decrypted secrets from browser responses, require secure deployment keys, and keep credentials out of diagnostics and artifacts.

@@ -41,8 +41,8 @@
 ## 5. Database changes
 
 - Change `prisma/schema.prisma` and add a committed migration together for every persistent change.
-- Validate migrations against a fresh disposable SQLite database and, for upgrades, a realistic prior-schema copy.
-- Keep the chosen first-run path aligned. Today `scripts/init-sqlite.js` is incomplete; do not add more schema only to Prisma and deepen the drift.
+- Validate migrations against a fresh disposable SQLite database and a prior-schema fixture with existing records. Verify the upgrade preserves records and that a failed upgrade leaves the schema and migration history intact.
+- Keep the legacy startup path in `scripts/init-sqlite.js` aligned with committed migrations. Prisma-managed databases apply pending migrations at startup using their migration history.
 - Prefer Prisma CRUD and `$transaction`. Use raw/unsafe SQL only with a documented need and strict identifier/value handling.
 - Do not add implicit array-in-string conventions. Model scalar versus collection data consistently.
 - Add indexes/unique constraints intentionally for lookup, reconciliation, and idempotency keys.
@@ -101,6 +101,8 @@ Minimum handoff checks:
 When adding a test framework, separate service unit tests, controller/API integration tests with disposable SQLite, and browser E2E tests. Prioritize auth/setup, application sagas, secret encryption, Cloudflare request composition, log idempotency, and database reset.
 
 ## 11. Documentation and change tracking
+
+- Before starting a different approved feature, commit the completed previous feature if it has uncommitted changes. Keep follow-up fixes with the current feature.
 
 - Check the [feature backlog](feature-backlog.md) before implementing requested functionality. Match by task ID or scope, and update the existing item if the request changes its scope. Add an unchecked item with a stable ID when no item covers the request.
 - For a request to implement a backlog feature, explain the proposed implementation and wait for explicit approval before changing code or backlog status. For a partial feature, list the functionality that already exists and the pending functionality alongside the plan. Once approved, record the scope and start implementation. Follow backlog-only instructions and clarify material ambiguity before implementation. Update the item after verification and record evidence for completed work.

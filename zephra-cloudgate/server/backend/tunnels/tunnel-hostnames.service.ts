@@ -100,6 +100,9 @@ export class TunnelHostnamesService {
     const after: TunnelConfig = { ...before.config, ingress: nextIngress };
     const rows = await this.prisma.application.findMany({ orderBy: { id: 'asc' } });
     const apps = affectedApplications(rows, hostname);
+    if (apps.some(({ row }) => row.deletionProgress)) {
+      throw new ConflictException('Finish the pending application deletion before changing this hostname.');
+    }
     const newHostname = renamed ? replacement?.hostname : undefined;
     const dns: DnsPlan = removesHostname ? await this.planDns(id, hostname, newHostname) : {};
     if (newHostname) {

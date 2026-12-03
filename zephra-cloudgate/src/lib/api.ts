@@ -1,4 +1,5 @@
 import axios from 'axios';
+import type { ApplicationDeletionPreview, ConfirmApplicationDeletion } from '@shared/types';
 import type { AccessPolicy, AccessPolicyDefinition, ApplicationPolicySettings } from '@shared/types';
 import type { ApplicationIdentityProvider, ApplicationLoginMethods } from '@shared/types';
 import type { ConfirmTunnelHostnameChange, TunnelHostnameChange, TunnelHostnamePreview } from '@shared/types';
@@ -104,7 +105,10 @@ export const getAccessApplicationLoginMethods = (id: string) =>
   api.get<RequestResponse<ApplicationLoginMethods | null>>(`/api/v1/applications/access-options/${encodeURIComponent(id)}/login-methods`);
 export const createApplication = (data: CreateApplicationData) => api.post<RequestResponse<Application>>('/api/v1/applications', data);
 export const updateApplication = (id: string, data: UpdateApplicationData) => api.put<RequestResponse<Application>>(`/api/v1/applications/${id}`, data);
-export const deleteApplication = (id: string) => api.delete<void>(`/api/v1/applications/${id}`);
+export const previewApplicationDeletion = (id: string, deleteDedicatedTunnel: boolean) =>
+  api.get<RequestResponse<ApplicationDeletionPreview>>(`/api/v1/applications/${encodeURIComponent(id)}/deletion-preview`, { params: { deleteDedicatedTunnel } });
+export const deleteApplication = (id: string, data: ConfirmApplicationDeletion) =>
+  api.delete<RequestResponse<{ id: string }>>(`/api/v1/applications/${encodeURIComponent(id)}`, { data });
 //#endregion
 
 //#region Tunnel API requests

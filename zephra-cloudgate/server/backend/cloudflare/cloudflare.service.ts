@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-unsafe-function-type */
-import { BadGatewayException, Injectable } from '@nestjs/common';
+import { BadGatewayException, ConflictException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
 import { decrypt } from '../utils/crypto.util';
 import { normalizeEmail, requireEmail } from '../users/identity.util';
@@ -363,6 +363,13 @@ export class CloudflareService {
     return this.apiRequest<CloudflareNetworkRoute[]>('GET', `/accounts/${accountId}/teamnet/routes`);
   }
 
+  async getAllPrivateNetworks(): Promise<CloudflareNetworkRoute[]> {
+    const client = await this.getClient();
+    return this.getAllRecords((page, per_page) => this.apiRequest<CloudflareNetworkRoute[]>(
+      'GET', `/accounts/${client.accountId}/teamnet/routes`, undefined, { page, per_page, is_deleted: false }, client,
+    ), 'private IP route');
+  }
+
   async getPrivateNetworkByIp(ip: string): Promise<CloudflareNetworkRoute | null> {
     const client = await this.getClient();
     try {
@@ -463,6 +470,10 @@ export class CloudflareService {
       params.name = name;
     }
     return this.apiRequest<CloudflareDNSRecord[]>('GET', `/zones/${zoneId}/dns_records`, null, params);
+  }
+
+  async getAllDnsRecords(zoneId: string): Promise<CloudflareDNSRecord[]> {
+    return this.getAllRecords((page, size) => this.getDnsRecords(zoneId, undefined, page, size), 'DNS record');
   }
 
   async createDnsRecord(zoneId: string, data: any): Promise<CloudflareResponse<CloudflareDNSRecord>> {
@@ -993,6 +1004,7 @@ export class CloudflareService {
       const accessIds = new Set(accessApps.map(app => app.id));
       const applications = await this.prisma.$transaction(async db => {
         const existing = await db.application.findMany({ orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] });
+        if (existing.some(row => row.deletionProgress)) throw new ConflictException('Finish the pending application deletion before importing applications.');
         const reservedAccessIds = new Set(existing.flatMap(row =>
           row.exposureType === ApplicationExposureTypeEnum.LOCAL && row.accessAppId ? [row.accessAppId] : [],
         ));

@@ -4,6 +4,8 @@ import type { CloudflareService } from '../cloudflare/cloudflare.service';
 import type { CloudflareAppPrivateDestination } from '../cloudflare/cloudflare.types';
 import { validateLocalDestination } from './application-fields';
 
+import type { ManagedApplicationResource } from './application-resources';
+
 const defaultPorts: Record<string, string> = {
   'http:': '80', 'https:': '443', 'ws:': '80', 'wss:': '443', 'ssh:': '22', 'rdp:': '3389', 'smb:': '445', 'ftp:': '21',
 };
@@ -74,7 +76,7 @@ function routeSpecificity(hostname: string) {
   return hostname.startsWith('*.') ? hostname.length : Number.MAX_SAFE_INTEGER;
 }
 
-export async function provisionWarpRoute(cloudflare: CloudflareService, target: WarpOrigin, tunnelId: string, undo: (() => Promise<unknown>)[]) {
+export async function provisionWarpRoute(cloudflare: CloudflareService, target: WarpOrigin, tunnelId: string, undo: (() => Promise<unknown>)[]): Promise<ManagedApplicationResource | undefined> {
   if (await findWarpRoute(cloudflare, target, tunnelId)) return;
   const { cidr, host } = target;
   const response = await (cidr ? cloudflare.createPrivateNetwork(cidr, tunnelId) : cloudflare.createPrivateHostnameRoute(host, tunnelId))
@@ -95,6 +97,7 @@ export async function provisionWarpRoute(cloudflare: CloudflareService, target: 
   if (!exact || route.tunnel_id !== tunnelId || (await findWarpRoute(cloudflare, target, tunnelId))?.id !== route.id) {
     throw new BadGatewayException('Cloudflare did not confirm that the new WARP route reaches the selected tunnel.');
   }
+  return { kind: cidr ? 'ip' : 'hostname', id: route.id, target: cidr ?? host, tunnelId };
 }
 
 export async function warpAccessDestination(cloudflare: CloudflareService, target: WarpOrigin): Promise<CloudflareAppPrivateDestination> {
