@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { X, Globe, Lock, Server, ShieldCheck, ChevronRight, ChevronLeft, Rocket, Save } from 'lucide-react';
-import { createApplication, getApplicationAccessOptions, getApplicationPolicyOptions, getTunnels } from '@/lib/api';
+import { createApplication, getApplicationAccessOptions, getTunnels } from '@/lib/api';
 import { isAxiosError } from 'axios';
 import {
   Select,
@@ -14,12 +14,13 @@ import {
 
 import { Modal } from '../ui/Modal';
 import { AlertTriangle } from 'lucide-react';
-import { Tunnel, ApplicationPolicy, ApplicationAccessOption, ApplicationLoginMethods, ApplicationPolicyOption, CreateApplicationData } from '@shared/types';
+import { Tunnel, ApplicationAccessOption, ApplicationLoginMethods, ApplicationPolicyOption, ApplicationPolicySet, CreateApplicationData } from '@shared/types';
 import { ApplicationExposureTypeEnum } from '@shared/types'
 import Link from 'next/link';
 import ApplicationIpOriginFields, { type IpOrigin } from './ApplicationIpOriginFields';
 import ApplicationPublicHostnames, { createPublicHostnameRow, getPublicHostnameValue, usePublicHostnameZones } from './ApplicationPublicHostnames';
 import ApplicationLoginMethodFields, { loginMethodSelectionValid } from './ApplicationLoginMethodFields';
+import ApplicationPolicyFields, { policyCount, policySummary } from './ApplicationPolicyFields';
 
 const STEPS = ['1. Define App', '2. Exposure & Domain', '3. Policy', '4. Tunnel'];
 
@@ -47,11 +48,10 @@ export default function AddApplicationModal({
   const [publicUrlConfigs, setPublicUrlConfigs] = useState(() => [createPublicHostnameRow()]);
   const [selectedTunnel, setSelectedTunnel] = useState(initialTunnelId || '');
   const [policyType, setPolicyType] = useState<'OPEN' | 'RESTRICTED'>('OPEN');
-  const [selectedPolicy, setSelectedPolicy] = useState<string>('');
+  const [policySet, setPolicySet] = useState<ApplicationPolicySet>();
+  const [editingPolicy, setEditingPolicy] = useState(false);
   const [loginMethods, setLoginMethods] = useState<ApplicationLoginMethods>();
   const [policies, setPolicies] = useState<ApplicationPolicyOption[]>([]);
-  const [policiesLoading, setPoliciesLoading] = useState(false);
-  const [policyError, setPolicyError] = useState('');
   const [accessMode, setAccessMode] = useState<'none' | 'existing' | 'new'>('none');
   const [accessDestination, setAccessDestination] = useState('');
   const [accessAppId, setAccessAppId] = useState('');
@@ -68,8 +68,7 @@ export default function AddApplicationModal({
   const isProtected = exposureType === ApplicationExposureTypeEnum.PUBLIC_WITH_ACCESS;
   const isWarp = exposureType === ApplicationExposureTypeEnum.WARP;
   const isPublic = !isLocal && !isWarp;
-  const reusablePolicy = policies.find(policy => policy.id === selectedPolicy);
-  const policyReady = !!reusablePolicy && !policiesLoading && !policyError;
+  const policyReady = policyCount(policySet) > 0;
   const requiresPolicy = isProtected || (isWarp && policyType === 'RESTRICTED');
   const zoneOptions = usePublicHostnameZones(step > 0 && isPublic);
   const needsPublishingOptions = step > 0 && !isLocal;
@@ -108,25 +107,8 @@ export default function AddApplicationModal({
     }
   }
 
-  async function loadPolicyOptions() {
-    setPoliciesLoading(true);
-    setPolicyError('');
-    try {
-      const { data } = await getApplicationPolicyOptions();
-      if (!data.success || !data.result) throw new Error('Missing policy options');
-      setPolicies(data.result);
-      setSelectedPolicy(current => data.result?.some(policy => policy.id === current) ? current : '');
-    } catch {
-      setPolicies([]);
-      setSelectedPolicy('');
-      setPolicyError('Could not load reusable Access policies from Cloudflare. Try again.');
-    } finally {
-      setPoliciesLoading(false);
-    }
-  }
-
   async function handleSubmit() {
-    if (!loginMethodSelectionValid(loginMethods)) return;
+    if (!loginMethodSelectionValid(loginMethods) || editingPolicy) return;
     if (!isLocal && !selectedTunnel) {
       setErrorMessage('Please select a tunnel to route traffic');
       setErrorModalOpen(true);
@@ -141,19 +123,16 @@ export default function AddApplicationModal({
       if (isLocal) {
         const application: CreateApplicationData = { name, logoUrl, destinationUrl, destinationType: destType, exposureType };
         if (accessMode !== 'none' && loginMethods) application.loginMethods = loginMethods;
+        if (accessMode !== 'none' && policySet) application.policySet = policySet;
         if (accessMode === 'existing') application.accessAppId = accessAppId;
         if (accessMode === 'new') {
           application.createAccess = true;
           application.accessDestination = accessDestination.trim() || undefined;
-          if (selectedPolicy) application.policy = { type: 'RESTRICTED', policyId: selectedPolicy };
         }
         await createApplication(application);
         onCreated();
         return;
       }
-      const policy: ApplicationPolicy | undefined = requiresPolicy
-        ? { type: 'RESTRICTED', policyId: selectedPolicy } : undefined;
-
       const applicationData: CreateApplicationData = {
         name,
         logoUrl,
@@ -162,7 +141,7 @@ export default function AddApplicationModal({
         exposureType,
         publicUrl: publicUrls,
         tunnelId: selectedTunnel || undefined,
-        policy,
+        policySet: requiresPolicy ? policySet : undefined,
         loginMethods: requiresPolicy ? loginMethods : undefined,
         zoneId: primaryZoneId
       };
@@ -202,7 +181,7 @@ export default function AddApplicationModal({
         break;
       case 2:
         if (requiresPolicy && !policyReady) {
-          setErrorMessage('Select a Cloudflare Access policy to continue.');
+          setErrorMessage('Attach at least one Access policy to continue.');
           setErrorModalOpen(true);
           return;
         }
@@ -219,7 +198,6 @@ export default function AddApplicationModal({
     if (exposureType === ApplicationExposureTypeEnum.PUBLIC && currentStep === 1) {
       setStep(3); // Skip exposure & domain step if it's public
     } else {
-      if (!isLocal && currentStep === 1) void loadPolicyOptions();
       setStep(s => s + 1);
     }
   }
@@ -229,7 +207,6 @@ export default function AddApplicationModal({
     if (exposureType === ApplicationExposureTypeEnum.PUBLIC && currentStep === 3) {
       setStep(1); // Skip back to exposure & domain step if it's public
     } else {
-      if (requiresPolicy && currentStep === 3) void loadPolicyOptions();
       setStep(s => s - 1);
     }
   }
@@ -304,6 +281,8 @@ export default function AddApplicationModal({
                     <input type="radio" className="sr-only" checked={exposureType === opt.value} onChange={() => {
                       setExposureType(opt.value);
                       setLoginMethods(undefined);
+                      setPolicySet(undefined);
+                      setEditingPolicy(false);
                     }} />
                     <div className={`rounded-xl p-4 border transition-all h-full ${exposureType === opt.value ? 'border-[#f38020]/50 bg-[#f38020]/10' : 'border-white/10 bg-white/[0.02] hover:bg-white/5'}`}>
                       <opt.icon className={`w-6 h-6 mb-2 ${exposureType === opt.value ? 'text-[#f38020]' : 'text-slate-400'}`} />
@@ -326,7 +305,8 @@ export default function AddApplicationModal({
                           setAccessMode(mode);
                           setLoginMethods(undefined);
                           if (mode === 'existing') void loadAccessOptions();
-                          if (mode === 'new') void loadPolicyOptions();
+                          setPolicySet(undefined);
+                          setEditingPolicy(false);
                         }} className="accent-[#f38020]" />
                         {label}
                       </label>
@@ -341,6 +321,8 @@ export default function AddApplicationModal({
                     <Select value={accessAppId} onValueChange={value => {
                       setAccessAppId(value ?? '');
                       setLoginMethods(undefined);
+                      setPolicySet(undefined);
+                      setEditingPolicy(false);
                     }}>
                       <SelectTrigger aria-label="Cloudflare Access application" placeholder="Select Access application…" className="w-full" />
                       <SelectPortal>
@@ -358,27 +340,14 @@ export default function AddApplicationModal({
                           placeholder={destinationUrl || 'https://wiki.internal:443'} disabled={loading} className="input-glass mt-1 font-mono" />
                       </label>
                       <p className="text-xs text-slate-400">Cloudflare uses the app origin by default. For localhost, sockets, or HTTP hostnames, enter a routed private IP or HTTPS hostname instead.</p>
-                      {policiesLoading ? <p role="status" className="text-sm text-slate-400">Loading Access policies…</p> : policyError ? (
-                        <div className="flex flex-wrap items-center gap-2">
-                          <p role="alert" className="text-sm text-red-400">{policyError}</p>
-                          <button type="button" onClick={loadPolicyOptions} className="btn-ghost text-sm">Retry</button>
-                        </div>
-                      ) : (
-                        <Select value={selectedPolicy || 'none'} onValueChange={value => setSelectedPolicy(value === 'none' ? '' : value ?? '')}>
-                          <SelectTrigger aria-label="Cloudflare Access policy" className="w-full" />
-                          <SelectPortal>
-                            <SelectContent>
-                              <SelectItem value="none">No policy selected</SelectItem>
-                              {policies.map(policy => <SelectItem key={policy.id} value={policy.id}>{policy.name} ({policy.decision})</SelectItem>)}
-                            </SelectContent>
-                          </SelectPortal>
-                        </Select>
-                      )}
-                      {!selectedPolicy && <p className="text-xs text-slate-400">Select a reusable policy to grant access now, or configure one later in Cloudflare.</p>}
                     </div>
                   )}
                   {(accessMode === 'new' || (accessMode === 'existing' && accessAppId)) &&
-                    <ApplicationLoginMethodFields key={accessMode === 'existing' ? accessAppId : 'new'}
+                    <ApplicationPolicyFields key={'policies-' + (accessMode === 'existing' ? accessAppId : 'new')}
+                      accessAppId={accessMode === 'existing' ? accessAppId : undefined} value={policySet} onChange={setPolicySet}
+                      onEditing={setEditingPolicy} />}
+                  {(accessMode === 'new' || (accessMode === 'existing' && accessAppId)) &&
+                    <ApplicationLoginMethodFields key={'login-' + (accessMode === 'existing' ? accessAppId : 'new')}
                       accessAppId={accessMode === 'existing' ? accessAppId : undefined} value={loginMethods} onChange={setLoginMethods} />}
                 </div>
               )}
@@ -393,15 +362,17 @@ export default function AddApplicationModal({
           {/* Step 3: Policy */}
           {step === 2 && (
             <div className="space-y-5">
-              {isProtected ? <p className="text-sm text-slate-300">Select a reusable Cloudflare Access policy for the protected hostnames.</p> : <div className="grid grid-cols-2 gap-3">
+              {isProtected ? <p className="text-sm text-slate-300">Configure Access policies for the protected hostnames.</p> : <div className="grid grid-cols-2 gap-3">
                 {([
                   { value: 'OPEN', label: 'WARP route only', desc: 'Access follows your Cloudflare team and Gateway rules.' },
-                  { value: 'RESTRICTED', label: 'WARP route with Access policy', desc: 'Apply a reusable Access policy to this origin and port.' },
+                  { value: 'RESTRICTED', label: 'WARP route with Access policy', desc: 'Apply Access policies to this origin and port.' },
                 ] as const).map(opt => (
                   <label key={opt.value} className="cursor-pointer">
                     <input type="radio" className="sr-only" checked={policyType === opt.value} onChange={() => {
                       setPolicyType(opt.value);
                       setLoginMethods(undefined);
+                      setPolicySet(undefined);
+                      setEditingPolicy(false);
                     }} />
                     <div className={`rounded-xl p-4 border h-full transition-all ${policyType === opt.value ? 'border-[#f38020]/50 bg-[#f38020]/10' : 'border-white/10 bg-white/[0.02] hover:bg-white/5'}`}>
                       <span className="block text-sm font-semibold text-white mb-1">{opt.label}</span>
@@ -411,31 +382,7 @@ export default function AddApplicationModal({
                 ))}
               </div>}
 
-              {(isProtected || policyType === 'RESTRICTED') && (
-                <div className="space-y-4 pt-4 border-t border-white/5 animate-in slide-in-from-top-2 duration-300">
-                  <div>
-                    <p className="block text-xs font-semibold text-slate-300 mb-2">Reusable Access policies</p>
-                    <div className="space-y-2">
-                      {policiesLoading && <p role="status" className="text-sm text-slate-400">Loading Access policies…</p>}
-                      {policyError && <div className="flex items-center gap-2"><p role="alert" className="text-sm text-red-400">{policyError}</p><button type="button" onClick={loadPolicyOptions} className="btn-ghost text-sm">Retry</button></div>}
-                      {!policiesLoading && !policyError && policies.length === 0 && (
-                        <p className="text-sm text-slate-500 py-4 text-center">No policies available. <Link href="/policies" className="text-[#f38020] hover:underline">Create one first.</Link></p>
-                      )}
-                      {policies.map((policy) => (
-                        <label key={policy.id} className="cursor-pointer mb-2">
-                          <input type="radio" name="application-access-policy" className="sr-only" checked={selectedPolicy === policy.id} onChange={() => setSelectedPolicy(policy.id)} />
-                          <div className={`mb-2 flex items-center gap-3 p-4 rounded-xl border transition-all ${selectedPolicy === policy.id ? 'border-[#f38020]/50 bg-[#f38020]/10' : 'border-white/10 bg-white/[0.02] hover:bg-white/5'}`}>
-                            <div>
-                              <span className="text-sm font-medium text-white">{policy.name}</span>
-                            </div>
-                            <span className="ml-auto text-xs font-mono text-slate-500">{policy.decision}</span>
-                          </div>
-                        </label>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              )}
+              {requiresPolicy && <ApplicationPolicyFields value={policySet} onChange={setPolicySet} onEditing={setEditingPolicy} onOptions={setPolicies} />}
               {requiresPolicy && <ApplicationLoginMethodFields value={loginMethods} onChange={setLoginMethods} />}
             </div>
           )}
@@ -448,8 +395,7 @@ export default function AddApplicationModal({
                 <dl className="space-y-2">
                   <div><dt className="text-xs text-slate-400">Origin</dt><dd className="break-all font-mono text-white">{destinationUrl}</dd></div>
                   <div><dt className="text-xs text-slate-400">Tunnel</dt><dd className="text-white">{tunnels.find(tunnel => tunnel.id === selectedTunnel || tunnel.cfTunnelId === selectedTunnel)?.name || 'Select a tunnel below'}</dd></div>
-                  <div><dt className="text-xs text-slate-400">Access</dt><dd className="text-white">{policyType === 'RESTRICTED' && reusablePolicy
-                    ? `${reusablePolicy.name} (${reusablePolicy.decision})` : 'WARP route only'}</dd></div>
+                  <div><dt className="text-xs text-slate-400">Access</dt><dd className="text-white">{policyType === 'RESTRICTED' ? policySummary(policySet, policies) : 'WARP route only'}</dd></div>
                 </dl>
                 <p className="text-xs text-slate-400">Configure Cloudflare One Client Split Tunnels to send this traffic through WARP. Private hostname routes also require Gateway DNS and proxy settings.</p>
               </div>}
@@ -457,7 +403,7 @@ export default function AddApplicationModal({
                 <h4 className="font-semibold text-white">Protection review</h4>
                 <div>
                   <p className="text-xs text-slate-400">Cloudflare Access policy</p>
-                  <p className="text-white">{reusablePolicy?.name} <span className="text-slate-400">({reusablePolicy?.decision})</span></p>
+                  <p className="text-white">{policySummary(policySet, policies)}</p>
                 </div>
                 <div>
                   <p className="text-xs text-slate-400">Public hostnames</p>
@@ -500,17 +446,17 @@ export default function AddApplicationModal({
 
         {/* Footer */}
         <div className="p-5 border-t border-white/10 bg-black/20 flex justify-between items-center">
-          <button onClick={prevStep} disabled={step === 0}
+          <button onClick={prevStep} disabled={step === 0 || editingPolicy}
             className={`btn-ghost flex items-center gap-2 ${step === 0 ? 'invisible' : ''}`}>
             <ChevronLeft className="w-4 h-4" /> Back
           </button>
           {step === 3 || (step === 1 && isLocal) ? (
-            <button onClick={handleSubmit} disabled={loading || !loginMethodSelectionValid(loginMethods) || (requiresPolicy && !policyReady) || (isLocal && ((accessMode === 'existing' && (accessLoading || !accessAppId)) || (accessMode === 'new' && (policiesLoading || !!policyError))))} className="btn-orange bg-emerald-500 hover:bg-emerald-400 shadow-[0_4px_14px_rgba(16,185,129,0.35)] disabled:opacity-50">
+            <button onClick={handleSubmit} disabled={loading || editingPolicy || !loginMethodSelectionValid(loginMethods) || (requiresPolicy && !policyReady) || (isLocal && accessMode === 'existing' && (accessLoading || !accessAppId))} className="btn-orange bg-emerald-500 hover:bg-emerald-400 shadow-[0_4px_14px_rgba(16,185,129,0.35)] disabled:opacity-50">
               {loading ? <span className="w-4 h-4 rounded-full border-2 border-white/50 border-t-white animate-spin" /> : isLocal ? <>Save Application <Save className="w-4 h-4" /></> : <>Deploy App <Rocket className="w-4 h-4" /></>}
             </button>
 
           ) : (
-            <button onClick={nextStep} disabled={step === 2 && requiresPolicy && (!policyReady || !loginMethodSelectionValid(loginMethods))} className="btn-orange disabled:opacity-50">
+            <button onClick={nextStep} disabled={editingPolicy || (step === 2 && requiresPolicy && (!policyReady || !loginMethodSelectionValid(loginMethods)))} className="btn-orange disabled:opacity-50">
               Continue <ChevronRight className="w-4 h-4" />
             </button>
           )}

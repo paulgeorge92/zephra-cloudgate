@@ -256,3 +256,8 @@ This is an append-only operational record for meaningful repository work. It com
 
 - Added and completed APP-15 after approval. Add and Edit load Cloudflare identity providers, support all or selected methods, and offer Instant Auth for a single selection. Existing links display current settings and require an explicit edit to change them.
 - The production build, 83 regression tests, and Chromium checks passed with mocked Cloudflare and browser APIs. Lint found no errors in the changed files. Repository-wide lint reports 13 existing errors.
+
+## 2026-12-03 — Edit and order Cloudflare Access policies
+
+- Completed POL-03 after approval. Reusable policy edits preserve provider settings and show linked applications. Add and Edit stage ordered reusable or app-only policies and require confirmation before replacing one type with the other.
+- The production build, 88 regression tests, and Chromium checks passed with mocked Cloudflare and browser APIs. Repository-wide lint reports 13 existing errors.

@@ -4,7 +4,7 @@ import type { CloudflareAccessApplication } from '../cloudflare/cloudflare.types
 import type { ApplicationLoginMethods } from '../shared/types';
 
 const supportedTypes = new Set(['self_hosted', 'ssh', 'vnc', 'rdp']);
-export const supportsLoginMethods = (app: CloudflareAccessApplication) => supportedTypes.has(app.type);
+export const supportsLoginMethods = (app: Pick<CloudflareAccessApplication, 'type'>) => supportedTypes.has(app.type);
 
 export function readLoginMethods(app: CloudflareAccessApplication): ApplicationLoginMethods | null {
   if (!supportsLoginMethods(app)) return null;

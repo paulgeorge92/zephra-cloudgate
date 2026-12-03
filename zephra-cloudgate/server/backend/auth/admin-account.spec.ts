@@ -13,6 +13,7 @@ import { ApiAccessModule } from './api-access.module';
 import { ApplicationsModule } from '../applications/applications.module';
 import { UsersModule } from '../users/users.module';
 import { TunnelsModule } from '../tunnels/tunnels.module';
+import { PoliciesModule } from '../policies/policies.module';
 import { CloudflareService } from '../cloudflare/cloudflare.service';
 import type { CloudflareAccessApplication, CloudflareAccessPolicy, CloudflareDNSRecord, CloudflareResponse, CloudflareTunnel, CloudflareTunnelConfig } from '../cloudflare/cloudflare.types';
 import { PrismaService } from '../prisma.service';
@@ -33,7 +34,7 @@ function requireResult<T>({ data }: { data: RequestResponse<T> }): T {
   return data.result;
 }
 
-@Module({ imports: [ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true }), ApiAccessModule, ApplicationsModule, UsersModule, TunnelsModule] })
+@Module({ imports: [ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true }), ApiAccessModule, ApplicationsModule, UsersModule, TunnelsModule, PoliciesModule] })
 class AdminTestModule {}
 
 test('identity migration preserves legacy admin credentials and separates an imported membership', () => {
@@ -424,6 +425,37 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
       assert.equal(cleared.logoManagedLocally, true);
     });
   });
+  await t.test('edits a reusable Access policy in place without dropping provider-only fields or app associations', async policyTest => {
+    const cloudflare = app.get(CloudflareService);
+    const reply = <T,>(result: T): CloudflareResponse<T> => ({ success: true, result: structuredClone(result), errors: [], messages: [] });
+    const original: CloudflareAccessPolicy = {
+      id: 'shared-policy', name: 'Before', account_id: 'account', decision: 'allow', app_count: 2,
+      include: [{ login_method: { id: 'managed-provider' } }],
+      require: [{ device_posture: { integration_uid: 'device-rule' } }],
+      purpose_justification_prompt: 'Keep this prompt', updated_at: '2026-12-01T00:00:00Z',
+    };
+    const linked = [{ id: 'app-one', name: 'First app', type: 'self_hosted', policies: [{ id: original.id, precedence: 2 }] },
+      { id: 'app-two', name: 'Second app', type: 'self_hosted', policies: [{ id: original.id, precedence: 1 }] }];
+    policyTest.mock.method(cloudflare, 'getAccessPolicy', async () => reply(original));
+    policyTest.mock.method(cloudflare, 'getAllAccessApps', async () => structuredClone(linked));
+    const update = policyTest.mock.method(cloudflare, 'updateAccessPolicy', async (id: string, body: Partial<CloudflareAccessPolicy>) =>
+      reply({ ...body, id }));
+    assert.equal((await request('PUT', '/policies/shared-policy', { changes: { name: 'Edited' } })).status, 401);
+    assert.equal((await request('PUT', '/policies/shared-policy', { changes: { name: 'Edited' }, expectedUpdatedAt: 'old' }, token)).status, 409);
+    const apps = requireResult(await request<{ id: string }[]>('GET', '/policies/shared-policy/apps', undefined, token));
+    assert.deepEqual(apps.map(app => app.id), ['app-one', 'app-two']);
+    const saved = requireResult(await request<CloudflareAccessPolicy>('PUT', '/policies/shared-policy', {
+      changes: { name: 'Edited' }, expectedUpdatedAt: original.updated_at,
+    }, token));
+    assert.equal(saved.id, original.id);
+    assert.equal(saved.name, 'Edited');
+    assert.deepEqual(saved.include, original.include);
+    assert.deepEqual(saved.require, original.require);
+    assert.equal(saved.purpose_justification_prompt, original.purpose_justification_prompt);
+    assert.equal(update.mock.callCount(), 1);
+    assert.deepEqual(linked.map(app => app.policies[0].precedence), [2, 1]);
+  });
+
   await t.test('linking reads current login methods and updates Cloudflare only on request', async loginTest => {
     const cloudflare = app.get(CloudflareService);
     let remote: CloudflareAccessApplication = { id: 'login-app', type: 'rdp', name: 'Remote Desktop',

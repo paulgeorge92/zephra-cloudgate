@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
+import Link from 'next/link';
 import AppLayout from '@/components/layout/AppLayout';
 import { getAccessPolicy, getAppsUsingPolicy, getGatewayLists, deleteAccessPolicy, getCfAccessGroups, getDevicePostureRules } from '@/lib/api';
 import { Shield, ChevronLeft, ExternalLink, Calendar, Clock, Hash, AppWindow, Settings, UserCheck, Globe, RefreshCw, CheckCircle2, XCircle, Info, Layers, Activity, Trash2, AlertTriangle } from 'lucide-react';
@@ -185,6 +186,7 @@ export default function PolicyDetailPage() {
           </div>
         </div>
         <div className="flex gap-3">
+          <Link href={`/policies/${id}/edit`} className="btn-orange">Edit Policy</Link>
           <button
             onClick={() => setShowDeleteModal(true)}
             className="px-4 py-2 rounded-xl border border-red-500/20 bg-red-500/5 text-red-500 font-bold hover:bg-red-500/10 transition-all flex items-center gap-2 shadow-lg shadow-red-500/5 cursor-pointer"

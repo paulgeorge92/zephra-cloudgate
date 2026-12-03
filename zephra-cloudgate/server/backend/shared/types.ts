@@ -40,6 +40,19 @@ export interface AccessPolicy {
   purpose_justification_required?: boolean;
 }
 
+export type AccessPolicyDefinition = Pick<AccessPolicy, 'name' | 'decision' | 'include' | 'exclude' | 'require' |
+  'session_duration' | 'approval_required' | 'approval_groups' | 'purpose_justification_required' | 'isolation_required'>;
+
+export type ApplicationPolicySet = ({ mode: 'reusable'; policyIds: string[] } |
+  { mode: 'inline'; policies: { id?: string; definition?: Partial<AccessPolicyDefinition> }[] }) &
+  { revision?: string; confirmModeChange?: boolean };
+
+export type ApplicationPolicySettings = {
+  mode: 'none' | 'reusable' | 'inline';
+  revision: string;
+  policies: (AccessPolicyDefinition & { id: string; precedence?: number })[];
+};
+
 export interface AccessApp {
   id: string;
   created_at: string;
@@ -65,6 +78,7 @@ export interface AccessCondition {
   email_domain?: { domain: string };
   everyone_domain?: { domain: string };
   email?: { email: string };
+  email_list?: { id: string };
   everyone?: Record<string, never>;
   external_evaluation?: { evaluate_url: string; keys_url: string };
   geo?: { country_code: string };
@@ -134,6 +148,7 @@ export interface SetupVerificationResult {
 }
 
 export interface CreateApplicationData {
+  policySet?: ApplicationPolicySet;
   loginMethods?: ApplicationLoginMethods;
   name: string;
   logoUrl?: string;

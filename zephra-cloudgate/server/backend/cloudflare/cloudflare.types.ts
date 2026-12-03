@@ -142,7 +142,16 @@ export interface CloudflareAccessPolicy {
 
 export interface CloudflareAccessPolicyID {
   id: string;
+  account_id?: string;
+  precedence?: number;
 }
+
+export type CloudflareAccessPolicyWrite = CloudflareAccessPolicyID | (Pick<CloudflareAccessPolicy, 'name' | 'decision' | 'include'> &
+  Partial<Omit<CloudflareAccessPolicy, 'name' | 'decision' | 'include'>>);
+
+export type CloudflareAccessApplicationWrite = Omit<CloudflareAccessApplication, 'policies'> & {
+  policies?: CloudflareAccessPolicyWrite[];
+};
 
 export interface CloudflareAccountRole {
   id: string;

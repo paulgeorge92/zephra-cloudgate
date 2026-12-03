@@ -43,6 +43,11 @@ export class ApplicationsController {
     return { success: true, result: await this.applications.getAccessLoginMethods(id) };
   }
 
+  @Get('access-options/:id/policies')
+  async accessPolicySettings(@Param('id') id: string) {
+    return { success: true, result: await this.applications.getAccessPolicySettings(id) };
+  }
+
   @Get(':id')
   async findOne(@Param('id') id: string): Promise<RequestResponse<Application>> {
     const result = await this.applications.get(id);

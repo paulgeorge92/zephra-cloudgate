@@ -3,10 +3,11 @@
 import { useEffect, useId, useState, type FormEvent } from 'react';
 import { isAxiosError } from 'axios';
 import { Save } from 'lucide-react';
-import { getApplicationAccessOptions, getApplicationPolicyOptions, getTunnels, updateApplication } from '@/lib/api';
-import type { ApplicationLoginMethods } from '@shared/types';
+import { getApplicationAccessOptions, getTunnels, updateApplication } from '@/lib/api';
+import type { ApplicationLoginMethods, ApplicationPolicySet } from '@shared/types';
+import ApplicationPolicyFields, { policyCount } from './ApplicationPolicyFields';
 import ApplicationLoginMethodFields, { loginMethodSelectionValid } from './ApplicationLoginMethodFields';
-import { ApplicationExposureTypeEnum as Exposure, type Application, type ApplicationAccessOption, type ApplicationPolicyOption, type Tunnel, type UpdateApplicationData } from '@shared/types';
+import { ApplicationExposureTypeEnum as Exposure, type Application, type ApplicationAccessOption, type Tunnel, type UpdateApplicationData } from '@shared/types';
 import { Modal } from '@/components/ui/Modal';
 import { Select, SelectContent, SelectItem, SelectPortal, SelectTrigger } from '@/components/ui/select';
 import ApplicationIpOriginFields, { type IpOrigin } from './ApplicationIpOriginFields';
@@ -40,7 +41,9 @@ export default function EditApplicationModal({ app, onClose, onSaved }: { app: E
   const [tunnelId, setTunnelId] = useState(originalTunnel);
   const [accessMode, setAccessMode] = useState<AccessMode>('keep');
   const [linkedId, setLinkedId] = useState(app.accessAppId || '');
-  const [policyId, setPolicyId] = useState('keep');
+  const [clearPolicies, setClearPolicies] = useState(false);
+  const [policySet, setPolicySet] = useState<ApplicationPolicySet>();
+  const [editingPolicy, setEditingPolicy] = useState(false);
   const [loginMethods, setLoginMethods] = useState<ApplicationLoginMethods>();
   const [accessDestination, setAccessDestination] = useState('');
   const [confirmed, setConfirmed] = useState(false);
@@ -53,7 +56,6 @@ export default function EditApplicationModal({ app, onClose, onSaved }: { app: E
   const showTunnel = exposure !== Exposure.LOCAL;
   const tunnels = useOptions(showTunnel, loadTunnels);
   const apps = useOptions(accessMode === 'link', loadApps);
-  const policies = useOptions(accessMode === 'configure', loadPolicies);
   const hostValues = hostnameRows.map(getPublicHostnameValue);
   const hosts = hostValues.filter(Boolean);
   const hostnamesUpdated = hosts.join('\n') !== previousHosts.join('\n');
@@ -65,12 +67,14 @@ export default function EditApplicationModal({ app, onClose, onSaved }: { app: E
     !publicExposure || tunnelId !== originalTunnel || previousHosts.some(value => !hosts.some(host => normalizeHost(host) === normalizeHost(value))) ||
     opensProtectedApp
   );
-  const canSave = !saving && !incompleteHosts && loginMethodSelectionValid(loginMethods) && (accessMode !== 'link' || !!linkedId) &&
-    (!publicChanged || confirmed) && (!opensProtectedApp || (accessMode === 'configure' && policyId === '')) &&
-    (!warp || accessMode !== 'configure' || !!configuredAccessApp || (policyId !== 'keep' && policies.items.some(policy => policy.id === policyId)));
+  const canSave = !saving && !editingPolicy && !incompleteHosts && loginMethodSelectionValid(loginMethods) && (accessMode !== 'link' || !!linkedId) &&
+    (!publicChanged || confirmed) && (!opensProtectedApp || (accessMode === 'configure' && clearPolicies)) &&
+    (!(warp || exposure === Exposure.PUBLIC_WITH_ACCESS) || (!policySet && !!configuredAccessApp) ||
+      (accessMode === 'link' && !policySet) || policyCount(policySet) > 0 || (warp && accessMode === 'keep'));
   const loginAccessId = accessMode === 'link' ? linkedId : configuredAccessApp;
-  const showLoginMethods = accessMode !== 'unlink' &&
+  const showLoginMethods = !opensProtectedApp && accessMode !== 'unlink' &&
     (!!loginAccessId || (accessMode === 'configure' && exposure !== Exposure.PUBLIC));
+  const showPolicies = exposure !== Exposure.PUBLIC && (accessMode === 'configure' || (accessMode === 'link' && !!linkedId));
 
   const tunnelOptions = tunnels.items.map(tunnel => ({ value: tunnel.cfTunnelId || tunnel.id, label: tunnel.name }));
   if (originalTunnel && !tunnelOptions.some(option => option.value === originalTunnel)) {
@@ -93,21 +97,16 @@ export default function EditApplicationModal({ app, onClose, onSaved }: { app: E
   if (app.accessAppId && !accessOptions.some(option => option.value === app.accessAppId)) {
     accessOptions.unshift({ value: app.accessAppId, label: app.accessName || 'Current Access app', disabled: false });
   }
-  const policyOptions = [
-    { value: 'keep', label: configuredAccessApp ? app.policy?.name ? `Keep existing policies (includes ${app.policy.name})` : 'Keep existing policies' : 'Select a policy' },
-    ...(exposure === Exposure.PUBLIC_WITH_ACCESS || warp ? [] : [{ value: '', label: 'Clear policies' }]),
-    ...policies.items.map(policy => ({ value: policy.id, label: `${policy.name} (${policy.decision})` })),
-  ];
-
   function changeExposure(value: Exposure) {
     setExposure(value);
     setLoginMethods(undefined);
+    setPolicySet(undefined);
+    setEditingPolicy(false);
+    setClearPolicies(false);
     setConfirmed(false);
     if (value === Exposure.PUBLIC_WITH_ACCESS) {
       if (accessMode === 'unlink') setAccessMode('keep');
-      if (policyId === '') setPolicyId('keep');
     }
-    if (value === Exposure.WARP && policyId === '') setPolicyId('keep');
   }
 
   async function save(event: FormEvent<HTMLFormElement>) {
@@ -144,8 +143,9 @@ export default function EditApplicationModal({ app, onClose, onSaved }: { app: E
       if (showLoginMethods && loginMethods) data.loginMethods = loginMethods;
       if (accessMode === 'configure') {
         if (!warp && accessDestination.trim()) data.accessDestination = accessDestination.trim();
-        if (policyId !== 'keep') data.policy = policyId ? { type: 'RESTRICTED', policyId } : { type: 'OPEN' };
+        if (clearPolicies && opensProtectedApp) data.policy = { type: 'OPEN' };
       }
+      if (showPolicies && policySet) data.policySet = policySet;
       const response = await updateApplication(app.id, data);
       if (!response.data.success || !response.data.result) throw new Error('Update failed');
       onSaved();
@@ -197,21 +197,31 @@ export default function EditApplicationModal({ app, onClose, onSaved }: { app: E
             <EditSelect label="Cloudflare Access" value={accessMode} options={accessModes} onChange={mode => {
               setAccessMode(mode);
               setLoginMethods(undefined);
+              setPolicySet(undefined);
+              setEditingPolicy(false);
+              setClearPolicies(false);
             }} disabled={saving} />
-            {opensProtectedApp && <p className="text-sm text-amber-200">To make this app public, configure its Access app and select Clear policies.</p>}
+            {opensProtectedApp && accessMode === 'configure' && <label className="flex gap-2 text-sm text-amber-200">
+              <input type="checkbox" checked={clearPolicies} onChange={event => setClearPolicies(event.target.checked)} />
+              Clear the current Access policies to make this app public.
+            </label>}
             {accessMode === 'link' && <div>
               <EditSelect label="Existing Access app" value={linkedId || null} options={accessOptions} onChange={id => {
                 setLinkedId(id);
                 setLoginMethods(undefined);
+                setPolicySet(undefined);
+                setEditingPolicy(false);
               }}
                 disabled={saving} required placeholder="Select an Access app" />
               <OptionsStatus options={apps} label="Access apps" />
             </div>}
-            {showLoginMethods && <ApplicationLoginMethodFields key={loginAccessId || 'new'} accessAppId={loginAccessId || undefined}
+            {showPolicies && accessMode === 'link' && <ApplicationPolicyFields key={'policies-' + linkedId} accessAppId={linkedId}
+              value={policySet} onChange={setPolicySet} onEditing={setEditingPolicy} />}
+            {showLoginMethods && <ApplicationLoginMethodFields key={'login-' + (loginAccessId || 'new')} accessAppId={loginAccessId || undefined}
               value={loginMethods} onChange={setLoginMethods} />}
             {accessMode === 'configure' && <div className="space-y-2">
-              <EditSelect label="Reusable Access policy" value={policyId} options={policyOptions} onChange={setPolicyId} disabled={saving} />
-              <OptionsStatus options={policies} label="Access policies" />
+              {showPolicies && <ApplicationPolicyFields key={loginAccessId || 'new'} accessAppId={loginAccessId || undefined}
+                value={policySet} onChange={setPolicySet} onEditing={setEditingPolicy} />}
               {!publicExposure && !warp && <label className="block text-sm text-slate-200">Private Access destination (optional)<input className="input-glass mt-1" value={accessDestination} onChange={e => setAccessDestination(e.target.value)} placeholder="Use the existing destination or app origin" /></label>}
             </div>}
           </div>
@@ -298,7 +308,6 @@ async function loadTunnels(): Promise<Tunnel[]> {
   return [...tunnels.values()];
 }
 async function loadApps(): Promise<ApplicationAccessOption[]> { return requireOptions((await getApplicationAccessOptions()).data); }
-async function loadPolicies(): Promise<ApplicationPolicyOption[]> { return requireOptions((await getApplicationPolicyOptions()).data); }
 
 function requireOptions<T>(data: { success: boolean; result?: T[] | null }): T[] {
   if (!data.success || !data.result) throw new Error('Options unavailable');

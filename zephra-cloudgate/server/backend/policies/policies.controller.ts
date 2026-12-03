@@ -1,4 +1,4 @@
-import { Controller, Get, Delete, Param, Query } from '@nestjs/common';
+import { Controller, Get, Delete, Param, Query, Put, Body } from '@nestjs/common';
 import { PoliciesService } from './policies.service';
 import { AccessApp, AccessPolicy, RequestResponse } from '../shared/types';
 
@@ -50,6 +50,11 @@ export class PoliciesController {
       updated_at: app.updated_at || new Date().toISOString()
     }));
     return {...res, result}
+  }
+
+  @Put(':id')
+  async update(@Param('id') id: string, @Body() body: { changes: unknown; expectedUpdatedAt?: string }) {
+    return { success: true, result: await this.policiesService.update(id, body) };
   }
 
   @Delete(':id')

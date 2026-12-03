@@ -1,4 +1,5 @@
 import axios from 'axios';
+import type { AccessPolicy, AccessPolicyDefinition, ApplicationPolicySettings } from '@shared/types';
 import type { ApplicationIdentityProvider, ApplicationLoginMethods } from '@shared/types';
 import type { ConfirmTunnelHostnameChange, TunnelHostnameChange, TunnelHostnamePreview } from '@shared/types';
 import { User, Application, DashboardSummary, SystemStats, WeatherStats, Tunnel, TunnelDetail, Device, FirewallPolicy, SetupStatus, ServerProfile, SetupAdminData, CloudflareConfigData, SmtpConfigData, CreateApplicationData, CreateUserData, UpdateUserData, IngressRule, AuthResponse, RequestResponse, AccessApp, DevicePostureRule, FirewallContentCategory, ReusableList, DiskStats, SetupVerificationResult, R2Object, R2Bucket, R2BucketURL } from '@shared/types';
@@ -96,6 +97,8 @@ export const getApplications = (page?: number, per_page?: number) => api.get<Req
 export const getApplication = (id: string) => api.get<RequestResponse<Application>>(`/api/v1/applications/${id}`);
 export const getApplicationAccessOptions = () => api.get<RequestResponse<ApplicationAccessOption[]>>('/api/v1/applications/access-options');
 export const getApplicationPolicyOptions = () => api.get<RequestResponse<ApplicationPolicyOption[]>>('/api/v1/applications/policy-options');
+export const getApplicationPolicySettings = (accessAppId: string) =>
+  api.get<RequestResponse<ApplicationPolicySettings>>(`/api/v1/applications/access-options/${encodeURIComponent(accessAppId)}/policies`);
 export const getApplicationLoginMethodOptions = () => api.get<RequestResponse<ApplicationIdentityProvider[]>>('/api/v1/applications/login-method-options');
 export const getAccessApplicationLoginMethods = (id: string) =>
   api.get<RequestResponse<ApplicationLoginMethods | null>>(`/api/v1/applications/access-options/${encodeURIComponent(id)}/login-methods`);
@@ -162,6 +165,8 @@ export const deleteGatewayList = (id: string) => api.delete<RequestResponse<null
 export const getAccessPolicies = (page?: number, per_page?: number) => api.get<any>('/api/v1/policies', { params: { page, per_page } });
 export const getAccessPolicy = (id: string) => api.get<any>(`/api/v1/policies/${id}`);
 export const createAccessPolicy = (data: any) => api.post<RequestResponse<any>>('/api/v1/cloudflare/access/policies', data);
+export const updateAccessPolicy = (id: string, changes: Partial<AccessPolicyDefinition>, expectedUpdatedAt?: string) =>
+  api.put<RequestResponse<AccessPolicy>>(`/api/v1/policies/${encodeURIComponent(id)}`, { changes, expectedUpdatedAt });
 export const deleteAccessPolicy = (id: string) => api.delete<any>(`/api/v1/policies/${id}`);
 export const getAppsUsingPolicy = (id:string) => api.get<RequestResponse<AccessApp[]>>(`/api/v1/policies/${id}/apps`);
 //#endregion

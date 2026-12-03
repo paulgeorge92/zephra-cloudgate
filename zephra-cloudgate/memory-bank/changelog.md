@@ -23,6 +23,7 @@ This is the durable feature/change ledger requested for the memory bank. Dates r
 
 ### Added
 
+- Edit reusable Access policies in place and manage ordered reusable or app-only attachments (`POL-03`).
 - Configure account identity providers and Instant Auth for supported Cloudflare Access apps from Add and Edit (`APP-15`).
 - Publish or edit WARP applications with effective private route checks, route creation, and optional Access policy protection (`APP-05`).
 - Add and Edit Application can borrow an unassigned Cloudflare public hostname on the same tunnel and origin (`APP-07`).

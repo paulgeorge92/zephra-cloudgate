@@ -6,6 +6,7 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Added
 
+- Edit reusable Cloudflare Access policies and manage ordered reusable or app-only policies from Add and Edit Application.
 - Configure Cloudflare Access Login Methods from Add and Edit Application, including Instant Auth for a single identity provider.
 - Deploy Private (WARP) applications with IPv4, IPv6, or private hostname routing and an optional Cloudflare Access policy.
 - Reuse an unassigned public tunnel hostname in Add or Edit Application when its current tunnel and origin match. Adopted routes keep their existing DNS, ingress, and Access.

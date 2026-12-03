@@ -8,6 +8,7 @@ import { normalizeServerLogoUrl } from '../shared/server-branding';
 import { getPrivateAccessDestination, parseStoredList, validateLocalDestination } from './application-fields';
 import { ApplicationEditService, type AccessPlan } from './application-edit.service';
 import { readLoginMethods } from './application-login-methods';
+import { readApplicationPolicySettings } from './application-policy-set';
 import { assertApplicationAssignmentsAvailable, newApplicationAssignments } from './application-assignments';
 
 @Injectable()
@@ -158,6 +159,10 @@ export class ApplicationsService {
     return readLoginMethods(selected.result);
   }
 
+  async getAccessPolicySettings(id: string) {
+    return readApplicationPolicySettings(this.cloudflare, id);
+  }
+
   private async createLocal(data: CreateApplicationData): Promise<Application> {
     const name = typeof data.name === 'string' ? data.name.trim() : '';
     const destinationUrl = typeof data.destinationUrl === 'string' ? data.destinationUrl.trim() : '';
@@ -171,7 +176,8 @@ export class ApplicationsService {
       throw new BadRequestException('Choose a valid Cloudflare Access application.');
     }
     if (data.createAccess !== undefined && typeof data.createAccess !== 'boolean') throw new BadRequestException('Choose a valid Access option.');
-    const provisionAccess = data.createAccess === true || data.policy !== undefined;
+    if (data.policy !== undefined && data.policySet !== undefined) throw new BadRequestException('Choose one Access policy configuration.');
+    const provisionAccess = data.createAccess === true || data.policy !== undefined || (!data.accessAppId && data.policySet !== undefined);
     if (data.accessAppId && provisionAccess) throw new BadRequestException('Choose an existing Access app or create a new one.');
     if (data.accessDestination !== undefined && (!provisionAccess || typeof data.accessDestination !== 'string')) {
       throw new BadRequestException('Enter an Access destination when creating an Access application.');
@@ -211,7 +217,8 @@ export class ApplicationsService {
         app_launcher_visible: false, ...(policyId ? { policies: [{ id: policyId }] } : {}),
       };
     }
-    const access = await this.edit.planLoginMethods(accessPlan, data.loginMethods);
+    const planned = await this.edit.planPolicies(accessPlan, data.policySet);
+    const access = await this.edit.planLoginMethods(planned, data.loginMethods);
     const undo: (() => Promise<unknown>)[] = [];
     let app: StoredApplication;
     try {

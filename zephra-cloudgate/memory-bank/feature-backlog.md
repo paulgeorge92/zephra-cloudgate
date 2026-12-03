@@ -92,7 +92,8 @@ Retain completed items and record validation or link to the relevant change befo
 
 - [x] **POL-01** List, create, view, and delete reusable Access policies. Display associated applications and resolve available group, list, and posture metadata.
 - [x] **POL-02** Build Access policies with the currently implemented Include, Require, and Exclude selectors, decisions, session duration, and approval or justification controls.
-- [ ] **POL-03** **Partial.** Manage Access policies independently and inside application workflows. Apps can select an existing policy. Add app-specific policy creation, policy editing, and preservation of order and associations.
+- [x] **POL-03** Edit reusable Access policies independently and manage ordered reusable or app-only policies in Add and Edit Application.
+  - [x] Show linked apps before modifying a reusable policy. Create or edit app-only policies, attach or detach policies, and require confirmation before switching policy types. Preserve unedited rules and associations. [Application regression coverage](../server/backend/applications/application-edit.spec.ts) and [authenticated API coverage](../server/backend/auth/admin-account.spec.ts).
 - [ ] **POL-04** Cover supported Access selectors, identity providers, and posture options. Preserve fields from provider-created policies that the UI cannot represent.
 - [ ] **POL-05** **Needs decision.** Show linked apps and dependent rules before deletion. Confirm how blocking or replacing referenced policies and lists should work.
 - [x] **GW-01** Browse Gateway rules by DNS, network, and HTTP layer, inspect statements and settings, and delete rules.

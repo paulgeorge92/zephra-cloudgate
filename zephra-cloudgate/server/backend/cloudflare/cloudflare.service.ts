@@ -8,7 +8,7 @@ import axios, { AxiosResponse } from 'axios';
 import { CloudflareTunnelConfig, CloudflareAccessApplication, CloudflareMember, CloudflareResponse, CloudflareNetworkRoute, CloudflareAccountRole, CloudflareZone, CloudflareTunnelWithToken, CloudflareTunnel, CloudflareDevice, CloudflareTunnelConnectionDetail, CloudflareDNSRecord, CloudflareAccessPolicy, CloudflareContentCategory, CloudflareDevicePostureRule, CloudflareGatewayRule, CloudflareTrafficLog, CloudflareHTTPLog, CloudflareDNSLog, CloudflareNetworkLog, CloudflareR2ObjectStorage, CloudflareR2BucketDomain, CloudflareR2Object } from './cloudflare.types';
 import { ApplicationExposureTypeEnum, FirewallAppType, ReusableList, ReusableListEntry, SetupVerificationResult } from '../shared/types';
 import { findPublishedTunnelHostnames, findTunnelRoutes, projectApplications, reconcileApplications } from './application-import';
-import type { CloudflareHostnameRoute } from './cloudflare.types';
+import type { CloudflareAccessApplicationWrite, CloudflareHostnameRoute } from './cloudflare.types';
 
 const CONFIG_KEYS = {
   CF_ACCOUNT_ID: 'cf_account_id',
@@ -548,7 +548,7 @@ export class CloudflareService {
     return this.apiRequest<CloudflareAccessApplication>('GET', `${this.accessAppsPath(client.accountId, zoneId)}/${encodeURIComponent(id)}`, undefined, undefined, client);
   }
 
-  async createAccessApp(data: CloudflareAccessApplication, zoneId?: string): Promise<CloudflareResponse<CloudflareAccessApplication>> {
+  async createAccessApp(data: CloudflareAccessApplicationWrite, zoneId?: string): Promise<CloudflareResponse<CloudflareAccessApplication>> {
     const client = await this.getClient().catch(() => {
       throw new BadGatewayException('CloudGate could not load the Cloudflare credentials for Access application creation.');
     });
@@ -571,7 +571,7 @@ export class CloudflareService {
     return response;
   }
 
-  async updateAccessApp(appId: string, data: CloudflareAccessApplication, zoneId?: string): Promise<CloudflareResponse<CloudflareAccessApplication>> {
+  async updateAccessApp(appId: string, data: CloudflareAccessApplicationWrite, zoneId?: string): Promise<CloudflareResponse<CloudflareAccessApplication>> {
     const client = await this.getClient();
     return this.apiRequest<CloudflareAccessApplication>('PUT', `${this.accessAppsPath(client.accountId, zoneId)}/${encodeURIComponent(appId)}`, data, undefined, client);
   }
@@ -593,6 +593,18 @@ export class CloudflareService {
     const res = await this.apiRequest<CloudflareAccessPolicy>('GET', `/accounts/${client.accountId}/access/policies/${encodeURIComponent(policyId)}`, undefined, undefined, client);
     if (res.result) res.result = { ...res.result, account_id: client.accountId };
     return { ...res };
+  }
+
+  async getAccessApplicationPolicies(appId: string): Promise<CloudflareAccessPolicy[]> {
+    const client = await this.getClient();
+    return this.getAllRecords((page, per_page) => this.apiRequest<CloudflareAccessPolicy[]>(
+      'GET', `/accounts/${client.accountId}/access/apps/${encodeURIComponent(appId)}/policies`, undefined, { page, per_page }, client,
+    ), 'application policy');
+  }
+
+  async updateAccessPolicy(policyId: string, data: Partial<CloudflareAccessPolicy>): Promise<CloudflareResponse<CloudflareAccessPolicy>> {
+    const client = await this.getClient();
+    return this.apiRequest('PUT', `/accounts/${client.accountId}/access/policies/${encodeURIComponent(policyId)}`, data, undefined, client);
   }
 
   async createAccessPolicy(data: any): Promise<CloudflareResponse<CloudflareAccessPolicy>> {

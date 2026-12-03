@@ -82,6 +82,8 @@ Private (WARP) deployment reviews the origin, selected tunnel, and optional reus
 
 The Access section of Add and Edit can use all configured login methods or a selected provider list. Instant Auth appears when one provider is selected. Linking an existing Access app displays its current login methods and requires an explicit edit to apply new settings.
 
+Add and Edit stage ordered reusable or app-only policies until the app is saved. Switching the type replaces existing attachments after confirmation. The reusable policy editor shows linked applications and shares the rule editor with app-only policies. Provider selectors outside the editor remain visible and are retained.
+
 ### Gateway firewall design
 
 `firewall-config.json` provides the field/action/operator vocabulary. `wirefilter.util.ts` converts between UI condition blocks and Cloudflare wirefilter strings, handles sets, negation, `any(...)`, safe splitting, labels, and list-type inference. The create screen builds separate traffic and identity blocks, chooses rule layer/action, and supports settings such as block pages and notifications. Detail parses expressions back into cards with resolved category/list/application labels.

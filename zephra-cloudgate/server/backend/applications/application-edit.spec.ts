@@ -5,7 +5,7 @@ import { BadGatewayException, HttpException } from '@nestjs/common';
 import type { Application } from '@prisma/client';
 import { CloudflareRequestError, type CloudflareService } from '../cloudflare/cloudflare.service';
 import { projectApplications, reconcileApplications } from '../cloudflare/application-import';
-import type { CloudflareAccessApplication, CloudflareDNSRecord, CloudflareHostnameRoute, CloudflareNetworkRoute, CloudflareResponse, CloudflareTunnelConfig } from '../cloudflare/cloudflare.types';
+import type { CloudflareAccessApplication, CloudflareAccessPolicy, CloudflareDNSRecord, CloudflareHostnameRoute, CloudflareNetworkRoute, CloudflareResponse, CloudflareTunnelConfig } from '../cloudflare/cloudflare.types';
 import type { PrismaService } from '../prisma.service';
 import { ApplicationExposureTypeEnum as Exposure } from '../shared/types';
 import { ApplicationEditService } from './application-edit.service';
@@ -132,6 +132,12 @@ function fixture() {
       return response(state.access);
     },
     getAccessPolicy: async (id: string) => response({ id, name: id, decision: 'allow' }),
+    getAccessApplicationPolicies: async (id: string) => {
+      const app = id === 'new-access' ? state.createdAccess : state.access;
+      return structuredClone((app?.policies ?? []).map((policy, index) => 'include' in policy
+        ? { ...policy, id: policy.id || 'inline-' + index, reusable: (policy as CloudflareAccessPolicy).reusable ?? false }
+        : { ...policy, name: policy.id, decision: 'allow', include: [{ everyone: {} }], account_id: '', reusable: true }));
+    },
     getAllAccessApps: async () => [structuredClone(state.access)],
     getAllZoneAccessApps: async () => [],
     createAccessApp: async (access: CloudflareAccessApplication) => {
@@ -519,6 +525,61 @@ test('applies all login methods on an existing app and preserves its policy and 
   assert.deepEqual(state.access.destinations, destinations);
   assert.deepEqual(state.access.policies, policies);
   assert.deepEqual(state.writes, ['access', 'sqlite']);
+});
+
+test('publishes a new protected app with exclusive policies and confirms their order', async () => {
+  const { service, state } = fixture();
+  await service.createPublished(sharedDraft({
+    publicUrl: [newHost], exposureType: Exposure.PUBLIC_WITH_ACCESS,
+    policySet: { mode: 'inline', policies: [
+      { definition: { name: 'Engineering', decision: 'allow', include: [{ email_domain: { domain: 'example.test' } }] } },
+      { definition: { name: 'Deny', decision: 'deny', include: [{ everyone: {} }] } },
+    ] },
+  }));
+  assert.deepEqual(state.createdAccess?.policies?.map(policy => policy.precedence), [1, 2]);
+  assert.deepEqual(state.writes, ['create-access', 'verify-access', 'ingress', 'create-dns', 'sqlite-create']);
+});
+
+test('reorders reusable attachments, verifies the provider snapshot, and restores order on failed save', async () => {
+  const { service, state } = fixture();
+  state.access.policies = [{ id: 'staff-policy', precedence: 1 }, { id: 'second-policy', precedence: 2 }];
+  const before = structuredClone(state.access);
+  const change = { policySet: { mode: 'reusable' as const, policyIds: ['second-policy', 'staff-policy'] } };
+  await assert.rejects(service.update(state.row.id, { policySet: { ...change.policySet, revision: 'stale' } }),
+    status(409, /attached policies changed/));
+  assert.deepEqual(state.writes, []);
+  state.failSave = true;
+  await assert.rejects(service.update(state.row.id, change), status(502, /rolled back/));
+  assert.deepEqual(state.access.policies, before.policies);
+  await service.update(state.row.id, change);
+  assert.deepEqual(state.access.policies, [{ id: 'second-policy', precedence: 1 }, { id: 'staff-policy', precedence: 2 }]);
+});
+
+test('requires confirmation before switching modes and retains unedited inline rules and policy identity', async () => {
+  const { service, state } = fixture();
+  const inline: CloudflareAccessPolicy = { id: 'inline-keep', account_id: '', name: 'Prior', decision: 'allow', reusable: false,
+    precedence: 1, include: [{ login_method: { id: 'provider' } }], purpose_justification_prompt: 'Enter a reason' };
+  state.access.policies = [inline];
+  await assert.rejects(service.update(state.row.id, { policySet: { mode: 'reusable', policyIds: ['staff-policy'] } }),
+    status(400, /Confirm switching the policy type/));
+  assert.deepEqual(state.writes, []);
+  await service.update(state.row.id, { policySet: { mode: 'inline', policies: [{ id: inline.id, definition: { name: 'Renamed' } }] } });
+  assert.deepEqual(state.access.policies, [{
+    id: inline.id, precedence: 1, decision: 'allow', name: 'Renamed',
+    include: inline.include, purpose_justification_prompt: inline.purpose_justification_prompt,
+  }]);
+  await service.update(state.row.id, { policySet: { mode: 'reusable', policyIds: ['staff-policy'], confirmModeChange: true } });
+  assert.deepEqual(state.access.policies, [{ id: 'staff-policy', precedence: 1 }]);
+});
+
+test('keeps the reusable association and precedence when the Access app changes for another reason', async () => {
+  const { service, state } = fixture();
+  state.access.policies = [{
+    id: 'staff-policy', account_id: 'configured-account', name: 'Staff policy', decision: 'allow', reusable: true,
+    precedence: 4, include: [{ everyone: {} }],
+  }];
+  await service.update(state.row.id, { name: 'Changed app name' });
+  assert.deepEqual(state.access.policies, [{ id: 'staff-policy', account_id: 'configured-account', precedence: 4 }]);
 });
 
 test('rolls back protected Access if Cloudflare drops the requested login methods', async t => {

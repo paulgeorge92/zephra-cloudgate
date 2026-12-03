@@ -1,8 +1,8 @@
 import { BadGatewayException, BadRequestException, ConflictException, HttpException, Injectable, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { Application as StoredApplication } from '@prisma/client';
-import { CloudflareRequestError, CloudflareService } from '../cloudflare/cloudflare.service';
-import type { CloudflareAccessApplication, CloudflareAppPrivateDestination, CloudflareDNSRecord, CloudflareIngressRule, CloudflareResponse, CloudflareTunnelConfig } from '../cloudflare/cloudflare.types';
+import { CloudflareService } from '../cloudflare/cloudflare.service';
+import type { CloudflareAccessApplication, CloudflareAccessApplicationWrite, CloudflareAccessPolicy, CloudflareAppPrivateDestination, CloudflareDNSRecord, CloudflareIngressRule, CloudflareResponse, CloudflareTunnelConfig } from '../cloudflare/cloudflare.types';
 import { PrismaService } from '../prisma.service';
 import { normalizeServerLogoUrl } from '../shared/server-branding';
 import { ApplicationExposureTypeEnum as Exposure, type CreateApplicationData, type UpdateApplicationData } from '../shared/types';
@@ -10,10 +10,11 @@ import { getPrivateAccessDestination, parseStoredList, validateLocalDestination 
 import { assertApplicationAssignmentsAvailable, newApplicationAssignments } from './application-assignments';
 import { findWarpRoute, matchesWarpDestination, provisionWarpRoute, verifyWarpTunnel, warpAccessDestination, warpOrigin } from './application-private-routing';
 import { loginMethodsPayload, supportsLoginMethods } from './application-login-methods';
+import { policyJson, policyWriteList, preparePolicySet, readApplicationPolicySettings, requireReusablePolicy } from './application-policy-set';
 
 type TunnelConfig = CloudflareTunnelConfig['config'];
 type Undo = () => Promise<unknown>;
-export type AccessPlan = { id?: string | null; previous?: CloudflareAccessApplication; payload?: CloudflareAccessApplication; verifyLoginMethods?: boolean };
+export type AccessPlan = { id?: string | null; previous?: CloudflareAccessApplication; payload?: CloudflareAccessApplicationWrite; verifyLoginMethods?: boolean; policySet?: Awaited<ReturnType<typeof preparePolicySet>> };
 type AccessProtection = { hosts: string[]; policyId?: string };
 type WarpAccessPlan = { plan: AccessPlan; verify?: { destination: CloudflareAppPrivateDestination; policyIds: string[]; allowAllNetworks: boolean } };
 type HostPlan = { hostname: string; zoneId: string; record?: CloudflareDNSRecord; reused?: boolean };
@@ -62,19 +63,20 @@ export class ApplicationEditService {
     const protectedApp = state.exposureType === Exposure.PUBLIC_WITH_ACCESS;
     const warp = state.exposureType === Exposure.WARP;
     if (warp && input.publicUrl?.length) throw new BadRequestException('WARP applications use a private origin and tunnel.');
-    if (creating && protectedApp && (input.policy?.type !== 'RESTRICTED' || !input.policy.policyId)) {
+    if (input.policy !== undefined && input.policySet !== undefined) throw new BadRequestException('Choose one Access policy configuration.');
+    if (creating && protectedApp && input.policySet === undefined && (input.policy?.type !== 'RESTRICTED' || !input.policy.policyId)) {
       throw new BadRequestException('Select a reusable Cloudflare Access policy to publish a protected application.');
     }
     const previous = creating ? undefined : current;
     const assignments = newApplicationAssignments(state.destinationUrl, state.hosts, previous);
     await assertApplicationAssignmentsAvailable(this.db, assignments, previous?.id);
-    const policyId = creating && protectedApp ? await this.verifyReusablePolicy(input.policy?.policyId) : undefined;
+    const policyId = creating && protectedApp && input.policy ? await requireReusablePolicy(this.cloudflare, input.policy.policyId) : undefined;
     const knownShared = parseStoredList(current.sharedPublicHostnames).filter(host => state.hosts.includes(host));
     const verifyShared = (knownShared.length || state.previousHosts.length) &&
-      (state.exposureChanged || input.policy || input.accessMode === 'configure');
+      (state.exposureChanged || input.policy || input.policySet !== undefined || input.accessMode === 'configure');
     const routing = state.publicRoutingChanged || verifyShared ? await this.planPublicRouting(current, state) : undefined;
     const warpRouteChanged = warp && (state.exposureChanged || state.originChanged || state.tunnelChanged);
-    const warpTarget = warp && (warpRouteChanged || input.policy?.type === 'RESTRICTED' || input.accessMode === 'configure' || input.accessMode === 'link')
+    const warpTarget = warp && (warpRouteChanged || input.policy?.type === 'RESTRICTED' || input.policySet !== undefined || input.accessMode === 'configure' || input.accessMode === 'link')
       ? warpOrigin(state.destinationUrl, state.destinationType === 'CIDR') : undefined;
     if (warpRouteChanged && warpTarget) {
       await verifyWarpTunnel(this.cloudflare, state.tunnelId);
@@ -85,10 +87,15 @@ export class ApplicationEditService {
       throw new ConflictException('Manage login methods for existing shared Access coverage in Cloudflare.');
     }
     if (routing && borrowed.size && protectedApp) {
-      await this.verifySharedProtection([...routing.next.values()].filter(host => host.reused), policyId ?? input.policy?.policyId);
+      if (input.policySet !== undefined && input.policySet?.mode !== 'reusable') {
+        throw new ConflictException('Adopted hostnames need reusable policies already attached in Cloudflare.');
+      }
+      const requested = input.policySet ? await preparePolicySet(this.cloudflare, input.policySet) : undefined;
+      await this.verifySharedProtection([...routing.next.values()].filter(host => host.reused), policyId ?? input.policy?.policyId,
+        requested?.policies.map(policy => policy.id!));
     }
     if (routing && [...routing.next.keys()].some(host => routing.retainedHosts.has(host) && !borrowed.has(host)) &&
-        (state.exposureChanged || input.policy || input.accessMode === 'configure')) {
+        (state.exposureChanged || input.policy || input.policySet !== undefined || input.accessMode === 'configure')) {
       throw new ConflictException('The existing Access settings for a hostname shared with another application must be kept.');
     }
     const localHosts = state.hosts.filter(host => !borrowed.has(host));
@@ -96,8 +103,13 @@ export class ApplicationEditService {
     const baseAccess = warpAccess?.plan ?? (creating
       ? this.planPublishedCreation(state, localHosts, policyId ?? input.policy?.policyId)
       : await this.planAccess(current, input, state, localHosts, routing?.retainedHosts));
-    const access = await this.planLoginMethods(baseAccess, input.loginMethods);
-    const protection = protectedApp && localHosts.length && (creating || state.publicRoutingChanged || input.policy)
+    const policyAccess = protectedApp && borrowed.size && !localHosts.length && !baseAccess.id
+      ? baseAccess : await this.planPolicies(baseAccess, input.policySet);
+    if (input.policySet !== undefined && (protectedApp || warp) && policyAccess.payload && !policyAccess.payload.policies?.length) {
+      throw new BadRequestException('Attach at least one Access policy to this application.');
+    }
+    const access = await this.planLoginMethods(policyAccess, input.loginMethods);
+    const protection = protectedApp && localHosts.length && (creating || state.publicRoutingChanged || input.policy || input.policySet !== undefined)
       ? { hosts: localHosts, policyId: policyId ?? input.policy?.policyId } : undefined;
 
     const undo: Undo[] = [];
@@ -368,7 +380,7 @@ export class ApplicationEditService {
     }
   }
 
-  private async verifySharedProtection(hosts: HostPlan[], policyId?: string) {
+  private async verifySharedProtection(hosts: HostPlan[], policyId?: string, policyIds?: string[]) {
     const zoneIds = [...new Set(hosts.map(host => host.zoneId))];
     const results = await Promise.all([
       this.cloudflare.getAllAccessApps(), ...zoneIds.map(zoneId => this.cloudflare.getAllZoneAccessApps(zoneId)),
@@ -389,24 +401,13 @@ export class ApplicationEditService {
       verifiedApps.set(app.id, live);
       const policies = live.policies;
       if (!policies?.length) throw new ConflictException('Assign an Access policy to the existing Cloudflare Access app for ' + hostname + ' before sharing it as Protected.');
+      if (policyIds && (!policyIds.length || !same(policies.filter(policy => policyIds.includes(policy.id)).map(policy => policy.id), policyIds))) {
+        throw new ConflictException(hostname + ' needs the selected policies in the requested order on its existing Access app.');
+      }
       if (policyId && !policies.some(policy => policy.id === policyId)) {
         throw new ConflictException(hostname + ' uses a different Access policy. Select a policy already attached to the existing Access app.');
       }
     }
-  }
-
-  private async verifyReusablePolicy(value: unknown) {
-    const id = identifier(value, 'Access policy');
-    const response = await this.cloudflare.getAccessPolicy(id).catch(error => {
-      if (error instanceof CloudflareRequestError && error.status === 404) {
-        throw new BadRequestException('The selected Access policy no longer exists. Choose another policy.');
-      }
-      throw new BadGatewayException('CloudGate could not verify the selected Access policy with Cloudflare. Try again.');
-    });
-    if (!response.success) throw new BadGatewayException('CloudGate could not verify the selected Access policy with Cloudflare. Try again.');
-    if (!response.result) throw new BadRequestException('The selected Access policy no longer exists. Choose another policy.');
-    if (response.result.id !== id) throw new BadGatewayException('Cloudflare returned a different Access policy. Refresh the policy list and try again.');
-    return id;
   }
 
   private async confirmProtection(id: string | null, { hosts, policyId }: AccessProtection) {
@@ -420,7 +421,7 @@ export class ApplicationEditService {
   private async planWarpAccess(current: StoredApplication, input: UpdateApplicationData, state: EditFields,
     target?: ReturnType<typeof warpOrigin>): Promise<WarpAccessPlan> {
     const existingId = current.exposureType === Exposure.WARP ? current.accessAppId : null;
-    const mode = input.accessMode ?? (input.accessAppId ? 'link' : input.policy?.type === 'RESTRICTED' ? 'configure' : 'keep');
+    const mode = input.accessMode ?? (input.accessAppId ? 'link' : input.policy?.type === 'RESTRICTED' || input.policySet !== undefined ? 'configure' : 'keep');
     if (!['keep', 'unlink', 'link', 'configure'].includes(mode)) throw new BadRequestException('Choose a valid Access option.');
     if (input.policy !== undefined && (!input.policy || !['OPEN', 'RESTRICTED'].includes(input.policy.type))) {
       throw new BadRequestException('Choose a valid Access policy.');
@@ -434,12 +435,12 @@ export class ApplicationEditService {
       if (!hasWarpDestination(selected, destination) || !selected.policies?.length) {
         throw new BadRequestException('Choose an Access app with a policy for this private origin and port.');
       }
-      return { plan: { id: selected.id } };
+      return { plan: { id: selected.id, previous: selected } };
     }
-    if (mode === 'configure' && input.policy?.type !== 'RESTRICTED' && (!existingId || input.policy?.type === 'OPEN')) {
+    if (mode === 'configure' && input.policySet === undefined && input.policy?.type !== 'RESTRICTED' && (!existingId || input.policy?.type === 'OPEN')) {
       throw new BadRequestException('Select a reusable policy to configure Access for this WARP application.');
     }
-    const policyId = input.policy?.type === 'RESTRICTED' ? await this.verifyReusablePolicy(input.policy.policyId) : undefined;
+    const policyId = input.policy?.type === 'RESTRICTED' ? await requireReusablePolicy(this.cloudflare, input.policy.policyId) : undefined;
     const previous = existingId ? await call('read the existing private Access app', () => this.cloudflare.getAccessApp(existingId)) : undefined;
     if (existingId && (previous?.id !== existingId || previous.type !== 'self_hosted' || !previous.destinations?.length ||
       previous.destinations.some(item => item.type !== 'private'))) {
@@ -448,11 +449,14 @@ export class ApplicationEditService {
     const policyIds = previous?.policies?.map(policy => policy.id) ?? [];
     const existingDestinations = previous?.destinations ?? [];
     const covered = previous && hasWarpDestination(previous, destination);
+    if (input.policySet !== undefined && existingDestinations.some(item => item.type !== 'private' || !matchesWarpDestination(item, destination))) {
+      throw new ConflictException('Changing these policies would affect other private destinations. Manage those policies in Cloudflare first.');
+    }
     if (policyId && existingDestinations.some(item => item.type !== 'private' || !matchesWarpDestination(item, destination)) &&
       (policyIds.length !== 1 || policyIds[0] !== policyId)) {
       throw new ConflictException('Changing this policy would also affect other private destinations. Manage their policies in Cloudflare first.');
     }
-    const payload: CloudflareAccessApplication = {
+    const payload: CloudflareAccessApplicationWrite = {
       ...previous && accessPayload(previous),
       name: state.name, type: 'self_hosted', allow_authenticate_via_warp: true,
       app_launcher_visible: previous?.app_launcher_visible ?? false,
@@ -462,7 +466,7 @@ export class ApplicationEditService {
       ...(policyId && { policies: [{ id: policyId }] }),
     };
     return { plan: { id: existingId, previous, payload },
-      verify: { destination, policyIds: policyId ? [policyId] : policyIds, allowAllNetworks: !!covered } };
+      verify: { destination, policyIds: input.policySet !== undefined ? [] : policyId ? [policyId] : policyIds, allowAllNetworks: !!covered } };
   }
 
   private async readUnclaimedAccess(value: unknown, applicationId: string) {
@@ -475,7 +479,7 @@ export class ApplicationEditService {
   }
 
   private async planAccess(current: StoredApplication, input: UpdateApplicationData, state: EditFields, ownedHosts: string[], retainedHosts = new Set<string>()): Promise<AccessPlan> {
-    const mode = input.accessMode ?? (input.accessAppId ? 'link' : input.createAccess || input.policy ? 'configure' : 'keep');
+    const mode = input.accessMode ?? (input.accessAppId ? 'link' : input.createAccess || input.policy || input.policySet !== undefined ? 'configure' : 'keep');
     if (!['keep', 'unlink', 'link', 'configure'].includes(mode)) throw new BadRequestException('Choose a valid Access option.');
     if (current.exposureType === Exposure.PUBLIC_WITH_ACCESS && state.exposureType === Exposure.PUBLIC &&
       (mode !== 'configure' || input.policy?.type !== 'OPEN')) {
@@ -488,7 +492,7 @@ export class ApplicationEditService {
     if (mode === 'link') {
       const selected = await this.readUnclaimedAccess(input.accessAppId, current.id);
       if (state.exposureType === Exposure.PUBLIC_WITH_ACCESS) validateProtection(selected, state.hosts);
-      return { id: selected.id };
+      return { id: selected.id, previous: selected };
     }
 
     if (state.hosts.length && !ownedHosts.length && !current.accessAppId) return { id: null };
@@ -507,6 +511,9 @@ export class ApplicationEditService {
       ? await call('read the existing Access app', () => this.cloudflare.getAccessApp(current.accessAppId!)) : undefined;
     if (previous && previous.id !== current.accessAppId) throw new ConflictException('Cloudflare returned a different Access application.');
     if (previous && previous.type !== 'self_hosted' && previous.type !== 'bookmark') {
+      if (input.policySet !== undefined && ['ssh', 'rdp', 'vnc'].includes(previous.type) && !state.exposureChanged && !state.publicRoutingChanged) {
+        return { id: current.accessAppId, previous };
+      }
       if (mode === 'keep' && !state.exposureChanged && !state.publicRoutingChanged) return { id: current.accessAppId };
       throw new ConflictException('This type of Access app must be edited in Cloudflare.');
     }
@@ -514,20 +521,20 @@ export class ApplicationEditService {
     const previousHosts = state.previousHosts.map(storedHostname);
     const retainedAccessHosts = previous?.type === 'self_hosted'
       ? publicAccessUris(previous).map(exactHostname).filter(host => retainedHosts.has(host)) : [];
-    if (retainedAccessHosts.length && (input.policy !== undefined || state.exposureChanged)) {
+    if (retainedAccessHosts.length && (input.policy !== undefined || input.policySet !== undefined || state.exposureChanged)) {
       throw new ConflictException('The existing Access app protects a shared hostname. Its protection must be kept.');
     }
     if (previous && changesPublicScope && (previous.destinations?.some(item => item.type !== 'public') ||
       publicAccessUris(previous).some(uri => !previousHosts.includes(exactHostname(uri))))) {
       throw new ConflictException('The Access app covers additional destinations. Reconcile its scope in Cloudflare before changing routes or policies.');
     }
-    const payload: CloudflareAccessApplication = previous ? accessPayload(previous) : { type: 'self_hosted', name: state.name };
+    const payload: CloudflareAccessApplicationWrite = previous ? accessPayload(previous) : { type: 'self_hosted', name: state.name };
     payload.name = state.name;
     if (state.logoUrl !== current.logoUrl || !previous) payload.logo_url = /^https?:\/\//i.test(state.logoUrl || '') ? state.logoUrl! : '';
     if (input.policy !== undefined) {
       if (!input.policy || !['OPEN', 'RESTRICTED'].includes(input.policy.type)) throw new BadRequestException('Choose a valid Access policy.');
       if (input.policy.type === 'RESTRICTED') {
-        const policyId = await this.verifyReusablePolicy(input.policy.policyId);
+        const policyId = await requireReusablePolicy(this.cloudflare, input.policy.policyId);
         payload.policies = [{ id: policyId }];
       } else payload.policies = [];
     }
@@ -548,7 +555,10 @@ export class ApplicationEditService {
         payload.allow_authenticate_via_warp = true;
       }
     }
-    if (state.exposureType === Exposure.PUBLIC_WITH_ACCESS) validateProtection(payload, ownedHosts);
+    if (state.exposureType === Exposure.PUBLIC_WITH_ACCESS) {
+      if (input.policySet === undefined) validateProtection(payload, ownedHosts);
+      else if (!coversProtectedHosts(payload, ownedHosts)) throw new BadRequestException('Access must cover every protected hostname.');
+    }
     return { id: current.accessAppId, previous, payload: accessPayload(payload) };
   }
 
@@ -565,6 +575,35 @@ export class ApplicationEditService {
       verifyLoginMethods: true };
   }
 
+  async planPolicies(plan: AccessPlan, input: UpdateApplicationData['policySet']): Promise<AccessPlan> {
+    if (input === undefined) return plan;
+    const previous = plan.previous ?? (plan.id
+      ? await call('read the Access application', () => this.cloudflare.getAccessApp(plan.id!)) : undefined);
+    const payload = plan.payload ?? previous;
+    if (!payload || !['self_hosted', 'ssh', 'rdp', 'vnc'].includes(payload.type)) {
+      throw new BadRequestException('Choose a supported Access application before configuring its policies.');
+    }
+    if (plan.id && previous?.id !== plan.id) throw new ConflictException('Cloudflare returned a different Access application.');
+    const policySet = await preparePolicySet(this.cloudflare, input, plan.id ?? undefined);
+    return { ...plan, previous, policySet, payload: { ...accessPayload(payload), policies: policySet.policies } };
+  }
+
+  private async confirmPolicySet(id: string, plan: AccessPlan) {
+    if (!plan.policySet) return;
+    const live = await readApplicationPolicySettings(this.cloudflare, id);
+    const { mode, policies } = plan.policySet;
+    const ruleSections = ['include', 'exclude', 'require'] as const;
+    if (live.mode !== (policies.length ? mode : 'none') || live.policies.length !== policies.length || policies.some((policy, index) => {
+      const actual = live.policies[index];
+      if (policy.id && actual.id !== policy.id) return true;
+      if (!('include' in policy)) return false;
+      return policy.name !== actual.name || policy.decision !== actual.decision ||
+        ruleSections.some(section => policyJson(policy[section] ?? []) !== policyJson(actual[section] ?? []));
+    })) {
+      throw new BadGatewayException('Cloudflare did not confirm the saved Access policies and order.');
+    }
+  }
+
   private async confirmLoginMethods(id: string, plan: AccessPlan) {
     if (!plan.verifyLoginMethods) return;
     const live = await call('verify the saved login methods', () => this.cloudflare.getAccessApp(id));
@@ -576,15 +615,28 @@ export class ApplicationEditService {
   }
 
   async applyAccess(plan: AccessPlan, undo: Undo[]) {
-    const { payload } = plan;
+    let { payload } = plan;
     if (!payload) return plan.id ?? null;
     if (plan.id && plan.previous) {
       const id = plan.id;
-      const before = accessPayload(plan.previous);
-      if (same(before, payload)) return id;
+      const snapshot = accessPayload(plan.previous);
+      if (same(snapshot, payload) && !plan.policySet) return id;
       const live = await call('verify the Access application before updating it', () => this.cloudflare.getAccessApp(id));
-      if (!same(before, accessPayload(live))) throw new ConflictException('The Access app changed during this edit. Reload and retry.');
-      const applied = await call('update the existing Access application', () => this.cloudflare.updateAccessApp(id, payload));
+      if (!same(snapshot, accessPayload(live))) throw new ConflictException('The Access app changed during this edit. Reload and retry.');
+      const initialPolicies = plan.policySet?.previous;
+      let previousPolicies = initialPolicies?.policies ?? live.policies;
+      if (initialPolicies || (previousPolicies as CloudflareAccessPolicy[] | undefined)?.some(policy =>
+        policy.include && policy.reusable === undefined && policy.app_count === undefined)) {
+        const latest = await readApplicationPolicySettings(this.cloudflare, id);
+        if (initialPolicies && latest.revision !== initialPolicies.revision) {
+          throw new ConflictException('The attached policies changed. Reload the application before saving.');
+        }
+        previousPolicies = latest.policies;
+      }
+      const before = { ...snapshot, policies: policyWriteList(previousPolicies) };
+      if (!plan.policySet && same(payload.policies, snapshot.policies)) payload = { ...payload, policies: before.policies };
+      const replacement = payload;
+      const applied = await call('update the existing Access application', () => this.cloudflare.updateAccessApp(id, replacement));
       undo.push(async () => {
         const current = await call('verify the Access app before restoring it', () => this.cloudflare.getAccessApp(id));
         if (!applied || applied.updated_at !== current.updated_at || !same(accessPayload(applied), accessPayload(current))) throw new Error('Access app changed after the update');
@@ -592,6 +644,7 @@ export class ApplicationEditService {
       });
       if (applied?.id !== id || applied.type !== payload.type) throw new BadGatewayException('Cloudflare could not preserve the Access application with the requested type.');
       await this.confirmLoginMethods(id, plan);
+      await this.confirmPolicySet(id, plan);
       return id;
     }
     const response = await this.cloudflare.createAccessApp(payload);
@@ -600,6 +653,7 @@ export class ApplicationEditService {
     const id = created.id;
     undo.push(() => call('remove the new Access app', () => this.cloudflare.deleteAccessApp(id)));
     await this.confirmLoginMethods(id, plan);
+    await this.confirmPolicySet(id, plan);
     return id;
   }
 
@@ -684,13 +738,13 @@ function hostname(value: string) {
   return host;
 }
 
-function validateProtection(app: CloudflareAccessApplication, hosts: string[]) {
+function validateProtection(app: CloudflareAccessApplicationWrite, hosts: string[]) {
   if (!coversProtectedHosts(app, hosts) || !app.policies?.length) {
     throw new BadRequestException('The Access app must have a policy and cover every protected hostname.');
   }
 }
 
-function coversProtectedHosts(app: CloudflareAccessApplication, hosts: string[]) {
+function coversProtectedHosts(app: CloudflareAccessApplicationWrite, hosts: string[]) {
   const destinations = publicAccessUris(app).map(exactHostname);
   return app.type === 'self_hosted' && hosts.every(host => destinations.includes(host));
 }
@@ -699,7 +753,7 @@ function hasWarpDestination(app: CloudflareAccessApplication, destination: Cloud
   return app.type === 'self_hosted' && app.destinations?.some(item => item.type === 'private' && matchesWarpDestination(item, destination, allowAllNetworks));
 }
 
-function publicAccessUris(app: CloudflareAccessApplication) {
+function publicAccessUris(app: CloudflareAccessApplicationWrite) {
   if (app.destinations?.length) return app.destinations.flatMap(item => item.type === 'public' && item.uri ? [item.uri] : []);
   return [...(app.self_hosted_domains || []), ...(app.domain ? [app.domain] : [])];
 }
@@ -708,7 +762,7 @@ function exactHostname(value: string) {
   try { return hostname(value); } catch { return ''; }
 }
 
-function accessPayload(value: CloudflareAccessApplication) {
+function accessPayload(value: CloudflareAccessApplicationWrite) {
   if (value.type === 'bookmark') {
     const { type, name, domain, logo_url, app_launcher_visible, policies, tags } = value;
     return { type, name, domain, logo_url, app_launcher_visible, policies, tags };
