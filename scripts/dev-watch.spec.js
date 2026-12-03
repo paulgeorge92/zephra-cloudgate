@@ -1,0 +1,167 @@
+/* eslint-disable @typescript-eslint/no-require-imports -- The launcher and its test use CommonJS. */
+const assert = require('node:assert/strict');
+const { spawn, spawnSync } = require('node:child_process');
+const { createHash, randomUUID } = require('node:crypto');
+const { copyFileSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const path = require('node:path');
+const { test } = require('node:test');
+const Database = require('better-sqlite3');
+
+test('dev startup gives the SQLite initializer the selected database and propagates failure', (t) => {
+  const fixture = mkdtempSync(path.join(tmpdir(), 'cloudgate-dev-'));
+  t.after(() => rmSync(fixture, { recursive: true, force: true }));
+  const project = path.join(fixture, 'project');
+  const scripts = path.join(project, 'scripts');
+  mkdirSync(scripts, { recursive: true });
+  copyFileSync(path.join(__dirname, 'dev-watch.js'), path.join(scripts, 'dev-watch.js'));
+  writeFileSync(path.join(scripts, 'init-sqlite.js'), 'console.log(process.env.DATABASE_URL); process.exitCode = 7;');
+
+  const env = { ...process.env, NODE_PATH: path.join(__dirname, '..', 'node_modules') };
+  delete env.DATABASE_URL;
+  delete env.NODE_OPTIONS;
+  const run = expected => {
+    const result = spawnSync(process.execPath, [path.join(scripts, 'dev-watch.js')], { encoding: 'utf8', env });
+    assert.ifError(result.error);
+    assert.equal(result.status, 7, result.stderr);
+    assert.equal(result.stdout.trim(), expected);
+  };
+
+  run('file:./data/data.db');
+  writeFileSync(path.join(fixture, '.env'), 'DATABASE_URL=file:./parent.db\n');
+  run('file:./parent.db');
+  writeFileSync(path.join(project, '.env'), 'DATABASE_URL=file:./project.db\n');
+  run('file:./project.db');
+  env.DATABASE_URL = 'file:./shell.db';
+  run('file:./shell.db');
+});
+
+test('the development runtime prevents Node watch messages from reaching Next.js workers', (t) => {
+  const fixture = mkdtempSync(path.join(tmpdir(), 'cloudgate-watch-worker-'));
+  t.after(() => rmSync(fixture, { recursive: true, force: true }));
+  const worker = path.join(fixture, 'worker.cjs');
+  writeFileSync(worker, "exports.ping = () => 'pong';");
+  const program = `
+    const { Worker } = require('next/dist/compiled/jest-worker');
+    const worker = new Worker(process.argv[1], { numWorkers: 1, maxRetries: 0 });
+    async function run() {
+      const result = await worker.ping();
+      await worker.end();
+      console.log(result);
+    }
+    run().catch(error => { console.error(error); process.exitCode = 1; });
+  `;
+  const env = { ...process.env, WATCH_REPORT_DEPENDENCIES: '1' };
+  delete env.NODE_OPTIONS;
+  const result = spawnSync(process.execPath, [
+    '-r', path.join(__dirname, 'dev-watch-runtime.js'), '-e', program, worker,
+  ], { cwd: path.join(__dirname, '..'), env, encoding: 'utf8', timeout: 10000 });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), 'pong');
+  assert.doesNotMatch(result.stderr, /Unexpected response from worker/);
+});
+
+function prismaDatabaseFixture(t) {
+  const root = path.join(__dirname, '..');
+  const fixture = mkdtempSync(path.join(tmpdir(), 'cloudgate-prisma-upgrade-'));
+  t.after(() => rmSync(fixture, { recursive: true, force: true }));
+  const sourceMigrations = path.join(root, 'prisma', 'migrations');
+  const scripts = path.join(fixture, 'scripts');
+  mkdirSync(scripts);
+  const initializer = path.join(scripts, 'init-sqlite.js');
+  copyFileSync(path.join(__dirname, 'init-sqlite.js'), initializer);
+  const migrations = path.join(fixture, 'prisma', 'migrations');
+  cpSync(sourceMigrations, migrations, { recursive: true });
+  const dbPath = path.join(fixture, 'prisma-managed.db');
+  const env = { ...process.env, DATABASE_URL: 'file:' + dbPath, NODE_PATH: path.join(root, 'node_modules') };
+  delete env.NODE_OPTIONS;
+  const upgrade = '20261203000000_track_application_cleanup';
+  const pending = path.join(migrations, upgrade, 'migration.sql');
+  function inspect(read) {
+    const db = new Database(dbPath);
+    try { return read(db); } finally { db.close(); }
+  }
+  inspect(db => {
+    db.exec(`CREATE TABLE "_prisma_migrations" (
+      "id" TEXT PRIMARY KEY NOT NULL, "checksum" TEXT NOT NULL, "finished_at" DATETIME,
+      "migration_name" TEXT NOT NULL, "logs" TEXT, "rolled_back_at" DATETIME,
+      "started_at" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "applied_steps_count" INTEGER NOT NULL DEFAULT 0
+    )`);
+    const record = db.prepare('INSERT INTO "_prisma_migrations" (id, checksum, migration_name, finished_at, applied_steps_count) VALUES (?, ?, ?, CURRENT_TIMESTAMP, 1)');
+    for (const name of readdirSync(migrations, { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => entry.name).sort()) {
+      if (name === upgrade) break;
+      const sql = readFileSync(path.join(migrations, name, 'migration.sql'), 'utf8');
+      db.exec(sql);
+      record.run(randomUUID(), createHash('sha256').update(sql.replace(/\r\n/g, '\n')).digest('hex'), name);
+    }
+    db.exec(`
+      INSERT INTO "Application" (id, name, "publicUrl", "destinationUrl", "destinationType", "exposureType", "accessAppId", "updatedAt")
+      VALUES ('app-1', 'Existing app', '["https://wiki.example.test"]', 'http://wiki.internal:8080', 'URI', 'PUBLIC', 'access-1', CURRENT_TIMESTAMP);
+      INSERT INTO "LocalAdmin" (id, email, name, password, "updatedAt")
+      VALUES ('admin-1', 'admin@example.test', 'Existing admin', 'test-hash', CURRENT_TIMESTAMP);
+      INSERT INTO "User" (id, email, name, role, "cloudflareId", "updatedAt")
+      VALUES ('member-1', 'member@example.test', 'Existing member', 'MEMBER', 'cf-member-1', CURRENT_TIMESTAMP);
+      INSERT INTO "Configuration" (id, name, value) VALUES ('config-1', 'configured', 'test-value');
+      INSERT INTO "LogImportHistory" (id, job_name, started_at, status) VALUES ('job-1', 'Cloudflare logs', CURRENT_TIMESTAMP, 'SUCCESS');
+    `);
+  });
+  const run = () => spawnSync(process.execPath, [initializer], { cwd: fixture, env, encoding: 'utf8', timeout: 10000 });
+  return { inspect, run, pending, upgrade, initializer, env, cwd: fixture };
+}
+
+test('dev SQLite initialization preserves existing records and records the upgrade once during simultaneous startups', async t => {
+  const { inspect, upgrade, pending, initializer, env, cwd } = prismaDatabaseFixture(t);
+  const readExisting = db => ({
+    app: db.prepare('SELECT id, name, "publicUrl", "destinationUrl", "accessAppId", "updatedAt" FROM "Application"').all(),
+    admin: db.prepare('SELECT * FROM "LocalAdmin"').all(),
+    users: db.prepare('SELECT * FROM "User"').all(),
+    config: db.prepare('SELECT * FROM "Configuration"').all(),
+    logs: db.prepare('SELECT * FROM "LogImportHistory"').all(),
+  });
+  const before = inspect(readExisting);
+  const launch = () => new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [initializer], { cwd, env, timeout: 10000, stdio: ['ignore', 'ignore', 'pipe'] });
+    let stderr = '';
+    child.stderr.on('data', data => { stderr += data; });
+    child.on('error', reject);
+    child.on('close', code => code === 0 ? resolve() : reject(new Error(stderr || `Exit code ${code}`)));
+  });
+  await Promise.all([launch(), launch()]);
+  assert.deepEqual(inspect(readExisting), before);
+  inspect(db => {
+    assert.deepEqual(db.prepare('SELECT "managedResources", "deletionProgress" FROM "Application"').get(),
+      { managedResources: null, deletionProgress: null });
+    const history = db.prepare('SELECT * FROM "_prisma_migrations" WHERE migration_name = ?').all(upgrade);
+    assert.equal(history.length, 1);
+    assert.equal(history[0].checksum, createHash('sha256').update(readFileSync(pending)).digest('hex'));
+    assert.ok(history[0].finished_at);
+    assert.equal(db.prepare('SELECT count(*) AS count FROM "ApplicationRollback"').get().count, 0);
+  });
+});
+
+test('failed managed migrations roll back both schema changes and history', t => {
+  const { inspect, run, upgrade, pending } = prismaDatabaseFixture(t);
+  writeFileSync(pending, readFileSync(pending, 'utf8') + '\nSELECT * FROM missing_upgrade_table;\n');
+  const result = run();
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /startup changes were rolled back/);
+  inspect(db => {
+    assert.equal(db.prepare('SELECT name FROM "Application" WHERE id = ?').get('app-1').name, 'Existing app');
+    const columns = db.pragma('table_info(Application)').map(column => column.name);
+    assert.ok(!columns.includes('managedResources') && !columns.includes('deletionProgress'));
+    assert.equal(db.prepare('SELECT count(*) AS count FROM "_prisma_migrations" WHERE migration_name = ?').get(upgrade).count, 0);
+  });
+});
+
+test('an unresolved Prisma migration stops startup without changing existing records', t => {
+  const { inspect, run, upgrade } = prismaDatabaseFixture(t);
+  inspect(db => db.prepare('INSERT INTO "_prisma_migrations" (id, checksum, migration_name) VALUES (?, ?, ?)').run('failed', 'test-checksum', upgrade));
+  const result = run();
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Resolve the unfinished Prisma migration/);
+  inspect(db => {
+    assert.equal(db.prepare('SELECT name FROM "Application" WHERE id = ?').get('app-1').name, 'Existing app');
+    assert.ok(!db.pragma('table_info(Application)').some(column => column.name === 'managedResources'));
+  });
+});
