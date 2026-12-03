@@ -77,6 +77,8 @@ For the admin identity upgrade, stop the app and back up SQLite first. The migra
 
 The application rollback migration adds a standalone SQLite table and preserves existing rows. Keep the deployment's encryption key available across restarts so CloudGate can read pending recovery steps.
 
+The Access grant email migration adds a delivery queue without modifying existing application records. Keep the same encryption key for stored SMTP passwords. The configured SMTP server must be reachable from CloudGate. Test the entered sender and encryption mode from Settings, then save the values for future grant emails. TLS selects STARTTLS and SSL selects implicit TLS.
+
 ## 6. Portable release bundle
 
 `npm run release` runs `scripts/create-release.js`. If `.next` and `dist-server` both exist it reuses them; otherwise it runs the build. It recreates:

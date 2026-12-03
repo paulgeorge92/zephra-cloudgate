@@ -277,3 +277,13 @@ This is an append-only operational record for meaningful repository work. It com
 
 - Committed APP-11 and its in-place SQLite upgrade before completing APP-12. APP-12 adds an encrypted SQLite rollback record for application changes, guarded retries on the Applications page, and live checks before undoing DNS, ingress, Access, and WARP writes.
 - The production build, 103 regression tests, a repeated disposable SQLite initialization, and a Chromium check with mocked responses passed. The tests cover write timeouts, interrupted recovery, SQLite save failure, and preserving Access when routing changes. Scoped lint passed. Repository-wide lint reports 10 errors outside the changed files. Cloudflare mutations were tested with mocks.
+
+## 2026-12-03 — Email verified application access grants
+
+- Completed APP-13. Application saves and reusable policy edits compare Cloudflare Access rules and queue verified new individual grants. The SQLite worker checks current access before dispatch, and Settings supports an SMTP test to the signed-in administrator, paginated history, and retries for failed or unconfirmed delivery.
+- The production build, 107 regression tests, repeated disposable SQLite initialization, and a Chromium Settings check passed. SMTP was tested with a local server and Cloudflare operations used mocks. Changed files passed lint. Repository-wide lint reports 10 existing errors outside the changed files.
+
+## 2026-12-03 — Test draft SMTP settings and use instance branding
+
+- Updated APP-13 so Settings sends the current form values to the test endpoint without persisting them. A blank password can reuse the saved credential only with the same connection settings. Outgoing test and grant emails use the saved Instance Name as the From display name.
+- The production build, 107 regression tests, and a Chromium form check passed. A local SMTP server verified both the envelope sender and the From header. Changed files passed lint. Repository-wide lint reports 10 existing errors outside the changed files.

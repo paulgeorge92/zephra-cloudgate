@@ -13,6 +13,7 @@ import { loginMethodsPayload, supportsLoginMethods } from './application-login-m
 import { policyJson, policyWriteList, preparePolicySet, readApplicationPolicySettings, requireReusablePolicy } from './application-policy-set';
 import { rememberResources, type ManagedApplicationResource } from './application-resources';
 import { accessPayload, ApplicationRollbackService, same, type ApplicationChange } from './application-rollback.service';
+import { AccessGrantsService } from '../mail/access-grants.service';
 
 type TunnelConfig = CloudflareTunnelConfig['config'];
 export type AccessPlan = { id?: string | null; previous?: CloudflareAccessApplication; payload?: CloudflareAccessApplicationWrite; verifyLoginMethods?: boolean; policySet?: Awaited<ReturnType<typeof preparePolicySet>> };
@@ -25,7 +26,7 @@ export class ApplicationEditService {
   private editing = false;
   readonly rollback: ApplicationRollbackService;
 
-  constructor(private readonly db: PrismaService, private readonly cloudflare: CloudflareService) {
+  constructor(private readonly db: PrismaService, private readonly cloudflare: CloudflareService, private readonly grants?: AccessGrantsService) {
     this.rollback = new ApplicationRollbackService(db, cloudflare);
   }
 
@@ -124,6 +125,7 @@ export class ApplicationEditService {
       ? { hosts: localHosts, policyId: policyId ?? input.policy?.policyId } : undefined;
 
     const changes = this.rollback.start(state.name, previous?.id);
+    const previousGrants = access.payload?.policies && await this.grants?.snapshot(access.id);
     try {
       // Retire old routes before moving Access coverage. Install new routes only after Access is ready.
       if (routing) await this.applyIngress(routing, changes, 'retire');
@@ -164,15 +166,18 @@ export class ApplicationEditService {
         sharedPublicHostnames: routing ? (borrowed.size ? JSON.stringify([...borrowed]) : null) : current.sharedPublicHostnames,
         managedResources: rememberResources(current.managedResources, createdResources),
       };
+      const emails = previousGrants ? await this.grants?.prepare(previousGrants, accessAppId, state.name) : undefined;
       return await this.db.$transaction(async db => {
         await assertApplicationAssignmentsAvailable(db, assignments, previous?.id);
         if (creating) {
           const saved = await db.application.create({ data: { id: current.id, ...data } });
+          if (emails?.length) await this.grants?.enqueue(db, emails);
           await changes.commit(db);
           return saved;
         }
         const saved = await db.application.updateMany({ where, data });
         if (!saved.count) throw new ConflictException('This application changed while saving. Reload and try again.');
+        if (emails?.length) await this.grants?.enqueue(db, emails);
         await changes.commit(db);
         return db.application.findUniqueOrThrow({ where: { id: current.id } });
       });

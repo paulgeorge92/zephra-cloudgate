@@ -6,6 +6,7 @@ This is the durable feature/change ledger requested for the memory bank. Dates r
 
 ### Fixed
 
+- Test SMTP form changes without saving and use the saved Instance Name as the email sender display name (`APP-13`).
 - Start development and packaged installations with pending SQLite migrations by upgrading Prisma-managed databases in place (`OPS-02`, `APP-11`).
 - Require a verified reusable policy for Protected app publication, show all hostnames in the final review, and confirm Access before publishing across zones (`APP-04`).
 - Propagate tunnel hostname deletion to account- and zone-scoped Cloudflare Access apps and show the changes in the deletion preview (`TUN-04`).
@@ -24,6 +25,7 @@ This is the durable feature/change ledger requested for the memory bank. Dates r
 
 ### Added
 
+- Send email for new individual Cloudflare Access grants and offer SMTP testing, delivery history, and retries in Settings (`APP-13`).
 - Track and retry interrupted application rollbacks from Applications while preserving existing SQLite records and required Access protection (`APP-12`).
 - Preview and resume application cleanup for verified Cloudflare resources while preserving shared and externally managed resources (`APP-11`).
 - Edit reusable Access policies in place and manage ordered reusable or app-only attachments (`POL-03`).

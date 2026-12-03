@@ -1,4 +1,5 @@
 import axios from 'axios';
+import type { AccessGrantEmailHistory } from '@shared/types';
 import type { ApplicationDeletionPreview, ApplicationRecovery, ConfirmApplicationDeletion } from '@shared/types';
 import type { AccessPolicy, AccessPolicyDefinition, ApplicationPolicySettings } from '@shared/types';
 import type { ApplicationIdentityProvider, ApplicationLoginMethods } from '@shared/types';
@@ -60,6 +61,10 @@ export const getSetupStatus = () => api.get<RequestResponse<SetupStatus>>('/api/
 export const resetSetup = () => api.post<RequestResponse<void>>('/api/v1/setup/reset');
 export const saveCloudflareConfig = (data: CloudflareConfigData) => api.post<void>('/api/v1/setup/cloudflare', data);
 export const saveSmtpConfig = (data: SmtpConfigData) => api.post<void>('/api/v1/setup/smtp', data);
+export const sendSmtpTest = (data: SmtpConfigData) => api.post<RequestResponse<{ recipient: string }>>('/api/v1/mail/test', data);
+export const getAccessGrantEmails = (page: number) => api.get<RequestResponse<AccessGrantEmailHistory>>('/api/v1/mail/access-grants', { params: { page } });
+export const retryAccessGrantEmail = (id: string, confirmUncertain: boolean) =>
+  api.post<RequestResponse<{ id: string }>>(`/api/v1/mail/access-grants/${encodeURIComponent(id)}/retry`, { confirmUncertain });
 export const saveServerProfile = (data: Partial<ServerProfile>, file?: File | null) => {
   if (!file) return api.post<RequestResponse<ServerProfile>>('/api/v1/setup/server', data);
 

@@ -20,6 +20,7 @@ There are no Prisma relations or foreign keys in the current schema. Connections
 | Traffic logs | Cloudflare, then imported | Three local immutable log tables |
 | Import runs | SQLite | `LogImportHistory` |
 | UI notifications | SQLite | `Notification` |
+| Access grant email delivery | SQLite | `AccessGrantEmail` |
 
 ## 3. Model inventory
 
@@ -145,6 +146,8 @@ WARP application records store the configured origin and tunnel and can optional
 `Application.managedResources` records Cloudflare Access app and private route IDs created by CloudGate. Older records start without inferred Access or private route ownership. Public DNS ownership is verified using the stored record ID and matching CloudGate application comment. `Application.deletionProgress` records completed cleanup and unpublished hostname candidates until the application row is deleted in the final transaction.
 
 `ApplicationRollback` stores one in-progress Add or Edit operation independently of the application row, so a failed creation leaves no application entry. The row records the application name, optional existing application ID, Cloudflare account ID, encrypted rollback steps, and a short recovery error. Successful saves clear it in the SQLite application transaction. Rollback updates any recreated DNS references and clears the row after recovery completes.
+
+`AccessGrantEmail` stores the Cloudflare account and Access app IDs, application name, recipient, delivery status, a sanitized failure reason, and timestamps. It persists independently of application records. The worker checks the current grant before sending and uses a conditional SQLite update when claiming an email. SMTP credentials are read from encrypted configuration, and the queue stores neither credentials nor email contents.
 
 ### Scheduled log import
 

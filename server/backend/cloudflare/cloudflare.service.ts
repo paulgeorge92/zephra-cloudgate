@@ -638,6 +638,29 @@ export class CloudflareService {
     return this.apiRequest('GET', `/accounts/${accountId}/access/groups`);
   }
 
+  async getAccessGrantGroup(id: string) {
+    const client = await this.getClient();
+    const { success, result } = await this.apiRequest<Pick<CloudflareAccessPolicy, 'id' | 'include' | 'require' | 'exclude'>>(
+      'GET', `/accounts/${client.accountId}/access/groups/${encodeURIComponent(id)}`, undefined, undefined, client,
+    );
+    if (!success || result?.id !== id || !Array.isArray(result.include)) throw new Error('Cloudflare returned an incomplete Access group.');
+    return result;
+  }
+
+  async getAccessGrantEmailList(id: string) {
+    const client = await this.getClient();
+    const path = `/accounts/${client.accountId}/gateway/lists/${encodeURIComponent(id)}`;
+    const { success, result: list } = await this.apiRequest<ReusableList & { item_count?: number }>('GET', path, undefined, undefined, client);
+    if (!success || list?.id !== id || list.type !== 'EMAIL') throw new Error('Cloudflare returned an invalid email list.');
+    const records = await this.getAllRecords(async (page, per_page) => {
+      const response = await this.apiRequest<ReusableListEntry[]>('GET', path + '/items', undefined, { page, per_page }, client);
+      return { ...response, result: response.result?.map(item => ({ id: item.value, value: item.value })) };
+    }, 'email list item');
+    const expected = list.item_count ?? list.count;
+    if (expected !== undefined && records.length !== expected) throw new Error('Cloudflare returned an incomplete email list.');
+    return records.map(item => item.value);
+  }
+
   //#endregion
 
   //#region Device API Requests

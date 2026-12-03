@@ -19,7 +19,9 @@ import type { CloudflareAccessApplication, CloudflareAccessPolicy, CloudflareDNS
 import { PrismaService } from '../prisma.service';
 import { HttpExceptionFilter } from '../shared/filters/http-exception.filter';
 import { ApplicationExposureTypeEnum, type Application, type ApplicationAccessOption, type ApplicationPolicyOption, type AuthResponse, type RequestResponse, type SetupStatus, type UpdateAdminProfileResult, type User } from '../shared/types';
-import type { ApplicationRecovery, TunnelHostnamePreview } from '../shared/types';
+import type { AccessGrantEmailHistory, ApplicationRecovery, TunnelHostnamePreview } from '../shared/types';
+import { AccessGrantMailService } from '../mail/access-grant-mail.service';
+import { SmtpDeliveryError, SmtpService } from '../mail/smtp.service';
 
 const migrationsRoot = join(process.cwd(), 'prisma', 'migrations');
 const migrationNames = readdirSync(migrationsRoot, { withFileTypes: true })
@@ -165,7 +167,7 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
     assert.equal((await request('POST', '/auth/login', original)).status, 200);
     assert.equal((await request('POST', '/setup/complete')).status, 401);
     assert.equal((await request('POST', '/setup/server', { name: 'Test', logoUrl: '' }, token)).status, 201);
-    assert.equal((await request('POST', '/setup/smtp', { host: 'smtp.example.test', port: 587, username: 'test', password: 'test-only', encryption: 'TLS' }, token)).status, 201);
+    assert.equal((await request('POST', '/setup/smtp', { host: 'smtp.example.test', port: 587, username: 'test', sender: 'sender@example.test', password: 'test-only', encryption: 'TLS' }, token)).status, 201);
     assert.equal((await request('POST', '/setup/cloudflare', {
       email: original.email, accountId: 'a'.repeat(32), globalApiKey: 'test-only', teamName: 'test-team',
     }, token)).status, 201);
@@ -219,7 +221,7 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
       return reply(created);
     });
     const remotePolicies: CloudflareAccessPolicy[] = [
-      { id: 'allow-policy', name: 'Staff Access', decision: 'allow', account_id: 'account', include: [] },
+      { id: 'allow-policy', name: 'Staff Access', decision: 'allow', account_id: 'account', include: [{ email: { email: 'staff@example.test' } }] },
       { id: 'deny-policy', name: 'Archived Access', decision: 'deny', account_id: 'account', include: [] },
     ];
     appTest.mock.method(cloudflare, 'getAccessPolicies', async (page = 1) => ({
@@ -298,6 +300,10 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
     assert.equal(createPayloads[1].policies, undefined);
 
     const prisma = app.get(PrismaService);
+    const grant = await prisma.accessGrantEmail.findFirstOrThrow({ where: { accessAppId: protectedLocal.accessAppId! } });
+    assert.equal(grant.recipient, 'staff@example.test');
+    assert.equal(grant.status, 'PENDING');
+    assert.equal(await prisma.accessGrantEmail.count(), 1);
     const removed: string[] = [];
     let rollbackBlocked = true;
     appTest.mock.method(cloudflare, 'deleteAccessApp', async (id: string) => {
@@ -323,9 +329,58 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
       assert.equal((await request('POST', '/applications/recovery/' + pending.id + '/retry', undefined, token)).status, 201);
       assert.deepEqual(removed, ['created-access-3']);
       assert.equal(await prisma.applicationRollback.count(), 0);
+      assert.equal(await prisma.accessGrantEmail.count(), 1);
     } finally {
       await prisma.$executeRawUnsafe('DROP TRIGGER block_test_app');
     }
+
+    const smtp = app.get(SmtpService);
+    const testSend = appTest.mock.method(smtp, 'test', async () => {});
+    const smtpDraft = { host: 'draft.example.test', port: 587, username: 'draft-login', sender: 'draft@example.test',
+      password: 'test-draft-password', encryption: 'TLS', recipient: 'other@example.test' };
+    assert.equal((await request('POST', '/mail/test', smtpDraft)).status, 401);
+    assert.equal((await request('POST', '/mail/test', smtpDraft, token)).status, 201);
+    assert.deepEqual(testSend.mock.calls[0].arguments, [original.email, smtpDraft]);
+    assert.equal((await request('GET', '/mail/access-grants')).status, 401);
+    let smtpError: SmtpDeliveryError | undefined = new SmtpDeliveryError('The SMTP server rejected the recipient.');
+    const send = appTest.mock.method(smtp, 'sendGrant', async () => {
+      if (smtpError) throw smtpError;
+    });
+    const queue = app.get(AccessGrantMailService);
+    await queue.drain();
+    assert.equal((await prisma.accessGrantEmail.findUniqueOrThrow({ where: { id: grant.id } })).status, 'FAILED');
+    assert.equal((await request('POST', '/mail/access-grants/' + grant.id + '/retry', {}, token)).status, 201);
+    smtpError = undefined;
+    await queue.drain();
+    await queue.drain();
+    assert.equal((await prisma.accessGrantEmail.findUniqueOrThrow({ where: { id: grant.id } })).status, 'SENT');
+    assert.equal(send.mock.callCount(), 2);
+    assert.equal((await request('POST', '/mail/access-grants/' + grant.id + '/retry', {}, token)).status, 409);
+
+    appTest.mock.method(cloudflare, 'updateAccessApp', async (id: string, payload: CloudflareAccessApplication) => {
+      const updated = { ...payload, id };
+      provisioned.set(id, updated);
+      return reply(updated);
+    });
+    const updated = await request('PUT', '/applications/' + accessOnly.id, {
+      accessMode: 'configure', policy: { type: 'RESTRICTED', policyId: 'allow-policy' },
+    }, token);
+    assert.equal(updated.status, 200);
+    const editGrant = await prisma.accessGrantEmail.findFirstOrThrow({ where: { accessAppId: accessOnly.accessAppId! } });
+    assert.equal(editGrant.recipient, 'staff@example.test');
+    smtpError = new SmtpDeliveryError('SMTP acceptance could not be confirmed.', true);
+    await queue.drain();
+    assert.equal((await prisma.accessGrantEmail.findUniqueOrThrow({ where: { id: editGrant.id } })).status, 'UNCERTAIN');
+    const retryPath = '/mail/access-grants/' + editGrant.id + '/retry';
+    assert.equal((await request('POST', retryPath, {}, token)).status, 409);
+    assert.equal((await request('POST', retryPath, { confirmUncertain: true }, token)).status, 201);
+    smtpError = undefined;
+    await queue.drain();
+    assert.equal((await prisma.accessGrantEmail.findUniqueOrThrow({ where: { id: editGrant.id } })).status, 'SENT');
+    const history = requireResult(await request<AccessGrantEmailHistory>('GET', '/mail/access-grants', undefined, token));
+    assert.deepEqual(new Set(history.emails.map(email => email.id)), new Set([grant.id, editGrant.id]));
+    assert.equal(history.hasMore, false);
+    assert.equal((await request('GET', '/mail/access-grants?page=-2', undefined, token)).status, 400);
 
     assert.equal((await cloudflare.importData()).applications, 1);
     const applications = prisma.application;
@@ -494,6 +549,38 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
     assert.equal(saved.purpose_justification_prompt, original.purpose_justification_prompt);
     assert.equal(update.mock.callCount(), 1);
     assert.deepEqual(linked.map(app => app.policies[0].precedence), [2, 1]);
+  });
+
+  await t.test('queues new grants from a reusable policy edit only for affected users and apps', async policyTest => {
+    const cloudflare = app.get(CloudflareService);
+    const prisma = app.get(PrismaService);
+    const reply = <T,>(result: T): CloudflareResponse<T> => ({ success: true, result: structuredClone(result), errors: [], messages: [] });
+    const email = (value: string) => ({ email: { email: value } });
+    let shared: CloudflareAccessPolicy = { id: 'mail-policy', name: 'Mail', account_id: 'account', decision: 'allow',
+      include: [email('already@example.test')], reusable: true };
+    const linked = [{ id: 'mail-one', name: 'Mail App One', type: 'self_hosted', policies: [{ id: shared.id }] },
+      { id: 'mail-two', name: 'Mail App Two', type: 'self_hosted', policies: [{ id: shared.id }] }];
+    const block = { ...shared, id: 'blocked', decision: 'deny', include: [email('new@example.test')], precedence: 1 };
+    policyTest.mock.method(cloudflare, 'getAccessPolicy', async () => reply(shared));
+    policyTest.mock.method(cloudflare, 'getAllAccessApps', async () => structuredClone(linked));
+    policyTest.mock.method(cloudflare, 'getAccessApp', async (id: string) => reply(linked.find(app => app.id === id)));
+    policyTest.mock.method(cloudflare, 'getAccessApplicationPolicies', async (id: string) => id === 'mail-two'
+      ? [block, { ...shared, precedence: 2 }] : [{ ...shared, precedence: 2 }]);
+    policyTest.mock.method(cloudflare, 'updateAccessPolicy', async (_id: string, payload: Partial<CloudflareAccessPolicy>) => {
+      shared = { ...shared, ...payload };
+      return reply(shared);
+    });
+    const changes = { include: [email('already@example.test'), email('new@example.test'), email('NEW@example.test')] };
+    assert.equal((await request('PUT', '/policies/mail-policy', { changes }, token)).status, 200);
+    assert.equal((await request('PUT', '/policies/mail-policy', { changes }, token)).status, 200);
+    const queued = await prisma.accessGrantEmail.findMany({ where: { accessAppId: { in: linked.map(app => app.id) } } });
+    assert.deepEqual(queued.map(row => [row.accessAppId, row.recipient]), [['mail-one', 'new@example.test']]);
+
+    shared = { ...shared, include: [email('already@example.test')] };
+    const send = policyTest.mock.method(app.get(SmtpService), 'sendGrant', async () => { throw new Error('Should not send after access is removed'); });
+    await app.get(AccessGrantMailService).drain();
+    assert.equal(send.mock.callCount(), 0);
+    assert.equal((await prisma.accessGrantEmail.findUniqueOrThrow({ where: { id: queued[0].id } })).status, 'CANCELLED');
   });
 
   await t.test('linking reads current login methods and updates Cloudflare only on request', async loginTest => {

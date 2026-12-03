@@ -1,10 +1,12 @@
 import { Injectable, BadRequestException, ConflictException, PayloadTooLargeException } from '@nestjs/common';
+import { isIP } from 'node:net';
 import { PrismaService } from '../prisma.service';
 import { encrypt, decrypt } from '../utils/crypto.util';
 import { CloudflareConfigData, SmtpConfigData, ServerProfile, SetupVerificationResult, RequestResponse } from '../shared/types';
 import { CloudflareService } from '../cloudflare/cloudflare.service';
 import { normalizeServerLogoUrl, SERVER_LOGO_MAX_BYTES, serverLogoFilename } from '../shared/server-branding';
 import { createServerLogoStorage } from './server-logo';
+import { mailAddress } from '../mail/mail-address';
 
 const CONFIG_KEYS = {
   CF_ACCOUNT_ID: 'cf_account_id',
@@ -18,12 +20,14 @@ const CONFIG_KEYS = {
   SMTP_USER: 'smtp_user',
   SMTP_PASS: 'smtp_pass',
   SMTP_ENC: 'smtp_enc',
+  SMTP_FROM: 'smtp_from',
   SERVER_PROFILE: 'server_profile'
 } as const;
 
 type ConfigKey = (typeof CONFIG_KEYS)[keyof typeof CONFIG_KEYS];
 type ConfigStore = Pick<PrismaService, 'configuration'>;
 const CLOUDFLARE_CREDENTIAL_KEYS = [CONFIG_KEYS.CF_EMAIL, CONFIG_KEYS.CF_ACCOUNT_ID, CONFIG_KEYS.CF_GLOBAL_API_KEY];
+const SMTP_CONNECTION_KEYS = [CONFIG_KEYS.SMTP_HOST, CONFIG_KEYS.SMTP_PORT, CONFIG_KEYS.SMTP_USER, CONFIG_KEYS.SMTP_ENC, CONFIG_KEYS.SMTP_PASS];
 const VERIFIED_SETUP = 'cloudflare-verified-v1';
 const SERVER_PROFILE_FIELDS = ['name', 'logoUrl', 'website', 'description'] as const;
 
@@ -144,23 +148,25 @@ export class SetupService {
   }
 
   async saveSmtpConfig(data: SmtpConfigData) {
-    if (!data.password) {
+    const { host, port, username, encryption, password, senderOverride } = validateSmtpConfig(data);
+    if (!password && !await this.getConfigValue(CONFIG_KEYS.SMTP_PASS)) {
       throw new BadRequestException('SMTP password is required');
     }
 
-    await this.setConfigEntries({
-      [CONFIG_KEYS.SMTP_HOST]: data.host,
-      [CONFIG_KEYS.SMTP_PORT]: String(data.port),
-      [CONFIG_KEYS.SMTP_USER]: data.username,
-      [CONFIG_KEYS.SMTP_PASS]: encrypt(data.password),
-      [CONFIG_KEYS.SMTP_ENC]: data.encryption
-    });
+    await this.prisma.$transaction(db => this.setConfigEntries({
+      [CONFIG_KEYS.SMTP_HOST]: host,
+      [CONFIG_KEYS.SMTP_PORT]: String(port),
+      [CONFIG_KEYS.SMTP_USER]: username,
+      [CONFIG_KEYS.SMTP_PASS]: password ? encrypt(password) : undefined,
+      [CONFIG_KEYS.SMTP_ENC]: encryption,
+      [CONFIG_KEYS.SMTP_FROM]: senderOverride,
+    }, db));
 
     return { success: true };
   }
 
   async getSmtpConfig() {
-    const config = await this.getConfigEntries([CONFIG_KEYS.SMTP_HOST, CONFIG_KEYS.SMTP_PORT, CONFIG_KEYS.SMTP_USER, CONFIG_KEYS.SMTP_ENC]);
+    const config = await this.getConfigEntries([CONFIG_KEYS.SMTP_HOST, CONFIG_KEYS.SMTP_PORT, CONFIG_KEYS.SMTP_USER, CONFIG_KEYS.SMTP_ENC, CONFIG_KEYS.SMTP_FROM]);
 
     if (!config[CONFIG_KEYS.SMTP_HOST] && !config[CONFIG_KEYS.SMTP_USER] && !config[CONFIG_KEYS.SMTP_ENC]) {
       return null;
@@ -170,8 +176,36 @@ export class SetupService {
       host: config[CONFIG_KEYS.SMTP_HOST] || '',
       port: Number(config[CONFIG_KEYS.SMTP_PORT] || 0),
       username: config[CONFIG_KEYS.SMTP_USER] || '',
-      encryption: config[CONFIG_KEYS.SMTP_ENC] || ''
+      encryption: config[CONFIG_KEYS.SMTP_ENC] || '',
+      sender: config[CONFIG_KEYS.SMTP_FROM] || '',
     };
+  }
+
+  async getSmtpDeliverySettings() {
+    const config = await this.getConfigEntries([...SMTP_CONNECTION_KEYS, CONFIG_KEYS.SMTP_FROM]);
+    const host = config[CONFIG_KEYS.SMTP_HOST];
+    const port = Number(config[CONFIG_KEYS.SMTP_PORT]);
+    const username = config[CONFIG_KEYS.SMTP_USER];
+    const encryption = config[CONFIG_KEYS.SMTP_ENC];
+    const encryptedPassword = config[CONFIG_KEYS.SMTP_PASS];
+    const sender = mailAddress(config[CONFIG_KEYS.SMTP_FROM] || username);
+    if (!host || !validSmtpHost(host) || !validSmtpPort(port) || !validSmtpEncryption(encryption) || !username || !encryptedPassword || !sender) return null;
+    return { host, port, username, encryption, sender, encryptedPassword };
+  }
+
+  async getSmtpTestSettings(draft: SmtpConfigData) {
+    const { host, port, username, encryption, sender, password } = validateSmtpConfig(draft);
+    const settings = { host, port, username, encryption, sender };
+    if (password) return { ...settings, encryptedPassword: encrypt(password) };
+
+    const saved = await this.getConfigEntries(SMTP_CONNECTION_KEYS);
+    const encryptedPassword = saved[CONFIG_KEYS.SMTP_PASS];
+    if (!encryptedPassword || host.toLowerCase() !== saved[CONFIG_KEYS.SMTP_HOST]?.toLowerCase() ||
+        port !== Number(saved[CONFIG_KEYS.SMTP_PORT]) || username !== saved[CONFIG_KEYS.SMTP_USER] ||
+        encryption !== saved[CONFIG_KEYS.SMTP_ENC]) {
+      throw new BadRequestException('Enter the SMTP password to test these connection settings.');
+    }
+    return { ...settings, encryptedPassword };
   }
 
   async saveServerProfile(data: unknown): Promise<ServerProfile> {
@@ -379,4 +413,33 @@ export class SetupService {
 
     await this.setConfigEntries(values);
   }
+}
+
+function validSmtpHost(host: string) {
+  return !!isIP(host) || (host.length <= 253 && host.split('.').every(label =>
+    /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label)));
+}
+
+function validSmtpPort(port: number) {
+  return Number.isInteger(port) && port >= 1 && port <= 65535;
+}
+
+function validSmtpEncryption(mode: unknown): mode is 'SSL' | 'TLS' | 'NONE' {
+  return mode === 'SSL' || mode === 'TLS' || mode === 'NONE';
+}
+
+function validateSmtpConfig(data: SmtpConfigData) {
+  const host = typeof data?.host === 'string' ? data.host.trim() : '';
+  const username = typeof data?.username === 'string' ? data.username.trim() : '';
+  const senderOverride = typeof data?.sender === 'string' ? data.sender.trim() : '';
+  if (!validSmtpHost(host) || !validSmtpPort(data?.port) || !validSmtpEncryption(data?.encryption) ||
+      !username || /[\r\n\0]/.test(username)) {
+    throw new BadRequestException('Enter a valid SMTP host, port, username, and encryption mode.');
+  }
+  const sender = mailAddress(senderOverride || username);
+  if (!sender || (data.sender !== undefined && typeof data.sender !== 'string')) {
+    throw new BadRequestException('Enter a valid SMTP sender email address.');
+  }
+  if (data.password !== undefined && typeof data.password !== 'string') throw new BadRequestException('Enter a valid SMTP password.');
+  return { host, port: data.port, username, encryption: data.encryption, sender, senderOverride, password: data.password };
 }

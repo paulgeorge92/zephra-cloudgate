@@ -6,7 +6,8 @@ import { isAxiosError } from 'axios';
 import { Save, Cloud, Server, Mail, ShieldCheck, Hash, AlertCircle, CheckCircle, Download } from 'lucide-react';
 import AppLayout from '@/components/layout/AppLayout';
 import ServerLogoFields from '@/components/branding/ServerLogoFields';
-import { getCloudflareConfig, getSmtpConfig, getServerProfile, saveCloudflareConfig, saveSmtpConfig, saveServerProfile, getMe, updateAdminProfile, importCloudflareData } from '@/lib/api';
+import AccessGrantEmails from '@/components/settings/AccessGrantEmails';
+import { getCloudflareConfig, getSmtpConfig, getServerProfile, saveCloudflareConfig, saveSmtpConfig, saveServerProfile, getMe, updateAdminProfile, importCloudflareData, sendSmtpTest } from '@/lib/api';
 import { Select, SelectTrigger, SelectContent, SelectItem, SelectPortal } from '@/components/ui/select';
 import { CloudflareConfigData, SmtpConfigData, ServerProfile } from '@shared/types';
 
@@ -120,9 +121,24 @@ export default function SettingsPage() {
     setSaving('smtp');
     try {
       await saveSmtpConfig(smtp);
+      setSmtp(prev => ({ ...prev, password: '' }));
       setMessage({ type: 'success', text: 'SMTP settings saved successfully.' });
-    } catch (err: any) {
-      setMessage({ type: 'error', text: err.response?.data?.message || 'Failed to save SMTP settings.' });
+    } catch (error) {
+      const detail = isAxiosError<{ message?: string }>(error) ? error.response?.data?.message : undefined;
+      setMessage({ type: 'error', text: detail || 'Failed to save SMTP settings.' });
+    } finally {
+      setSaving(null);
+    }
+  };
+
+  const handleSmtpTest = async () => {
+    setSaving('smtp-test');
+    try {
+      const { data } = await sendSmtpTest(smtp);
+      setMessage({ type: 'success', text: `SMTP accepted the test email for ${data.result?.recipient ?? 'your administrator address'}.` });
+    } catch (error) {
+      const detail = isAxiosError<{ message?: string }>(error) ? error.response?.data?.message : undefined;
+      setMessage({ type: 'error', text: detail || 'CloudGate could not send the SMTP test email.' });
     } finally {
       setSaving(null);
     }
@@ -356,7 +372,10 @@ export default function SettingsPage() {
                   <h2 className="text-lg font-bold text-white">SMTP Settings</h2>
                   <p className="text-xs text-slate-500 uppercase tracking-wider font-bold">Email Notifications</p>
                 </div>
-                <button onClick={handleSaveSmtp} disabled={!!saving} className="ml-auto btn-orange !py-2 !px-4 text-sm flex items-center gap-2">
+                <button type="button" onClick={handleSmtpTest} disabled={!!saving} className="ml-auto btn-secondary text-sm">
+                  {saving === 'smtp-test' ? 'Sending…' : 'Send test email'}
+                </button>
+                <button onClick={handleSaveSmtp} disabled={!!saving} className="btn-orange !py-2 !px-4 text-sm flex items-center gap-2">
                   {saving === 'smtp' ? <span className="w-4 h-4 rounded-full border-2 border-white/50 border-t-white animate-spin" /> : <Save className="w-4 h-4" />}
                   Save
                 </button>
@@ -375,12 +394,12 @@ export default function SettingsPage() {
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-white mb-2">Username</label>
-                  <input type="email" value={smtp.username} onChange={e => setSmtp({ ...smtp, username: e.target.value })}
+                  <input type="text" value={smtp.username} onChange={e => setSmtp({ ...smtp, username: e.target.value })}
                     placeholder="you@example.com" className="input-glass" />
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-white mb-2">Password</label>
-                  <input type="password" value={smtp.password} onChange={e => setSmtp({ ...smtp, password: e.target.value })}
+                  <input type="password" autoComplete="new-password" value={smtp.password} onChange={e => setSmtp({ ...smtp, password: e.target.value })}
                     placeholder="••••••••" className="input-glass" />
                 </div>
                 <div>
@@ -389,14 +408,21 @@ export default function SettingsPage() {
                     <SelectTrigger className="w-full" />
                     <SelectPortal>
                       <SelectContent>
-                        <SelectItem value="TLS">TLS</SelectItem>
-                        <SelectItem value="SSL">SSL</SelectItem>
+                        <SelectItem value="TLS">TLS (STARTTLS)</SelectItem>
+                        <SelectItem value="SSL">SSL (implicit TLS)</SelectItem>
                         <SelectItem value="NONE">None</SelectItem>
                       </SelectContent>
                     </SelectPortal>
                   </Select>
                 </div>
+                <label className="col-span-2 md:col-span-1 block text-xs font-semibold text-white">
+                  Sender email
+                  <input type="email" value={smtp.sender ?? ''} onChange={e => setSmtp({ ...smtp, sender: e.target.value })}
+                    placeholder="Defaults to SMTP username" className="input-glass mt-2" />
+                </label>
               </div>
+              <p className="mt-3 text-sm text-slate-400">Test emails use the values above without saving. Leave the password blank to use the saved password with the same connection settings.</p>
+              <AccessGrantEmails />
             </section>
           </div>
         </div>

@@ -2,10 +2,12 @@ import { BadGatewayException, BadRequestException, ConflictException, Injectable
 import { CloudflareService } from '../cloudflare/cloudflare.service';
 import { CloudflareAccessApplication, CloudflareResponse } from '../cloudflare/cloudflare.types';
 import { mergePolicyDefinition } from './access-policy-fields';
+import { AccessGrantsService } from '../mail/access-grants.service';
+import { policyJson } from '../applications/application-policy-set';
 
 @Injectable()
 export class PoliciesService {
-  constructor(private readonly cloudflare: CloudflareService) {}
+  constructor(private readonly cloudflare: CloudflareService, private readonly grants: AccessGrantsService) {}
 
   async findAll(page?: number, per_page?: number) {
     return this.cloudflare.getAccessPolicies(page, per_page);
@@ -31,10 +33,14 @@ export class PoliciesService {
       throw new ConflictException('This Access policy changed. Reload the policy before saving.');
     }
     const payload = mergePolicyDefinition(body.changes, current.result);
+    const fields = ['decision', 'include', 'exclude', 'require', 'approval_required', 'purpose_justification_required', 'mfa_config'] as const;
+    const changed = fields.some(field => policyJson(payload[field]) !== policyJson(current.result[field]));
+    const linked = changed ? await this.grants.snapshotLinked(id) : [];
     const result = await this.cloudflare.updateAccessPolicy(id, payload).catch(() => {
       throw new BadGatewayException('Cloudflare could not update the reusable Access policy.');
     });
     if (!result.success || result.result?.id !== id) throw new BadGatewayException('Cloudflare did not confirm the reusable policy update.');
+    if (linked.length) await this.grants.queueLinked(linked);
     return result.result;
   }
 

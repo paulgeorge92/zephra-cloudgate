@@ -57,6 +57,21 @@ model ApplicationRollback {
   failure       String?
 }
 
+model AccessGrantEmail {
+  id              String   @id @default(uuid())
+  accountId       String
+  accessAppId     String
+  applicationName String
+  recipient       String
+  status          String   @default("PENDING")
+  failure         String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([status, createdAt])
+  @@index([accountId, createdAt])
+}
+
 model UnpublishedTunnelHostname {
   hostname  String   @id
   removedAt DateTime @default(now())

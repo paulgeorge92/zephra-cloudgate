@@ -529,7 +529,7 @@ export default function SetupWizard({ adminExists }: { adminExists: boolean }) {
               </div>
               <div>
                 <label className="block text-xs font-semibold text-white mb-1.5">Username</label>
-                <input type="email" placeholder="you@example.com" value={smtp.username}
+                <input type="text" placeholder="you@example.com" value={smtp.username}
                   onChange={(e) => setSmtp(s => ({ ...s, username: e.target.value }))} className="input-glass" />
               </div>
               <div>
@@ -543,13 +543,18 @@ export default function SetupWizard({ adminExists }: { adminExists: boolean }) {
                   <SelectTrigger className="w-full" />
                   <SelectPortal>
                     <SelectContent>
-                      <SelectItem value="TLS">TLS</SelectItem>
-                      <SelectItem value="SSL">SSL</SelectItem>
+                      <SelectItem value="TLS">TLS (STARTTLS)</SelectItem>
+                      <SelectItem value="SSL">SSL (implicit TLS)</SelectItem>
                       <SelectItem value="NONE">None</SelectItem>
                     </SelectContent>
                   </SelectPortal>
                 </Select>
               </div>
+              <label className="col-span-2 md:col-span-1 block text-xs font-semibold text-white">
+                Sender email
+                <input type="email" placeholder="Defaults to SMTP username" value={smtp.sender ?? ''}
+                  onChange={e => setSmtp(s => ({ ...s, sender: e.target.value }))} className="input-glass mt-2" />
+              </label>
             </div>
           </div>
         )}

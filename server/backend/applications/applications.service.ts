@@ -11,6 +11,7 @@ import { readLoginMethods } from './application-login-methods';
 import { readApplicationPolicySettings } from './application-policy-set';
 import { rememberResources } from './application-resources';
 import { assertApplicationAssignmentsAvailable, newApplicationAssignments } from './application-assignments';
+import { AccessGrantsService } from '../mail/access-grants.service';
 
 @Injectable()
 export class ApplicationsService {
@@ -18,6 +19,7 @@ export class ApplicationsService {
     private prisma: PrismaService,
     private cloudflare: CloudflareService,
     private edit: ApplicationEditService,
+    private grants: AccessGrantsService,
   ) {}
 
   private async checkHealth(destinationUrl: string): Promise<HealthStatus> {
@@ -222,9 +224,11 @@ export class ApplicationsService {
     const planned = await this.edit.planPolicies(accessPlan, data.policySet);
     const access = await this.edit.planLoginMethods(planned, data.loginMethods);
     const changes = this.edit.rollback.start(name);
+    const previousGrants = access.payload?.policies && await this.grants.snapshot(access.id);
     let app: StoredApplication;
     try {
       const accessAppId = await this.edit.applyAccess(access, changes);
+      const emails = previousGrants ? await this.grants.prepare(previousGrants, accessAppId, name) : [];
       app = await this.prisma.$transaction(async db => {
         await assertApplicationAssignmentsAvailable(db, assignments);
         const saved = await db.application.create({ data: {
@@ -232,6 +236,7 @@ export class ApplicationsService {
           exposureType: ApplicationExposureTypeEnum.LOCAL, accessAppId,
           managedResources: rememberResources(null, accessAppId && !existingAccessId ? [{ kind: 'access', id: accessAppId }] : []),
         } });
+        await this.grants.enqueue(db, emails);
         await changes.commit(db);
         return saved;
       });

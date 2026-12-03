@@ -137,6 +137,7 @@ test('dev SQLite initialization preserves existing records and records the upgra
     assert.equal(history[0].checksum, createHash('sha256').update(readFileSync(pending)).digest('hex'));
     assert.ok(history[0].finished_at);
     assert.equal(db.prepare('SELECT count(*) AS count FROM "ApplicationRollback"').get().count, 0);
+    assert.equal(db.prepare('SELECT count(*) AS count FROM "AccessGrantEmail"').get().count, 0);
   });
 });
 

@@ -6,6 +6,7 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Added
 
+- Email recipients when CloudGate verifies a new individual Cloudflare Access grant. Settings can send an SMTP test email and show or retry grant email deliveries.
 - Retry interrupted application rollbacks from the Applications page. CloudGate records DNS, tunnel, Access, and WARP steps in SQLite and preserves Access protection while routing recovery is unresolved.
 - Preview and delete an application’s verified Cloudflare resources and resume cleanup after a failure.
 - Edit reusable Cloudflare Access policies and manage ordered reusable or app-only policies from Add and Edit Application.
@@ -26,6 +27,7 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Fixed
 
+- Use the current SMTP form values for test emails without saving them. Outgoing email uses the saved Instance Name as the sender display name.
 - Apply pending SQLite migrations on startup for databases with Prisma migration history. Preserve existing rows and roll back the schema and migration history together on failure.
 - Require an explicit reusable Access policy for Protected application deployment. Review all hostnames in the wizard and verify Cloudflare Access before publishing tunnel ingress or DNS.
 - Deleting a tunnel hostname previews its Cloudflare Access changes, deletes Access apps serving only that hostname, and removes it from Access apps with other destinations.

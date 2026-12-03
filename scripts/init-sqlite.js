@@ -130,6 +130,7 @@ function initializeLegacyDatabase() {
     [applicationColumns.has('sharedPublicHostnames'), '20261130030000_track_reused_public_hostnames'],
     [applicationColumns.has('managedResources') && applicationColumns.has('deletionProgress'), '20261203000000_track_application_cleanup'],
     [tableExists('ApplicationRollback'), '20261203010000_track_application_rollback'],
+    [tableExists('AccessGrantEmail'), '20261203020000_queue_access_grant_emails'],
   ].filter(([applied]) => !applied);
   for (const [, name] of pending) {
     applyMigration(name, readMigration(name));

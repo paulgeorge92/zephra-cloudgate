@@ -562,6 +562,21 @@ export interface SmtpConfigData {
   username: string;
   password?: string;
   encryption: string;
+  sender?: string;
+}
+
+export interface AccessGrantEmailStatus {
+  id: string;
+  applicationName: string;
+  recipient: string;
+  status: 'PENDING' | 'SENDING' | 'SENT' | 'FAILED' | 'UNCERTAIN' | 'CANCELLED';
+  failure: string | null;
+  createdAt: string;
+}
+
+export interface AccessGrantEmailHistory {
+  emails: AccessGrantEmailStatus[];
+  hasMore: boolean;
 }
 
 export interface SystemStats {

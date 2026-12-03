@@ -64,7 +64,9 @@ Retain completed items and record validation or link to the relevant change befo
   - [x] Require a current confirmation, record cleanup progress, and delete the local record last. [Cleanup regression coverage](../server/backend/applications/application-delete.spec.ts) and [authenticated API coverage](../server/backend/auth/admin-account.spec.ts).
 - [x] **APP-12** Roll back verified DNS, ingress, Access and policy settings, login methods, and WARP changes when Add or Edit fails. Keep encrypted progress and show which steps need retry or Cloudflare review.
   - [x] Resume interrupted compensation and repair recreated DNS references. [Rollback regression coverage](../server/backend/applications/application-edit.spec.ts) and [authenticated retry coverage](../server/backend/auth/admin-account.spec.ts).
-- [ ] **APP-13** Email Cloudflare users when access to an app or service is granted, once SMTP delivery is configured.
+- [x] **APP-13** Email users when CloudGate verifies a new individual Cloudflare Access grant and SMTP is configured. Support direct emails, verified email lists, and resolvable Access groups in Add, Edit, and reusable policy updates.
+  - [x] Test the SMTP values currently in Settings without saving and use the saved Server Profile instance name in the From header. [SMTP regression coverage](../server/backend/mail/smtp.service.spec.ts).
+  - [x] Queue delivery in SQLite and offer delivery history, retries, and a test email in Settings. [Recipient evaluation](../server/backend/mail/access-grant-rules.spec.ts), [SMTP transport](../server/backend/mail/smtp.service.spec.ts), and [authenticated API coverage](../server/backend/auth/admin-account.spec.ts).
 - [x] **APP-14** Discover published tunnel hostnames during Import All, including routes without Access. Group verified routes by configured origin. Use the matching Access app name when available, or the origin when it is missing. Preserve distinct Access app links and reuse existing CloudGate application IDs when routes and Access links reconcile.
   - [x] Preserve CloudGate-edited application names and logos during repeated imports, including deliberately removed logos. Continue refreshing verified Cloudflare routing and provider-managed display values. [API and migration regression coverage](../server/backend/auth/admin-account.spec.ts).
 
@@ -140,7 +142,7 @@ Retain completed items and record validation or link to the relevant change befo
 - [ ] **LOG-08** Add allowed, blocked, and overridden status filters, user and date filters, and grouping by hostname or domain.
 - [ ] **LOG-09** **Partial.** Expose a job history and status view. SQLite tracks start, success, and failure. Show the timeline and include skipped windows.
 - [x] **NTF-01** Show unread notifications on the dashboard and mark them read when the notification table is available.
-- [ ] **NTF-02** **Partial.** Send job completion and failure emails. SMTP settings are stored. Add connection checks, delivery, and actionable failure feedback.
+- [ ] **NTF-02** **Partial.** Send job completion and failure emails. SMTP delivery and the Settings test action exist under APP-13. Connect job outcomes to email delivery and expose job-specific failure feedback.
 - [ ] **NTF-03** Add optional Telegram bot token and destination chat setup with a test action. Send notifications only when Telegram is configured.
 - [ ] **NTF-04** Send weekly DNS, network, and HTTP insights. Add service-down alerts as later work.
 - [ ] **NTF-05** **Needs decision.** Confirm the scope of traffic export, including allowed fields, date ranges, and data-size limits. The existing export button is a placeholder.
