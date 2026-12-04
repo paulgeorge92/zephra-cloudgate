@@ -12,6 +12,7 @@ import {
 import { Modal } from '@/components/ui/Modal';
 import { requireActionSuccess, toast } from '@/lib/toast';
 import TunnelHostnameModal from '@/components/tunnels/TunnelHostnameModal';
+import TunnelHealthBadge from '@/components/tunnels/TunnelHealthBadge';
 import type { TunnelDetail, TunnelHostnameChange } from '@shared/types';
 
 const TABS = [
@@ -151,10 +152,7 @@ export default function TunnelDetailPage({ params }: { params: Promise<{ id: str
             </div>
           </div>
 
-          <div className={`px-4 py-1.5 rounded-full border flex items-center gap-2 text-sm font-bold ${tunnel.status === 'CONNECTED' ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400' : 'bg-yellow-500/10 border-yellow-500/20 text-yellow-500'}`}>
-            <div className={`w-2 h-2 rounded-full ${tunnel.status === 'CONNECTED' ? 'bg-emerald-400 animate-pulse' : 'bg-yellow-500'}`} />
-            {tunnel.status === 'CONNECTED' ? 'Connected' : 'Disconnected'}
-          </div>
+          <TunnelHealthBadge health={tunnel.health} />
         </div>
       </div>
 
@@ -200,6 +198,10 @@ export default function TunnelDetailPage({ params }: { params: Promise<{ id: str
                   <div>
                     <label className="text-xs font-bold text-slate-500 uppercase tracking-widest block mb-1">Architecture</label>
                     <p className="text-white font-medium">cloudflared</p>
+                  </div>
+                  <div>
+                    <label className="text-xs font-bold text-slate-500 uppercase tracking-widest block mb-1">CloudGate apps</label>
+                    <p className="text-white font-medium">{tunnel.applicationCount ?? '—'}</p>
                   </div>
                 </div>
               </div>

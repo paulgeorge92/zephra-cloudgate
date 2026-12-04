@@ -280,7 +280,8 @@ export class ApplicationDeleteService {
     if (!tunnel || tunnel.deleted_at) return null;
     const name = tunnel.name || id;
     const connections = await cfResult('verify tunnel connections', () => this.cf.getTunnelConnections(id));
-    if (tunnel.id !== id || connections.length || !['inactive', 'down'].includes(tunnel.status)) {
+    const verifiedInactive = tunnel.status === 'inactive' || tunnel.status === 'down';
+    if (tunnel.id !== id || connections.length || !verifiedInactive) {
       return { name, reason: 'Tunnel still has active or unverified connectors' };
     }
     const routes = await this.privateRoutes();

@@ -5,9 +5,10 @@ import Link from 'next/link';
 import { requireActionSuccess, toast } from '@/lib/toast';
 import AppLayout from '@/components/layout/AppLayout';
 import { getTunnels, createTunnel, deleteTunnel, getCloudflareConfig } from '@/lib/api';
-import { Plus, Network, Trash2, RefreshCw, Activity, ExternalLink, Clock, Server, AlertTriangle, Layers } from 'lucide-react';
+import { Plus, Network, Trash2, RefreshCw, ExternalLink, Clock, Server, AlertTriangle, Layers } from 'lucide-react';
 import { Pagination } from '@/components/ui/Pagination';
 import { Modal } from '@/components/ui/Modal';
+import TunnelHealthBadge from '@/components/tunnels/TunnelHealthBadge';
 import { Tunnel } from '@shared/types';
 
 export default function TunnelsPage() {
@@ -15,6 +16,7 @@ export default function TunnelsPage() {
   const [pagination, setPagination] = useState<{ total: number; pages: number } | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState('');
   const [showCreate, setShowCreate] = useState(false);
@@ -27,11 +29,13 @@ export default function TunnelsPage() {
 
   const fetchTunnels = (page = 1) => {
     setLoading(true);
+    setLoadError(false);
     Promise.all([
       getTunnels(page, 10),
-      getCloudflareConfig()
+      getCloudflareConfig().catch(() => undefined)
     ])
       .then(([tunnelsRes, cfRes]) => {
+        requireActionSuccess(tunnelsRes.data, 'Could not load tunnels from Cloudflare.');
         setTunnels(tunnelsRes.data.result || []);
         if (tunnelsRes.data.result_info) {
           setPagination({
@@ -39,14 +43,12 @@ export default function TunnelsPage() {
             pages: tunnelsRes.data.result_info.total_pages
           });
         }
-        if (cfRes.data?.result?.accountId) {
+        if (cfRes?.data?.result?.accountId) {
           setAccountId(cfRes.data.result.accountId);
         }
         setCurrentPage(page);
       })
-      .catch((e) => {
-        console.error('Failed to fetch data', e);
-      })
+      .catch(() => setLoadError(true))
       .finally(() => setLoading(false));
   };
 
@@ -143,6 +145,11 @@ export default function TunnelsPage() {
         <div className="flex items-center justify-center h-64">
           <RefreshCw className="w-8 h-8 text-[#f38020] animate-spin" />
         </div>
+      ) : loadError ? (
+        <div className="glass-panel space-y-3 p-10 text-center">
+          <p className="text-sm text-slate-300">CloudGate could not load tunnels from Cloudflare.</p>
+          <button type="button" className="btn-ghost" onClick={() => fetchTunnels(currentPage)}>Try again</button>
+        </div>
       ) : tunnels.length === 0 ? (
         <div className="glass-panel p-16 text-center">
           <Network className="w-16 h-16 text-slate-600 mx-auto mb-4" />
@@ -158,8 +165,8 @@ export default function TunnelsPage() {
                 <div>
                   <div className="flex justify-between items-start mb-6">
                     <Link href={`/tunnels/${t.id}`} className="flex items-center gap-4 group/identity">
-                      <div className={`p-3 rounded-2xl transition-all group-hover/identity:scale-105 ${t.status === 'CONNECTED' ? 'bg-emerald-500/10 border border-emerald-500/20' : 'bg-yellow-500/10 border border-yellow-500/20'}`}>
-                        <Server className={`w-6 h-6 ${t.status === 'CONNECTED' ? 'text-emerald-400' : 'text-yellow-400'}`} />
+                      <div className={`p-3 rounded-2xl transition-all group-hover/identity:scale-105 ${t.health === 'HEALTHY' ? 'bg-emerald-500/10 border border-emerald-500/20' : 'bg-yellow-500/10 border border-yellow-500/20'}`}>
+                        <Server className={`w-6 h-6 ${t.health === 'HEALTHY' ? 'text-emerald-400' : 'text-yellow-400'}`} />
                       </div>
                       <div>
                         <h3 className="font-bold text-white text-lg group-hover/identity:text-[#f38020] transition-colors">{t.name}</h3>
@@ -169,9 +176,7 @@ export default function TunnelsPage() {
                       </div>
                     </Link>
                     <div className="flex items-center gap-2">
-                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider border ${t.status === 'CONNECTED' ? 'text-emerald-400 border-emerald-500/30 bg-emerald-500/10' : 'text-yellow-400 border-yellow-500/30 bg-yellow-500/10'}`}>
-                        {t.status}
-                      </span>
+                      <TunnelHealthBadge health={t.health} />
                       <button onClick={() => handleDeleteClick(t.id, t.name)} className="text-slate-500 hover:text-red-400 p-2 rounded-lg hover:bg-red-500/10 transition-all">
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -179,16 +184,6 @@ export default function TunnelsPage() {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-y-4 gap-x-6 mb-6 py-4 border-y border-white/5">
-                    <div className="flex flex-col gap-1 min-w-[80px]">
-                      <div className="flex items-center gap-1.5 text-slate-500">
-                        <Activity className="w-3 h-3 text-emerald-400" />
-                        <span className="text-[10px] font-bold uppercase tracking-wider">Status</span>
-                      </div>
-                      <p className={`text-xs font-bold ${t.status === 'CONNECTED' ? 'text-emerald-400' : 'text-yellow-400'}`}>
-                        {t.status === 'CONNECTED' ? 'Active' : 'Offline'}
-                      </p>
-                    </div>
-                    
                     <div className="flex flex-col gap-1 min-w-[80px]">
                       <div className="flex items-center gap-1.5 text-slate-500">
                         <Clock className="w-3 h-3 text-[#f38020]" />
@@ -202,10 +197,10 @@ export default function TunnelsPage() {
                     <div className="flex flex-col gap-1 min-w-[80px]">
                       <div className="flex items-center gap-1.5 text-slate-500">
                         <Layers className="w-3 h-3 text-blue-400" />
-                        <span className="text-[10px] font-bold uppercase tracking-wider">Apps</span>
+                        <span className="text-[10px] font-bold uppercase tracking-wider">CloudGate apps</span>
                       </div>
                       <p className="text-xs font-bold text-white">
-                        {t.applicationCount || 0}
+                        {t.applicationCount ?? 'Unavailable'}
                       </p>
                     </div>
 
@@ -215,7 +210,7 @@ export default function TunnelsPage() {
                         <span className="text-[10px] font-bold uppercase tracking-wider">Routes</span>
                       </div>
                       <p className="text-xs font-bold text-white">
-                        {t.routes?.length || 0}
+                        {t.routes?.length ?? '—'}
                       </p>
                       {t.routes && t.routes.length > 0 && (
                         <div className="absolute bottom-full left-0 mb-2 invisible group-hover/routes:visible bg-black/95 border border-white/10 rounded-lg p-3 z-20 w-max max-w-[200px] shadow-2xl backdrop-blur-xl">

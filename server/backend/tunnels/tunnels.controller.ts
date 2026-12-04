@@ -28,8 +28,7 @@ export class TunnelsController {
 
   @Get()
   async findAll(@Query('page') page?: number, @Query('per_page') per_page?: number): Promise<RequestResponse<Tunnel[]>> {
-    const response = await this.tunnels.findAll(page, per_page);
-    return { ...response, success: true };
+    return this.tunnels.findAll(page, per_page);
   }
 
   @Get(':id/detail')

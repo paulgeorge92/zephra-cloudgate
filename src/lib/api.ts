@@ -126,7 +126,8 @@ export const updateTunnel = (id: string, name: string) => api.post<RequestRespon
 export const getTunnelStatus = (id: string) => api.get<RequestResponse<{ status: string }>>(`/api/v1/tunnels/${id}/status`);
 export const getTunnelToken = (id: string) => api.get<RequestResponse<{ token: string }>>(`/api/v1/tunnels/${id}/token`);
 export const getTunnelDetail = (id: string) => api.get<RequestResponse<TunnelDetail>>(`/api/v1/tunnels/${id}/detail`);
-export const getTunnel = (id: string) => api.get<RequestResponse<Tunnel>>(`/api/v1/tunnels/${id}`);
+export const getTunnel = (id: string, signal?: AbortSignal) =>
+  api.get<RequestResponse<Tunnel>>(`/api/v1/tunnels/${encodeURIComponent(id)}`, { signal });
 export const manageTunnelRoutes = (id: string, action: 'ADD' | 'DELETE', cidr?: string, routeId?: string) => api.post<void>(`/api/v1/tunnels/${id}/routes`, { action, cidr, routeId });
 export const manageTunnelConfig = (id: string, ingressRules: IngressRule[]) => api.post<void>(`/api/v1/tunnels/${id}/config`, { ingressRules });
 export const previewTunnelHostnameChange = (id: string, data: TunnelHostnameChange) =>

@@ -4,17 +4,17 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { ArrowLeft, ExternalLink, Globe, Lock, Pencil, Route, Server, ShieldCheck, Waypoints } from 'lucide-react';
+import { ArrowLeft, ExternalLink, Globe, Lock, Pencil, Route, Server, ShieldCheck } from 'lucide-react';
 import AppLayout from '@/components/layout/AppLayout';
 import EditApplicationModal from '@/components/applications/EditApplicationModal';
-import { getAccessApp, getApplication, getTunnel } from '@/lib/api';
-import { Application, Tunnel, HealthStatus } from '@shared/types';
+import ApplicationTunnelHealth from '@/components/applications/ApplicationTunnelHealth';
+import { getAccessApp, getApplication } from '@/lib/api';
+import { Application, HealthStatus } from '@shared/types';
 import { ApplicationExposureTypeEnum } from '@shared/types'
 import { CloudflareAccessApplication, CloudflareAccessPolicy } from '@cloudflare';
 
 type ApplicationDetail = Application & {
   publicUrls?: string[];
-  tunnel?: Tunnel[];
   accessName?: string;
   accessUnavailable?: boolean;
   policy?: Application['policy'] & {
@@ -128,6 +128,10 @@ export default function ApplicationDetailPage() {
   });
 
   const publicUrls = useMemo(() => normalizePublicUrls(app), [app]);
+  const tunnelIds = useMemo(() => {
+    const ids = app?.tunnelIds?.length ? app.tunnelIds : app?.tunnelId ? [app.tunnelId] : [];
+    return [...new Set(ids.map(id => id.trim().toLowerCase()).filter(Boolean))];
+  }, [app?.tunnelIds, app?.tunnelId]);
   const policy = app ? formatPolicy(app) : null;
   const exposure = app ? exposureConfig[app.exposureType] || exposureConfig.PUBLIC : exposureConfig.PUBLIC;
   const ExposureIcon = exposure.icon;
@@ -145,7 +149,6 @@ export default function ApplicationDetailPage() {
         message: 'Unable to fetch health status',
         statusCode: undefined
       });
-      fetchTunnel(appData)
       fetchAppPolicy(appData)
     } catch (err) {
       console.error('Failed to load application', err);
@@ -156,14 +159,6 @@ export default function ApplicationDetailPage() {
     }
 
   };
-
-  const fetchTunnel = async (appData: ApplicationDetail) => {
-    if (!appData || !appData.tunnelIds || appData.tunnelIds.length == 0) return;
-    const tunnelsReq = appData.tunnelIds.map(tunnel => getTunnel(tunnel))
-    const tunnelRes = await Promise.allSettled(tunnelsReq);
-    const tunnel = tunnelRes.flatMap(res => res.status === 'fulfilled' && res.value.data.result ? [res.value.data.result] : []);
-    if (tunnel.length) setApp(current => current?.id === appData.id && current.updatedAt === appData.updatedAt ? { ...current, tunnel } : current);
-  }
 
   const fetchAppPolicy = async (appData: ApplicationDetail) => {
     if (!appData?.accessAppId) return;
@@ -233,7 +228,7 @@ export default function ApplicationDetailPage() {
                     <ExposureIcon className="w-4 h-4" /> {exposure.label}
                   </div>
                   <div className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full border text-xs font-semibold ${healthStyle?.className}`}>
-                    <span className={`w-2 h-2 rounded-full ${healthStyle?.dot}`} /> {healthStyle?.label}
+                    <span className={`w-2 h-2 rounded-full ${healthStyle?.dot}`} /> Origin: {healthStyle?.label}
                   </div>
                 </div>
               </div>
@@ -291,39 +286,7 @@ export default function ApplicationDetailPage() {
                 )}
               </section>
 
-              <section className="xl:col-span-2 glass-panel p-6">
-                <div className="flex items-center gap-2 mb-4">
-                  <Waypoints className="w-5 h-5 text-[#f38020]" />
-                  <h2 className="text-lg font-semibold text-white">Tunnel</h2>
-                </div>
-                {app.tunnel && app.tunnel.length ? (
-                  app.tunnel.map(tunnel => (
-                    <Link href={`/tunnels/${tunnel.cfTunnelId}`} key={tunnel.cfTunnelId}>
-                      <div className="rounded-lg border border-white/10 bg-white/[0.02] p-4">
-                        <div className="flex flex-wrap items-center justify-between gap-3">
-                          <div>
-                            <p className="text-sm font-semibold text-white">{tunnel.name}</p>
-                            <p className="text-xs text-slate-500 font-mono mt-1">{tunnel.cfTunnelId || tunnel.id}</p>
-                          </div>
-                          <span className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full border text-xs font-semibold ${tunnel.status === 'CONNECTED' ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300' : 'border-yellow-500/30 bg-yellow-500/10 text-yellow-300'}`}>
-                            <span className={`w-2 h-2 rounded-full ${tunnel.status === 'CONNECTED' ? 'bg-emerald-400' : 'bg-yellow-300'}`} />
-                            {tunnel.status}
-                          </span>
-                        </div>
-                      </div>
-                    </Link>
-                  ))
-                ) : app.tunnelIds && app.tunnelIds.length ? (
-                  app.tunnelIds.map(tunnel => (
-                    <div className="rounded-lg border border-white/10 bg-white/[0.02] p-4" key={tunnel}>
-                      <p className="text-sm font-semibold text-white">Registered tunnel</p>
-                      <p className="text-xs text-slate-500 font-mono mt-1">{tunnel}</p>
-                    </div>
-                  ))
-                ) : (
-                  <p className="text-sm text-slate-500">No tunnel is registered for this application.</p>
-                )}
-              </section>
+              <ApplicationTunnelHealth key={app.id + ':' + tunnelIds.join(',')} tunnelIds={tunnelIds} />
             </div>
           </>
         )}

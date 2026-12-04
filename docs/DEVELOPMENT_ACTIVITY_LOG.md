@@ -292,3 +292,8 @@ This is an append-only operational record for meaningful repository work. It com
 
 - Committed APP-13 as `e3aaf68` before starting UX-04. Added a fixed, dismissible toast viewport at the root layout and routed action results from Settings and management screens through it.
 - The production build and 107 regression tests passed. Chromium verified scrolled Settings messages, import success and failure, keyboard and mouse dismissal over dialogs, navigation persistence, and narrow-screen placement with mocked APIs. Repository-wide lint reports 10 existing errors.
+
+## 2026-12-04 — Show tunnel health and count saved application links
+
+- Committed UX-04 as `3bce237` before starting TUN-06. Application Details shows live Cloudflare health for each linked tunnel, including failures and removed tunnels, separately from origin health. The tunnel list and overview count saved SQLite application associations, including imported arrays and legacy IDs. The list no longer fetches ingress for app counts.
+- The production build and 110 regression tests passed. Chromium verified independent tunnel states, zero and unavailable counts, direct tunnel links, and Local apps with mocked APIs. Repository-wide lint reports 10 existing errors.

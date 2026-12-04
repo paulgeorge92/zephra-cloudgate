@@ -85,7 +85,7 @@ Retain completed items and record validation or link to the relevant change befo
   - [x] Preview and apply account- and zone-scoped Cloudflare Access changes when a public hostname is deleted. Delete Access apps serving only that hostname, and remove it from apps with other destinations. Clear deleted Access links in SQLite and restore Access before restoring routing on failure. [Service regression coverage](../server/backend/tunnels/tunnel-hostnames.spec.ts) and [API regression coverage](../server/backend/auth/admin-account.spec.ts).
   - Keep multi-hostname apps and their other hostnames. Remove the selected hostname on deletion or replace the link on rename. Origin-only edits keep hostname links and preserve sibling ingress rules.
 - [ ] **TUN-05** Rotate tunnel tokens and explain the impact on connectors.
-- [ ] **TUN-06** **Partial.** Show tunnel health on application details and count apps using local associations. Current counts mix ingress and local references.
+- [x] **TUN-06** Show each linked tunnel’s Cloudflare health on Application Details, separate from origin health. Count saved CloudGate apps once per associated tunnel. [Service coverage](../server/backend/tunnels/tunnels.service.spec.ts). Chromium verified multiple links, unavailable status, and zero counts with mocked APIs.
 - [x] **DNS-01** List Cloudflare zones for application hostname selection.
 - [ ] **DNS-02** **Partial.** Manage app DNS records. Create and delete paths exist. Align browser and API payloads, add ownership lookup, and update or replace records as appropriate when moving hostnames.
 - [ ] **DNS-03** Build zone management for supported create and update operations. Require two explicit confirmations for zone deletion.

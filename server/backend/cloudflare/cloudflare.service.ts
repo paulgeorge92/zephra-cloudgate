@@ -304,7 +304,7 @@ export class CloudflareService {
 
   async getTunnel(id: string): Promise<CloudflareResponse<CloudflareTunnel>> {
     const { accountId } = await this.getClient();
-    return this.apiRequest<CloudflareTunnel>('GET', `/accounts/${accountId}/cfd_tunnel/${id}`);
+    return this.apiRequest<CloudflareTunnel>('GET', `/accounts/${accountId}/cfd_tunnel/${encodeURIComponent(id)}`);
   }
 
   async createTunnel(name: string): Promise<CloudflareTunnelWithToken | undefined> {

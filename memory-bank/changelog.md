@@ -6,6 +6,7 @@ This is the durable feature/change ledger requested for the memory bank. Dates r
 
 ### Fixed
 
+- Show live Cloudflare tunnel health on Application Details and count saved CloudGate apps per linked tunnel (`TUN-06`).
 - Show action results as shared toasts across Settings and the rest of CloudGate (`UX-04`).
 - Test SMTP form changes without saving and use the saved Instance Name as the email sender display name (`APP-13`).
 - Start development and packaged installations with pending SQLite migrations by upgrading Prisma-managed databases in place (`OPS-02`, `APP-11`).

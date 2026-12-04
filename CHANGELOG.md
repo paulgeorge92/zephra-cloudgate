@@ -27,6 +27,7 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Fixed
 
+- Show Cloudflare health for each linked tunnel separately from origin health. Tunnel application counts use saved CloudGate application links.
 - Show save, import, and other action results as dismissible toasts that stay visible while scrolling and across navigation.
 - Use the current SMTP form values for test emails without saving them. Outgoing email uses the saved Instance Name as the sender display name.
 - Apply pending SQLite migrations on startup for databases with Prisma migration history. Preserve existing rows and roll back the schema and migration history together on failure.

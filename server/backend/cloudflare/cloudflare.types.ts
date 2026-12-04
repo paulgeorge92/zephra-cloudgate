@@ -563,7 +563,7 @@ export interface CloudflareTunnel {
   conns_inactive_at: string | null;
   tun_type: string;
   metadata: Record<string, unknown>;
-  status: string;
+  status?: string;
   remote_config: boolean;
   config_src: string;
 }

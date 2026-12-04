@@ -587,11 +587,14 @@ export interface SystemStats {
   uptime: number;
 }
 
+export type TunnelHealth = 'HEALTHY' | 'DEGRADED' | 'DOWN' | 'INACTIVE' | 'UNAVAILABLE';
+
 export interface Tunnel {
   id: string;
   cfTunnelId: string;
   name: string;
   status: 'CONNECTED' | 'DISCONNECTED';
+  health: TunnelHealth;
   applicationCount?: number;
   routes?: string[];
   conns_active_at?: string | null;

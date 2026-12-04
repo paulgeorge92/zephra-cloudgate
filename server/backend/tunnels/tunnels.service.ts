@@ -1,99 +1,79 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadGatewayException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
-import { CloudflareService } from '../cloudflare/cloudflare.service';
-import { IngressRule, Tunnel, TunnelDetail, TunnelStatus } from '../shared/types';
-import { CloudflareResponse } from '../cloudflare/cloudflare.types';
+import { CloudflareRequestError, CloudflareService } from '../cloudflare/cloudflare.service';
+import type { IngressRule, Tunnel, TunnelDetail, TunnelHealth, TunnelStatus } from '../shared/types';
+import type { CloudflareResponse, CloudflareTunnel } from '../cloudflare/cloudflare.types';
+import { parseStoredList } from '../applications/application-fields';
 
 @Injectable()
 export class TunnelsService {
+  private readonly logger = new Logger(TunnelsService.name);
+
   constructor(
     private prisma: PrismaService,
     private cf: CloudflareService
   ) {}
 
   async findAll(page?: number, per_page?: number): Promise<CloudflareResponse<Tunnel[]>> {
-    try {
-      const [cfTunnelsRes, cfRoutesRes, apps] = await Promise.all([this.cf.getTunnels(page, per_page), this.cf.getPrivateNetworks(), this.prisma.application.findMany()]);
-
-      const cfTunnels = cfTunnelsRes?.result || [];
-      const cfRoutes = cfRoutesRes?.result || [];
-
-      // Fetch configurations for each tunnel in parallel
-      const tunnelConfigs = await Promise.all(
-        cfTunnels.map(async (t) => {
-          const configRes = await this.cf.getTunnelConfig(t.id || '');
-          return { cfTunnelId: t.id, config: configRes?.result };
-        })
-      );
-
-      const result = cfTunnels.map((ct): Tunnel => {
-        const routes = cfRoutes.filter((r) => r.tunnel_id === ct.id).map((r) => r.network || '');
-
-        const tConfig = tunnelConfigs.find((tc) => tc.cfTunnelId === ct.id)?.config;
-        const ingressRules = tConfig?.config?.ingress || [];
-
-        // Count applications (ingress rules that have a hostname)
-        const appCount = ingressRules.filter((rule) => rule.hostname).length;
-
-        // Also count applications in local DB that reference this tunnel
-        const localAppsCount = apps.filter((a) => a.tunnelId === ct.id).length;
-
-        return {
-          id: ct.id || '',
-          cfTunnelId: ct.id || '',
-          name: ct.name || '',
-          applicationCount: Math.max(appCount, localAppsCount),
-          routes: routes,
-          conns_active_at: ct.conns_active_at || null,
-          conns_inactive_at: ct.conns_inactive_at || null,
-          createdAt: ct.created_at,
-          status: ct.status === 'healthy' || ct.status === 'degraded' ? 'CONNECTED' : 'DISCONNECTED'
-        };
-      });
-
-      return {
-        result: result,
-        result_info: cfTunnelsRes?.result_info,
-        errors: cfTunnelsRes?.errors || [],
-        messages: cfTunnelsRes?.messages || [],
-        success: cfTunnelsRes?.success || false
-      };
-    } catch (e) {
-      console.error('Failed to merge Cloudflare data in findAll:', e);
-      return {
-        result: [],
-        success: false,
-        errors: [{ code: 500, message: (e as Error).message || 'An error occurred while fetching tunnels' }],
-        messages: []
-      };
+    const [response, routesResponse] = await Promise.all([
+      this.cf.getTunnels(page, per_page).catch(() => { throw new BadGatewayException('CloudGate could not load tunnels from Cloudflare.'); }),
+      this.cf.getPrivateNetworks().catch(() => undefined),
+    ]);
+    if (!response.success || !Array.isArray(response.result) ||
+        response.result.some(tunnel => typeof tunnel?.id !== 'string' || !tunnel.id)) {
+      throw new BadGatewayException('CloudGate could not load tunnels from Cloudflare.');
     }
+    const counts = await this.countApplications(response.result.map(tunnel => tunnel.id));
+    const routes = routesResponse?.success ? routesResponse.result : undefined;
+    return {
+      ...response,
+      result: response.result.map(tunnel => ({
+        ...toTunnel(tunnel),
+        applicationCount: counts?.get(tunnel.id.toLowerCase()),
+        routes: routes?.filter(route => route.tunnel_id === tunnel.id).map(route => route.network || ''),
+      })),
+    };
   }
 
   async findOne(id: string): Promise<Tunnel> {
-    const cfTunnelsRes = await this.cf.getTunnels();
-    const ct = (cfTunnelsRes?.result || []).find((t) => t.id === id);
-    if (!ct) throw new NotFoundException('Tunnel not found in Cloudflare');
-    return {
-      id: ct.id || '',
-      cfTunnelId: ct.id || '',
-      name: ct.name || '',
-      status: ct.status === 'healthy' || ct.status === 'degraded' ? 'CONNECTED' : 'DISCONNECTED'
-    };
+    return toTunnel(await this.readCloudflareTunnel(id));
+  }
+
+  private async readCloudflareTunnel(id: string) {
+    const response = await this.cf.getTunnel(id).catch((error: unknown) => {
+      if (error instanceof CloudflareRequestError && error.status === 404) throw new NotFoundException('Tunnel not found in Cloudflare.');
+      throw new BadGatewayException('CloudGate could not read tunnel health from Cloudflare.');
+    });
+    if (!response.success || !response.result || response.result.id?.toLowerCase() !== id.toLowerCase()) {
+      throw new BadGatewayException('CloudGate could not verify the Cloudflare tunnel.');
+    }
+    if (response.result.deleted_at) throw new NotFoundException('Tunnel not found in Cloudflare.');
+    return response.result;
+  }
+
+  private async countApplications(tunnelIds: string[]) {
+    const counts = new Map(tunnelIds.map(id => [id.toLowerCase(), 0]));
+    if (!counts.size) return counts;
+    // Imports store arrays while older and single-tunnel applications may store one ID.
+    try {
+      const apps = await this.prisma.application.findMany({ where: { tunnelId: { not: null } }, select: { tunnelId: true } });
+      for (const app of apps) {
+        const ids = new Set(parseStoredList(app.tunnelId).map(id => id.trim().toLowerCase()));
+        for (const id of ids) {
+          const count = counts.get(id);
+          if (count !== undefined) counts.set(id, count + 1);
+        }
+      }
+      return counts;
+    } catch {
+      this.logger.warn('Could not count saved application tunnel associations.');
+    }
   }
 
   async create(name: string): Promise<Tunnel> {
-    const cfRes = await this.cf.createTunnel(name);
-    if (!cfRes) {
-      throw new Error('Failed to create tunnel in Cloudflare');
-    }
-    const cfTunnel = cfRes;
-    return {
-      id: cfTunnel.id || '',
-      cfTunnelId: cfTunnel.id || '',
-      name: cfTunnel.name || '',
-      status: 'DISCONNECTED',
-      token: cfTunnel.token
-    };
+    const tunnel = await this.cf.createTunnel(name);
+    if (!tunnel) throw new Error('Failed to create tunnel in Cloudflare');
+    return { ...toTunnel(tunnel), token: tunnel.token };
   }
 
   async getStatus(id: string): Promise<TunnelStatus> {
@@ -110,20 +90,18 @@ export class TunnelsService {
 
   async getDetail(id: string): Promise<TunnelDetail> {
     try {
-      const [cfTunnelsRes, cfRoutesRes, cfConfigRes, cfTokenRes] = await Promise.all([this.cf.getTunnel(id), this.cf.getPrivateNetworks(), this.cf.getTunnelConfig(id), this.cf.getTunnelToken(id)]);
-
-      const cfTunnel = cfTunnelsRes?.result;
-      if (!cfTunnel) throw new NotFoundException('Tunnel not found in Cloudflare');
+      const [cfTunnel, cfRoutesRes, cfConfigRes, cfTokenRes, counts] = await Promise.all([
+        this.readCloudflareTunnel(id), this.cf.getPrivateNetworks(), this.cf.getTunnelConfig(id), this.cf.getTunnelToken(id),
+        this.countApplications([id]),
+      ]);
 
       const routes = (cfRoutesRes?.result || []).filter((r) => r.tunnel_id === id);
       const config = cfConfigRes?.result?.config || { ingress: [] };
       const token = cfTokenRes?.result;
 
       return {
-        id: cfTunnel.id || '',
-        cfTunnelId: cfTunnel.id || '',
-        name: cfTunnel.name || '',
-        createdAt: cfTunnel.created_at,
+        ...toTunnel(cfTunnel),
+        applicationCount: counts?.get(id.toLowerCase()),
         cfOverview: cfTunnel,
         routes: routes.map((r) => ({
           id: r.id || '',
@@ -135,7 +113,6 @@ export class TunnelsService {
           ingress: (config.ingress as IngressRule[]).filter(rule=>rule.service !== 'http_status:404'),
         },
         token,
-        status: cfTunnel.status === 'healthy' || cfTunnel.status === 'degraded' ? 'CONNECTED' : 'DISCONNECTED'
       };
     } catch (e) {
       console.error('Failed to get tunnel detail from Cloudflare:', e);
@@ -169,5 +146,29 @@ export class TunnelsService {
   async delete(id: string): Promise<{ id: string; success: boolean }> {
     await this.cf.deleteTunnel(id);
     return { id, success: true };
+  }
+}
+
+function toTunnel(tunnel: CloudflareTunnel): Tunnel {
+  const health = tunnelHealth(tunnel.status);
+  return {
+    id: tunnel.id,
+    cfTunnelId: tunnel.id,
+    name: tunnel.name,
+    health,
+    status: health === 'HEALTHY' || health === 'DEGRADED' ? 'CONNECTED' : 'DISCONNECTED',
+    conns_active_at: tunnel.conns_active_at || null,
+    conns_inactive_at: tunnel.conns_inactive_at || null,
+    createdAt: tunnel.created_at,
+  };
+}
+
+function tunnelHealth(status: CloudflareTunnel['status']): TunnelHealth {
+  switch (status) {
+    case 'healthy': return 'HEALTHY';
+    case 'degraded': return 'DEGRADED';
+    case 'down': return 'DOWN';
+    case 'inactive': return 'INACTIVE';
+    default: return 'UNAVAILABLE';
   }
 }
