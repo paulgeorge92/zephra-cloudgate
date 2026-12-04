@@ -68,13 +68,14 @@ export interface AccessApp {
 }
 
 export interface AccessCondition {
+  [selector: string]: unknown;
   any_valid_service_token?: Record<string, never>;
   auth_context?: { id: string; ac_id: string; identity_provider_id: string };
   auth_method?: { auth_method: string };
   azureAD?: { id: string; identity_provider_id: string };
   certificate?: Record<string, never>;
   common_name?: { common_name: string };
-  device_posture?: { integration_uid: string };
+  device_posture?: { integration_uid: string; account_id?: string };
   email_domain?: { domain: string };
   everyone_domain?: { domain: string };
   email?: { email: string };
@@ -83,18 +84,27 @@ export interface AccessCondition {
   external_evaluation?: { evaluate_url: string; keys_url: string };
   geo?: { country_code: string };
   group?: { id: string };
-  'github-organization'?: { identity_provider_id: string; name: string };
+  'github-organization'?: { identity_provider_id: string; name: string; team?: string };
   github_team?: { identity_provider_id: string; name: string; team: string };
   gsuite_group?: { email: string; identity_provider_id: string };
+  gsuite?: { email: string; identity_provider_id: string };
   login_method?: { id: string };
   ip_list?: { id: string };
   ip?: { ip: string };
   okta?: { identity_provider_id: string; name: string };
   saml_group?: { attribute_name: string; attribute_value: string; identity_provider_id: string };
+  saml?: { attribute_name: string; attribute_value: string; identity_provider_id: string };
   oidc?: { claim_name: string; claim_value: string; identity_provider_id: string };
   service_token?: { token_id: string };
+  service_token_tag?: { key: string; value: string };
   linked_app_token?: { app_uid: string };
-  user_risk_score?: { user_risk_score: ('low' | 'medium' | 'high')[] };
+  user_risk_score?: { user_risk_score: ('low' | 'medium' | 'high' | 'unscored')[] };
+  cloudflare_account_member?: { account_id?: string };
+}
+
+export interface AccessSelectorOption {
+  id: string;
+  name: string;
 }
 
 export interface HealthStatus {

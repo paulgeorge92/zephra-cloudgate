@@ -1,6 +1,7 @@
 import { Controller, Get, Delete, Param, Query, Put, Body } from '@nestjs/common';
 import { PoliciesService } from './policies.service';
-import { AccessApp, AccessPolicy, RequestResponse } from '../shared/types';
+import { AccessApp, AccessPolicy, AccessSelectorOption, RequestResponse } from '../shared/types';
+import type { CloudflareAccessPolicy } from '../cloudflare/cloudflare.types';
 
 @Controller('policies')
 export class PoliciesController {
@@ -12,8 +13,13 @@ export class PoliciesController {
     return result;
   }
 
+  @Get('service-token-options')
+  async serviceTokenOptions(): Promise<RequestResponse<AccessSelectorOption[]>> {
+    return { success: true, result: await this.policiesService.serviceTokenOptions() };
+  }
+
   @Get(':id')
-  async findOne(@Param('id') id: string): Promise<RequestResponse<any>> {
+  async findOne(@Param('id') id: string): Promise<RequestResponse<CloudflareAccessPolicy>> {
     const result = await this.policiesService.findOne(id);
     return { ...result };
   }

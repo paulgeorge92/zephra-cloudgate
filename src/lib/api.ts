@@ -1,12 +1,12 @@
 import axios from 'axios';
 import type { AccessGrantEmailHistory } from '@shared/types';
 import type { ApplicationDeletionPreview, ApplicationRecovery, ConfirmApplicationDeletion } from '@shared/types';
-import type { AccessPolicy, AccessPolicyDefinition, ApplicationPolicySettings } from '@shared/types';
+import type { AccessPolicy, AccessPolicyDefinition, AccessSelectorOption, ApplicationPolicySettings } from '@shared/types';
 import type { ApplicationIdentityProvider, ApplicationLoginMethods } from '@shared/types';
 import type { ApplicationDnsChange, ApplicationDnsLookup, CreateApplicationDns, DeleteApplicationDns, UpdateApplicationDns } from '@shared/types';
 import type { ConfirmTunnelHostnameChange, TunnelHostnameChange, TunnelHostnamePreview } from '@shared/types';
 import { User, Application, DashboardSummary, SystemStats, WeatherStats, Tunnel, TunnelDetail, Device, FirewallPolicy, SetupStatus, ServerProfile, SetupAdminData, CloudflareConfigData, SmtpConfigData, CreateApplicationData, CreateUserData, UpdateUserData, IngressRule, AuthResponse, RequestResponse, AccessApp, DevicePostureRule, FirewallContentCategory, ReusableList, DiskStats, SetupVerificationResult, R2Object, R2Bucket, R2BucketURL } from '@shared/types';
-import {CloudflareAccessApplication} from '@cloudflare'
+import type { CloudflareAccessApplication, CloudflareResponse } from '@cloudflare';
 import type { ApplicationAccessOption, ApplicationPolicyOption, ConfirmUserDeletion, ServerLogoUploadResult, UpdateAdminProfileData, UpdateAdminProfileResult, UpdateApplicationData, UserDeletionPreview } from '@shared/types';
 const api = axios.create({
   headers: { 'Content-Type': 'application/json' }
@@ -177,8 +177,9 @@ export const deleteGatewayList = (id: string) => api.delete<RequestResponse<null
 
 //#region Policies API requests
 export const getAccessPolicies = (page?: number, per_page?: number) => api.get<any>('/api/v1/policies', { params: { page, per_page } });
-export const getAccessPolicy = (id: string) => api.get<any>(`/api/v1/policies/${id}`);
-export const createAccessPolicy = (data: any) => api.post<RequestResponse<any>>('/api/v1/cloudflare/access/policies', data);
+export const getAccessPolicy = (id: string) => api.get<RequestResponse<AccessPolicy>>(`/api/v1/policies/${encodeURIComponent(id)}`);
+export const createAccessPolicy = (data: Partial<AccessPolicyDefinition>) => api.post<CloudflareResponse<AccessPolicy>>('/api/v1/cloudflare/access/policies', data);
+export const getAccessServiceTokenOptions = () => api.get<RequestResponse<AccessSelectorOption[]>>('/api/v1/policies/service-token-options');
 export const updateAccessPolicy = (id: string, changes: Partial<AccessPolicyDefinition>, expectedUpdatedAt?: string) =>
   api.put<RequestResponse<AccessPolicy>>(`/api/v1/policies/${encodeURIComponent(id)}`, { changes, expectedUpdatedAt });
 export const deleteAccessPolicy = (id: string) => api.delete<any>(`/api/v1/policies/${id}`);
@@ -193,7 +194,7 @@ export const createCfAccessApp = (data: any) => api.post<void>('/api/v1/cloudfla
 
 //#region Cloudflare API requests
 export const getDomains = () => api.get<RequestResponse<any[]>>('/api/v1/domains');
-export const getCfAccessGroups = () => api.get<RequestResponse<any[]>>('/api/v1/cloudflare/access/groups');
+export const getCfAccessGroups = () => api.get<RequestResponse<AccessSelectorOption[]>>('/api/v1/cloudflare/access/groups');
 export const getApplicationDns = (applicationId: string, signal?: AbortSignal) =>
   api.get<RequestResponse<ApplicationDnsLookup>>(`/api/v1/dns/application/${encodeURIComponent(applicationId)}`, { signal });
 export const createDns = (data: CreateApplicationDns) => api.post<RequestResponse<ApplicationDnsChange>>('/api/v1/dns', data);

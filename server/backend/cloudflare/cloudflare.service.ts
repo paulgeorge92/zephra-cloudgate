@@ -525,6 +525,14 @@ export class CloudflareService {
     return records.map(({ id, name, type }) => ({ id, name, type }));
   }
 
+  async getAllAccessServiceTokens() {
+    const client = await this.getClient();
+    const records = await this.getAllRecords((page, per_page) => this.apiRequest<{ id: string; name: string }[]>(
+      'GET', `/accounts/${client.accountId}/access/service_tokens`, undefined, { page, per_page }, client,
+    ), 'Access service token');
+    return records.map(({ id, name }) => ({ id, name }));
+  }
+
   private async getAllRecords<T extends { id?: string }>(read: (page: number, size: number) => Promise<CloudflareResponse<T[]>>, resource: string, pageSize = 100): Promise<(T & { id: string })[]> {
     const records: (T & { id: string })[] = [];
     const ids = new Set<string>();
@@ -623,7 +631,7 @@ export class CloudflareService {
     return this.apiRequest('PUT', `/accounts/${client.accountId}/access/policies/${encodeURIComponent(policyId)}`, data, undefined, client);
   }
 
-  async createAccessPolicy(data: any): Promise<CloudflareResponse<CloudflareAccessPolicy>> {
+  async createAccessPolicy(data: Partial<CloudflareAccessPolicy>): Promise<CloudflareResponse<CloudflareAccessPolicy>> {
     const { accountId } = await this.getClient();
     return this.apiRequest<CloudflareAccessPolicy>('POST', `/accounts/${accountId}/access/policies`, data);
   }

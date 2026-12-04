@@ -303,3 +303,14 @@ This is an append-only operational record for meaningful repository work. It com
 - Committed TUN-06 as `22693de` before implementing DNS-02. Added live ownership and zone details to Application Details. The authenticated DNS API checks the application revision and selected Cloudflare record and delegates mutations to the application save workflow.
 - A tunnel move patches the existing owned CNAME. A hostname replacement verifies the new record before deleting the old one. Existing application rollback restores DNS, Access, and ingress when Cloudflare fails to confirm the change.
 - The production build, lint for changed code, and 115 regression tests passed. Chromium verified the ownership badges, zone and record details, shared associations, Edit Application, and failed lookups with mocked APIs. Repository-wide lint reports 10 existing errors. No live Cloudflare records were changed during verification.
+
+## 2026-12-04 — Expand Access policy selector coverage
+
+- Committed DNS-02 as `f35e276` before implementing POL-04. Reusable policies and app-only policies share the documented Cloudflare selector definitions. The editor and details show configured providers, posture checks, groups, lists, and service tokens by name when available.
+- Both policy save flows validate changed conditions and preserve Cloudflare-only fields. Partial metadata failures leave other selectors usable and keep saved references visible. The service token picker exposes IDs and names.
+- The production build and 117 regression tests passed. Chromium verified reusable creation and editing, policy details, incomplete rule validation, partial metadata failures, and app-only policy staging with mocked Cloudflare responses. Repository-wide lint reports 10 existing errors.
+
+## 2026-12-04 — Restore the local application recovery lookup
+
+- Reproduced the Applications warning against the local SQLite database. Prisma returned `P2021` because the `ApplicationRollback` table was missing.
+- Backed up the database, verified both pending additive migrations on a copy, and applied them to the configured database. The SQLite integrity check passed, existing applications, configuration, administrator, and user data matched their pre-upgrade values, and the recovery lookup returned no pending rollback.

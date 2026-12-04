@@ -24,10 +24,9 @@ export default function CreatePolicyPage() {
     </div>
     <AccessPolicyForm submitLabel="Create Policy" onCancel={() => router.push('/policies')} onSave={async policy => {
       const { data } = await createAccessPolicy(policy);
-      if (data.success === false || data.result?.success === false) throw new Error(data.message || 'Cloudflare could not create the policy.');
-      const id = data.result?.result?.id || data.result?.id;
+      if (!data.success || !data.result?.id) throw new Error(data.errors?.[0]?.message || 'Cloudflare could not create the policy.');
       toast.success('Access policy created.');
-      router.push(id ? '/policies/' + id : '/policies');
+      router.push('/policies/' + encodeURIComponent(data.result.id));
     }} />
   </AppLayout>;
 }

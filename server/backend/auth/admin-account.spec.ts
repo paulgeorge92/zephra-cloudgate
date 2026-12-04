@@ -532,7 +532,7 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
     const reply = <T,>(result: T): CloudflareResponse<T> => ({ success: true, result: structuredClone(result), errors: [], messages: [] });
     const original: CloudflareAccessPolicy = {
       id: 'shared-policy', name: 'Before', account_id: 'account', decision: 'allow', app_count: 2,
-      include: [{ login_method: { id: 'managed-provider' } }],
+      include: [{ login_method: { id: 'managed-provider' } }, { provider_condition: { settings: { value: 'Keep exactly' } } }],
       require: [{ device_posture: { integration_uid: 'device-rule' } }],
       purpose_justification_prompt: 'Keep this prompt', updated_at: '2026-12-01T00:00:00Z',
     };
@@ -546,6 +546,11 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
     assert.equal((await request('PUT', '/policies/shared-policy', { changes: { name: 'Edited' }, expectedUpdatedAt: 'old' }, token)).status, 409);
     const apps = requireResult(await request<{ id: string }[]>('GET', '/policies/shared-policy/apps', undefined, token));
     assert.deepEqual(apps.map(app => app.id), ['app-one', 'app-two']);
+    const invalid = await request('PUT', '/policies/shared-policy', {
+      changes: { include: [{ login_method: { id: 'managed-provider' } }] }, expectedUpdatedAt: original.updated_at,
+    }, token);
+    assert.equal(invalid.status, 400);
+    assert.match(invalid.data.message!, /Keep existing Cloudflare-only Include rules/);
     const saved = requireResult(await request<CloudflareAccessPolicy>('PUT', '/policies/shared-policy', {
       changes: { name: 'Edited' }, expectedUpdatedAt: original.updated_at,
     }, token));
@@ -556,6 +561,31 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
     assert.equal(saved.purpose_justification_prompt, original.purpose_justification_prompt);
     assert.equal(update.mock.callCount(), 1);
     assert.deepEqual(linked.map(app => app.policies[0].precedence), [2, 1]);
+  });
+
+  await t.test('creates a reusable policy with advanced selectors and checks malformed rules before calling Cloudflare', async policyTest => {
+    const cloudflare = app.get(CloudflareService);
+    const create = policyTest.mock.method(cloudflare, 'createAccessPolicy', async (body: Partial<CloudflareAccessPolicy>) => ({
+      success: true, result: { ...body, id: 'new-reusable-policy' }, errors: [], messages: [],
+    }));
+    policyTest.mock.method(cloudflare, 'getAllAccessServiceTokens', async () => [{ id: 'service-token', name: 'Build worker' }]);
+    const policy = {
+      name: 'Managed devices', decision: 'allow',
+      include: [{ oidc: { identity_provider_id: 'oidc-idp', claim_name: 'department', claim_value: 'Engineering' } }],
+      require: [{ device_posture: { integration_uid: 'device-rule', account_id: 'a'.repeat(32) } }, { auth_method: { auth_method: 'mfa' } }],
+      exclude: [{ geo: { country_code: 'DE' } }],
+    };
+    const path = '/cloudflare/access/policies';
+    assert.equal((await request('POST', path, policy)).status, 401);
+    const incomplete = await request('POST', path, { ...policy, exclude: [{ geo: {} }] }, token);
+    assert.equal(incomplete.status, 400);
+    assert.match(incomplete.data.message!, /Complete Exclude rule 1/);
+    assert.equal(create.mock.callCount(), 0);
+    assert.equal((await request('GET', '/policies/service-token-options')).status, 401);
+    assert.deepEqual(requireResult(await request('GET', '/policies/service-token-options', undefined, token)), [{ id: 'service-token', name: 'Build worker' }]);
+    const saved = requireResult(await request<CloudflareAccessPolicy>('POST', path, policy, token));
+    assert.deepEqual(saved, { ...policy, id: 'new-reusable-policy' });
+    assert.equal(create.mock.callCount(), 1);
   });
 
   await t.test('queues new grants from a reusable policy edit only for affected users and apps', async policyTest => {

@@ -79,3 +79,23 @@ test('Access reads and mutations use the account or zone endpoint for the select
     `delete /client/v4/accounts/${accountId}/access/apps/app-id`,
   ]);
 });
+
+test('reads account-scoped service token pages and exposes only selector IDs and names', async t => {
+  const original = axios.defaults.adapter;
+  t.after(() => { axios.defaults.adapter = original; });
+  const seen: number[] = [];
+  axios.defaults.adapter = async config => {
+    assert.equal(config.method, 'get');
+    assert.equal(new URL(config.url!).pathname, `/client/v4/accounts/${accountId}/access/service_tokens`);
+    const { page } = config.params;
+    seen.push(page);
+    const result = [{ id: `token-${page}`, name: `Token ${page}`, client_id: 'provider-only', client_secret: 'must-not-return' }];
+    return { config, status: 200, statusText: 'OK', headers: {}, data: { success: true, result,
+      result_info: { page, per_page: 100, total_pages: 2, total_count: 2 },
+    } };
+  };
+  assert.deepEqual(await new CloudflareService(prisma).getAllAccessServiceTokens(), [
+    { id: 'token-1', name: 'Token 1' }, { id: 'token-2', name: 'Token 2' },
+  ]);
+  assert.deepEqual(seen, [1, 2]);
+});

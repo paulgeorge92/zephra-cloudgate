@@ -667,11 +667,14 @@ test('publishes a new protected app with exclusive policies and confirms their o
   await service.createPublished(sharedDraft({
     publicUrl: [newHost], exposureType: Exposure.PUBLIC_WITH_ACCESS,
     policySet: { mode: 'inline', policies: [
-      { definition: { name: 'Engineering', decision: 'allow', include: [{ email_domain: { domain: 'example.test' } }] } },
+      { definition: { name: 'Engineering', decision: 'allow', include: [{ saml: { identity_provider_id: 'saml-idp', attribute_name: 'group', attribute_value: 'Engineering' } }],
+        require: [{ device_posture: { integration_uid: 'gateway-check' } }] } },
       { definition: { name: 'Deny', decision: 'deny', include: [{ everyone: {} }] } },
     ] },
   }));
   assert.deepEqual(state.createdAccess?.policies?.map(policy => policy.precedence), [1, 2]);
+  assert.deepEqual(state.createdAccess?.policies?.[0] && 'include' in state.createdAccess.policies[0] ? state.createdAccess.policies[0].include : undefined,
+    [{ saml: { identity_provider_id: 'saml-idp', attribute_name: 'group', attribute_value: 'Engineering' } }]);
   assert.deepEqual(state.writes, ['create-access', 'verify-access', 'ingress', 'create-dns', 'sqlite-create']);
 });
 
@@ -693,10 +696,13 @@ test('reorders reusable attachments, verifies the provider snapshot, and restore
 test('requires confirmation before switching modes and retains unedited inline rules and policy identity', async () => {
   const { service, state } = fixture();
   const inline: CloudflareAccessPolicy = { id: 'inline-keep', account_id: '', name: 'Prior', decision: 'allow', reusable: false,
-    precedence: 1, include: [{ login_method: { id: 'provider' } }], purpose_justification_prompt: 'Enter a reason' };
+    precedence: 1, include: [{ login_method: { id: 'provider' } }, { provider_only: { nested: ['value'] } }], purpose_justification_prompt: 'Enter a reason' };
   state.access.policies = [inline];
   await assert.rejects(service.update(state.row.id, { policySet: { mode: 'reusable', policyIds: ['staff-policy'] } }),
     status(400, /Confirm switching the policy type/));
+  await assert.rejects(service.update(state.row.id, { policySet: { mode: 'inline', policies: [{
+    id: inline.id, definition: { require: [{ device_posture: { integration_uid: '' } }] },
+  }] } }), status(400, /Complete Require rule 1/));
   assert.deepEqual(state.writes, []);
   await service.update(state.row.id, { policySet: { mode: 'inline', policies: [{ id: inline.id, definition: { name: 'Renamed' } }] } });
   assert.deepEqual(state.access.policies, [{

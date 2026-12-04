@@ -21,6 +21,12 @@ export class PoliciesService {
     return this.cloudflare.deleteAccessPolicy(id);
   }
 
+  async serviceTokenOptions() {
+    return this.cloudflare.getAllAccessServiceTokens().catch(() => {
+      throw new BadGatewayException('CloudGate could not read Access service tokens.');
+    });
+  }
+
   async update(id: string, body: { changes: unknown; expectedUpdatedAt?: string }) {
     if (!/^[\w-]{1,64}$/.test(id) || !body || (body.expectedUpdatedAt !== undefined && typeof body.expectedUpdatedAt !== 'string')) {
       throw new BadRequestException('Choose a valid Access policy.');

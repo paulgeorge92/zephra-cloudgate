@@ -6,6 +6,7 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Added
 
+- Configure Cloudflare login methods, identity-provider claims and groups, device posture, service tokens, and other Access selectors in reusable and app-only policies. Policy details resolve available Cloudflare names.
 - Show live DNS ownership, tunnel targets, and shared app associations in Application Details.
 - Email recipients when CloudGate verifies a new individual Cloudflare Access grant. Settings can send an SMTP test email and show or retry grant email deliveries.
 - Retry interrupted application rollbacks from the Applications page. CloudGate records DNS, tunnel, Access, and WARP steps in SQLite and preserves Access protection while routing recovery is unresolved.

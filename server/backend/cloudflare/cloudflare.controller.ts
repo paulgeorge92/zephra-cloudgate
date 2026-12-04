@@ -3,6 +3,7 @@ import { CloudflareService } from './cloudflare.service';
 import { PrismaService } from '../prisma.service';
 import { RequestResponse } from '../shared/types';
 import { CloudflareAccessApplication, CloudflareDNSLog, CloudflareHTTPLog, CloudflareNetworkLog } from './cloudflare.types';
+import { mergePolicyDefinition } from '../policies/access-policy-fields';
 
 @Controller('cloudflare')
 export class CloudflareController {
@@ -54,9 +55,8 @@ export class CloudflareController {
   }
 
   @Post('access/policies')
-  async createAccessPolicy(@Body() body: any): Promise<RequestResponse<any>> {
-    const result = await this.cloudflare.createAccessPolicy(body);
-    return { success: result.success, result: result };
+  async createAccessPolicy(@Body() body: unknown) {
+    return this.cloudflare.createAccessPolicy(mergePolicyDefinition(body));
   }
 
   @Post('networks/routes')

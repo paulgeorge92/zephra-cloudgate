@@ -2,39 +2,30 @@
 
 import { toast } from '@/lib/toast';
 
-import { useEffect, useMemo, useState } from 'react';
-import { getCfAccessGroups, getDevicePostureRules, getGatewayLists } from '@/lib/api';
+import { useMemo, useState } from 'react';
 import { Select, SelectContent, SelectItem, SelectPortal, SelectTrigger } from '@/components/ui/select';
-import { AccessCondition, AccessPolicyDefinition, DevicePostureRule, ReusableList } from '@shared/types';
-import { ArrowRight, CheckCircle2, Globe, ListFilter, Lock, Plus, RefreshCw, Trash2, UserCheck } from 'lucide-react';
+import { accessSelector, accessSelectorKeys, selectorParameters, supportsSelectorDecision, validSelectorParameters, type AccessSelectorKey, type SelectorField } from '@shared/access-selectors';
+import type { AccessCondition, AccessPolicyDefinition } from '@shared/types';
+import { ArrowRight, CheckCircle2, ListFilter, Lock, Plus, RefreshCw, Trash2, UserCheck } from 'lucide-react';
+import PolicyConditionSummary from './PolicyConditionSummary';
+import { selectorOptions, usePolicySelectorOptions, type PolicySelectorOptions } from './usePolicySelectorOptions';
 
 type Decision = 'allow' | 'deny' | 'bypass' | 'non_identity';
 type RuleSection = 'include' | 'require' | 'exclude';
-type RuleType = 'everyone' | 'email' | 'email_domain' | 'ip' | 'ip_list' | 'email_list' | 'group' | 'device_posture';
+type RuleValue = string | string[];
 
 interface RuleRow {
   id: string;
-  type: RuleType | 'provider';
+  type: AccessSelectorKey | 'provider' | '';
   original?: AccessCondition;
-  value: string;
+  values: Record<string, RuleValue>;
 }
 
 const DECISIONS: Array<{ value: Decision; label: string; desc: string; color: string }> = [
   { value: 'allow', label: 'Allow', desc: 'Grant access when policy rules match.', color: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-400' },
   { value: 'deny', label: 'Deny', desc: 'Block access when policy rules match.', color: 'border-red-500/30 bg-red-500/10 text-red-400' },
   { value: 'bypass', label: 'Bypass', desc: 'Skip Access authentication for matching requests.', color: 'border-blue-500/30 bg-blue-500/10 text-blue-400' },
-  { value: 'non_identity', label: 'Non Identity', desc: 'Use non-identity based access control.', color: 'border-purple-500/30 bg-purple-500/10 text-purple-400' }
-];
-
-const RULE_TYPES: Array<{ value: RuleType; label: string; placeholder: string }> = [
-  { value: 'everyone', label: 'Everyone', placeholder: 'No value required' },
-  { value: 'email', label: 'Email', placeholder: 'user@example.com' },
-  { value: 'email_domain', label: 'Email Domain', placeholder: 'example.com' },
-  { value: 'ip', label: 'IP / CIDR', placeholder: '203.0.113.10 or 203.0.113.0/24' },
-  { value: 'ip_list', label: 'IP List', placeholder: 'Select list' },
-  { value: 'email_list', label: 'Email List', placeholder: 'Select list' },
-  { value: 'group', label: 'Access Group', placeholder: 'Select group' },
-  { value: 'device_posture', label: 'Device Posture', placeholder: 'Select posture check' }
+  { value: 'non_identity', label: 'Service Auth', desc: 'Authenticate services without an interactive login.', color: 'border-purple-500/30 bg-purple-500/10 text-purple-400' }
 ];
 
 const SECTION_META: Record<RuleSection, { title: string; color: string; help: string }> = {
@@ -55,49 +46,36 @@ const SECTION_META: Record<RuleSection, { title: string; color: string; help: st
   }
 };
 
-const newRule = (type: RuleType = 'everyone'): RuleRow => ({
+const newRule = (): RuleRow => ({
   id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
-  type,
-  value: ''
+  type: '',
+  values: {},
 });
 
 function buildCondition(rule: RuleRow): AccessCondition | null {
   if (rule.original) return rule.original;
-  const value = rule.value.trim();
-
-  if (rule.type === 'everyone') return { everyone: {} };
-  if (!value) return null;
-
-  if (rule.type === 'email') return { email: { email: value } };
-  if (rule.type === 'email_domain') return { email_domain: { domain: value } };
-  if (rule.type === 'ip') return { ip: { ip: value } };
-  if (rule.type === 'ip_list') return { ip_list: { id: value } };
-  if (rule.type === 'email_list') return { email_list: { id: value } } as AccessCondition;
-  if (rule.type === 'group') return { group: { id: value } };
-  if (rule.type === 'device_posture') return { device_posture: { integration_uid: value } };
-
-  return null;
+  const selector = accessSelector(rule.type);
+  if (!selector) return null;
+  const values = Object.fromEntries(selector.fields.flatMap(field => {
+    const raw = rule.values[field.key];
+    let value = typeof raw === 'string' && !field.preserveWhitespace ? raw.trim() : raw;
+    if (field.format === 'country' && typeof value === 'string') value = value.toUpperCase();
+    return value === undefined || (field.optional && value === '') ? [] : [[field.key, value]];
+  }));
+  return validSelectorParameters(selector, values) ? { [rule.type]: values } : null;
 }
 
 function decodeRules(conditions: AccessCondition[] | undefined, section: RuleSection): RuleRow[] {
   return (conditions ?? []).map((original, index) => {
-    const [key, parameters] = Object.entries(original)[0] ?? [];
+    const entries = Object.entries(selectorParameters(original) ?? {});
+    const [key, parameters] = entries[0] ?? [];
     const id = section + '-' + index;
-    const supported = RULE_TYPES.find(rule => rule.value === key);
-    if (supported && Object.keys(original).length === 1 && parameters && typeof parameters === 'object') {
-      const field = { email: 'email', email_domain: 'domain', ip: 'ip', ip_list: 'id', email_list: 'id', group: 'id', device_posture: 'integration_uid' }[key as Exclude<RuleType, 'everyone'>];
-      const entries = Object.entries(parameters);
-      if (key === 'everyone' && !entries.length) return { id, type: 'everyone', value: '', original };
-      if (entries.length === 1 && entries[0][0] === field && typeof entries[0][1] === 'string') {
-        return { id, type: supported.value, value: entries[0][1], original };
-      }
+    const selector = accessSelector(key);
+    if (entries.length === 1 && selector && validSelectorParameters(selector, parameters)) {
+      return { id, type: key as AccessSelectorKey, values: parameters as RuleRow['values'], original };
     }
-    return { id, type: 'provider', value: key || 'Unknown selector', original };
+    return { id, type: 'provider', values: {}, original };
   });
-}
-
-function getRuleLabel(type: RuleRow['type']): string {
-  return RULE_TYPES.find(ruleType => ruleType.value === type)?.label || type;
 }
 
 export default function AccessPolicyForm({ initial, onSave, onCancel, submitLabel, submitDisabled, compact }: {
@@ -121,33 +99,8 @@ export default function AccessPolicyForm({ initial, onSave, onCancel, submitLabe
   const [requireRules, setRequireRules] = useState<RuleRow[]>(() => decodeRules(initial?.require, 'require'));
   const [excludeRules, setExcludeRules] = useState<RuleRow[]>(() => decodeRules(initial?.exclude, 'exclude'));
 
-  const [lists, setLists] = useState<ReusableList[]>([]);
-  const [groups, setGroups] = useState<any[]>([]);
-  const [postureRules, setPostureRules] = useState<DevicePostureRule[]>([]);
-  const [loadingMeta, setLoadingMeta] = useState(true);
+  const options = usePolicySelectorOptions();
   const [submitting, setSubmitting] = useState(false);
-
-  useEffect(() => {
-    async function fetchMetadata() {
-      try {
-        const [listsRes, groupsRes, postureRes] = await Promise.all([
-          getGatewayLists(),
-          getCfAccessGroups(),
-          getDevicePostureRules()
-        ]);
-
-        setLists(listsRes.data.result || []);
-        setGroups(groupsRes.data.result || []);
-        setPostureRules(postureRes.data.result || []);
-      } catch (err) {
-        console.error('Failed to load policy metadata', err);
-      } finally {
-        setLoadingMeta(false);
-      }
-    }
-
-    fetchMetadata();
-  }, []);
 
   const selectedDecision = useMemo(() => DECISIONS.find(item => item.value === decision) || DECISIONS[0], [decision]);
 
@@ -171,7 +124,7 @@ export default function AccessPolicyForm({ initial, onSave, onCancel, submitLabe
     setRules(section, getRules(section).map(rule => {
       if (rule.id !== id) return rule;
       const next = { ...rule, ...updates, original: undefined };
-      if (updates.type && updates.type !== rule.type) next.value = '';
+      if (updates.type !== undefined && updates.type !== rule.type) next.values = {};
       return next;
     }));
   };
@@ -180,7 +133,17 @@ export default function AccessPolicyForm({ initial, onSave, onCancel, submitLabe
     setRules(section, getRules(section).filter(rule => rule.id !== id));
   };
 
-  const buildConditions = (rules: RuleRow[]) => rules.map(buildCondition).filter(Boolean) as AccessCondition[];
+  function buildConditions(section: RuleSection) {
+    return getRules(section).map((row, index) => {
+      const condition = buildCondition(row);
+      const selector = accessSelector(row.type);
+      if (!condition) throw new Error(`Complete ${SECTION_META[section].title} rule ${index + 1}${selector ? ` (${selector.label})` : ''}.`);
+      if (selector && !supportsSelectorDecision(selector, decision) && (!row.original || initial?.decision !== decision)) {
+        throw new Error(`${selector.label} is unavailable for the selected Access decision.`);
+      }
+      return condition;
+    });
+  }
 
   const approvalLocked = !!initial?.approval_groups?.length && (initial.approval_groups.length > 1 ||
     initial.approval_groups.some(group => group.email_list_uuid || (group.approvals_needed ?? 1) !== 1 || !group.email_addresses?.length));
@@ -195,17 +158,21 @@ export default function AccessPolicyForm({ initial, onSave, onCancel, submitLabe
   };
 
   const handleSubmit = async () => {
-    const include = buildConditions(includeRules);
-    const require = buildConditions(requireRules);
-    const exclude = buildConditions(excludeRules);
-
     if (!name.trim()) {
       toast.error('Policy name is required.');
       return;
     }
 
-    if (include.length === 0) {
+    if (includeRules.length === 0) {
       toast.error('Add at least one Include rule.');
+      return;
+    }
+
+    let conditions;
+    try {
+      conditions = { include: buildConditions('include'), require: buildConditions('require'), exclude: buildConditions('exclude') };
+    } catch (error) {
+      toast.failure(error, 'Complete all Access rules before saving.');
       return;
     }
 
@@ -222,7 +189,7 @@ export default function AccessPolicyForm({ initial, onSave, onCancel, submitLabe
     setSubmitting(true);
 
     const payload: AccessPolicyDefinition = {
-      name: name.trim(), decision, include, require, exclude, isolation_required: isolationRequired,
+      name: name.trim(), decision, ...conditions, isolation_required: isolationRequired,
       ...(!approvalLocked && (!initial || approvalDirty) && {
         purpose_justification_required: purposeJustificationRequired,
         approval_required: approvalRequired,
@@ -275,7 +242,7 @@ export default function AccessPolicyForm({ initial, onSave, onCancel, submitLabe
                       <span className="text-sm text-slate-200">{selectedDecision.label}</span>
                     </SelectTrigger>
                     <SelectPortal>
-                      <SelectContent>
+                      <SelectContent className="z-[70]">
                         {DECISIONS.map(item => (
                           <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>
                         ))}
@@ -302,10 +269,8 @@ export default function AccessPolicyForm({ initial, onSave, onCancel, submitLabe
           <RuleSectionEditor
             section="include"
             rules={includeRules}
-            lists={lists}
-            groups={groups}
-            postureRules={postureRules}
-            loadingMeta={loadingMeta}
+            options={options}
+            decision={decision}
             onAdd={() => addRule('include')}
             onUpdate={(id, updates) => updateRule('include', id, updates)}
             onRemove={(id) => removeRule('include', id)}
@@ -314,10 +279,8 @@ export default function AccessPolicyForm({ initial, onSave, onCancel, submitLabe
           <RuleSectionEditor
             section="require"
             rules={requireRules}
-            lists={lists}
-            groups={groups}
-            postureRules={postureRules}
-            loadingMeta={loadingMeta}
+            options={options}
+            decision={decision}
             onAdd={() => addRule('require')}
             onUpdate={(id, updates) => updateRule('require', id, updates)}
             onRemove={(id) => removeRule('require', id)}
@@ -326,10 +289,8 @@ export default function AccessPolicyForm({ initial, onSave, onCancel, submitLabe
           <RuleSectionEditor
             section="exclude"
             rules={excludeRules}
-            lists={lists}
-            groups={groups}
-            postureRules={postureRules}
-            loadingMeta={loadingMeta}
+            options={options}
+            decision={decision}
             onAdd={() => addRule('exclude')}
             onUpdate={(id, updates) => updateRule('exclude', id, updates)}
             onRemove={(id) => removeRule('exclude', id)}
@@ -415,22 +376,12 @@ export default function AccessPolicyForm({ initial, onSave, onCancel, submitLabe
 }
 
 function RuleSectionEditor({
-  section,
-  rules,
-  lists,
-  groups,
-  postureRules,
-  loadingMeta,
-  onAdd,
-  onUpdate,
-  onRemove
+  section, rules, options, decision, onAdd, onUpdate, onRemove,
 }: {
   section: RuleSection;
   rules: RuleRow[];
-  lists: ReusableList[];
-  groups: any[];
-  postureRules: DevicePostureRule[];
-  loadingMeta: boolean;
+  options: PolicySelectorOptions;
+  decision: Decision;
   onAdd: () => void;
   onUpdate: (id: string, updates: Partial<RuleRow>) => void;
   onRemove: (id: string) => void;
@@ -455,154 +406,132 @@ function RuleSectionEditor({
 
       <div className="glass-panel p-6 space-y-3">
         {rules.length === 0 ? (
-          <button type="button"
-            onClick={onAdd}
+          <button type="button" onClick={onAdd}
             className="w-full p-5 rounded-2xl border border-dashed border-white/10 text-slate-500 hover:text-orange-400 hover:border-orange-500/30 transition-colors"
           >
             Add {meta.title} rule
           </button>
-        ) : (
-          rules.map(rule => rule.type === 'provider' ? (
-            <p key={rule.id} className="rounded-lg border border-white/10 p-3 text-sm text-slate-300">Cloudflare selector: {rule.value}</p>
-          ) : (
-            <div key={rule.id} className="grid grid-cols-1 md:grid-cols-[180px_1fr_44px] gap-3 items-end">
+        ) : rules.map((rule, index) => {
+          if (rule.type === 'provider' && rule.original) {
+            return (
+              <div key={rule.id} className="rounded-lg border border-white/10 p-3">
+                <PolicyConditionSummary condition={rule.original} options={options} />
+                <p className="mt-2 text-xs text-slate-400">Edit this rule in Cloudflare.</p>
+              </div>
+            );
+          }
+          const selector = accessSelector(rule.type);
+          return (
+            <div key={rule.id} className="grid grid-cols-[minmax(0,1fr)_44px] gap-3 items-start md:grid-cols-[180px_minmax(0,1fr)_44px]">
               <div>
-                <label className="block mb-2 text-[9px] font-black text-slate-500 uppercase tracking-widest">Selector</label>
-                <Select value={rule.type} onValueChange={(value) => onUpdate(rule.id, { type: (value || 'everyone') as RuleType })}>
-                  <SelectTrigger className="w-full h-11">
-                    <span className="text-sm text-slate-200">{getRuleLabel(rule.type)}</span>
+                <p className="mb-2 text-[9px] font-black text-slate-500 uppercase tracking-widest">Selector</p>
+                <Select value={rule.type} onValueChange={value => {
+                  if (value !== null && accessSelector(value)) onUpdate(rule.id, { type: value as AccessSelectorKey });
+                }}>
+                  <SelectTrigger aria-label={[meta.title, 'rule', index + 1, 'selector'].join(' ')} className="w-full min-h-11">
+                    <span className="text-left text-sm text-slate-200">{selector?.label ?? 'Select rule type'}</span>
                   </SelectTrigger>
                   <SelectPortal>
-                    <SelectContent>
-                      {RULE_TYPES.map(type => (
-                        <SelectItem key={type.value} value={type.value}>{type.label}</SelectItem>
-                      ))}
+                    <SelectContent className="z-[70]">
+                      {accessSelectorKeys.map(key => {
+                        const option = accessSelector(key)!;
+                        return <SelectItem disabled={!supportsSelectorDecision(option, decision)} key={key} value={key}>{option.label}</SelectItem>;
+                      })}
                     </SelectContent>
                   </SelectPortal>
                 </Select>
               </div>
 
-              <div>
-                <label className="block mb-2 text-[9px] font-black text-slate-500 uppercase tracking-widest">{getRuleLabel(rule.type)}</label>
-                <RuleValueInput
-                  rule={rule}
-                  lists={lists}
-                  groups={groups}
-                  postureRules={postureRules}
-                  loadingMeta={loadingMeta}
-                  onChange={(value) => onUpdate(rule.id, { value })}
-                />
+              <div className="col-span-2 row-start-2 grid min-w-0 gap-3 md:col-span-1 md:row-start-auto">
+                {selector?.fields.map(field => (
+                  <RuleValueInput key={field.key} field={field} options={options} value={rule.values[field.key]}
+                    manualId={rule.type === 'device_posture' && field.key === 'integration_uid' && !!rule.values.account_id}
+                    onChange={value => onUpdate(rule.id, { values: {
+                      ...rule.values, [field.key]: value,
+                      ...(rule.type === 'device_posture' && field.key === 'account_id' &&
+                        rule.values.account_id !== value && { integration_uid: '' }),
+                    } })}
+                  />
+                ))}
+                {selector?.hint && <p className="mt-5 rounded-lg border border-white/10 p-3 text-sm text-slate-400">{selector.hint}</p>}
               </div>
 
-              <button type="button"
-                onClick={() => onRemove(rule.id)}
-                className="w-11 h-11 rounded-xl bg-white/5 border border-white/5 flex items-center justify-center hover:bg-red-500/10 hover:border-red-500/30 text-slate-500 hover:text-red-500 transition-all"
+              <button type="button" aria-label={['Remove', meta.title, 'rule', index + 1].join(' ')} onClick={() => onRemove(rule.id)}
+                className="w-11 h-11 mt-5 rounded-xl bg-white/5 border border-white/5 flex items-center justify-center hover:bg-red-500/10 hover:border-red-500/30 text-slate-500 hover:text-red-500 transition-all"
               >
                 <Trash2 className="w-4 h-4" />
               </button>
             </div>
-          ))
-        )}
+          );
+        })}
       </div>
     </section>
   );
 }
 
-function RuleValueInput({
-  rule,
-  lists,
-  groups,
-  postureRules,
-  loadingMeta,
-  onChange
-}: {
-  rule: RuleRow;
-  lists: ReusableList[];
-  groups: any[];
-  postureRules: DevicePostureRule[];
-  loadingMeta: boolean;
-  onChange: (value: string) => void;
+function RuleValueInput({ field, options, value, manualId, onChange }: {
+  field: SelectorField;
+  options: PolicySelectorOptions;
+  value?: RuleValue;
+  manualId?: boolean;
+  onChange: (value: RuleValue) => void;
 }) {
-  const definition = RULE_TYPES.find(item => item.value === rule.type);
+  const label = <span className="block mb-2 text-[9px] font-black text-slate-500 uppercase tracking-widest">
+    {field.label}{field.optional && ' (optional)'}
+  </span>;
 
-  if (rule.type === 'everyone') {
+  if (field.choices) {
+    const selected = Array.isArray(value) ? value : [];
     return (
-      <div className="input-glass h-11 flex items-center gap-2 text-slate-500">
-        <Globe className="w-4 h-4" />
-        Matches everyone
+      <fieldset className="min-w-0">
+        <legend>{label}</legend>
+        <div className="flex flex-wrap gap-x-3 gap-y-2 rounded-lg border border-white/10 p-3">
+          {field.choices.map(choice => (
+            <label key={choice} className="flex items-center gap-2 text-sm capitalize text-slate-300">
+              <input type="checkbox" checked={selected.includes(choice)} onChange={event =>
+                onChange(event.target.checked ? [...selected, choice] : selected.filter(item => item !== choice))} />
+              {choice}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+    );
+  }
+
+  const text = typeof value === 'string' ? value : '';
+  if (field.source && !manualId) {
+    const state = options[field.source];
+    const items = selectorOptions(field, options);
+    const selected = items.find(option => option.id === text);
+    const placeholder = !state ? 'Loading options…' : state.status === 'unavailable' ? 'Cloudflare options unavailable' :
+      items.length === 0 ? 'No matching options' : 'Select an option';
+    return (
+      <div className="min-w-0">
+        {label}
+        <Select value={text} disabled={!items.length} onValueChange={choice => { if (choice) onChange(choice); }}>
+          <SelectTrigger aria-label={field.label} className="w-full min-h-11">
+            <span className="truncate text-sm text-slate-300">{selected?.name ?? (text || placeholder)}</span>
+          </SelectTrigger>
+          <SelectPortal>
+            <SelectContent className="z-[70]">
+              {items.map(option => <SelectItem key={option.id} value={option.id}>{option.name}</SelectItem>)}
+            </SelectContent>
+          </SelectPortal>
+        </Select>
+        {text && !selected && state && <p className="mt-1 text-xs text-slate-400">{state.status === 'unavailable' ? placeholder : 'Saved option is unavailable.'}</p>}
       </div>
     );
   }
 
-  if (rule.type === 'ip_list' || rule.type === 'email_list') {
-    const listType = rule.type === 'ip_list' ? 'IP' : 'EMAIL';
-    const options = lists.filter(list => list.type === listType);
-
-    return (
-      <Select value={rule.value} onValueChange={(value) => onChange(value || '')}>
-        <SelectTrigger className="w-full h-11">
-          <span className={rule.value ? 'text-sm text-slate-200' : 'text-sm text-slate-500'}>
-            {options.find(list => list.id === rule.value)?.name || (loadingMeta ? 'Loading lists...' : definition?.placeholder)}
-          </span>
-        </SelectTrigger>
-        <SelectPortal>
-          <SelectContent>
-            {options.map(list => (
-              <SelectItem key={list.id} value={list.id}>{list.name}</SelectItem>
-            ))}
-          </SelectContent>
-        </SelectPortal>
-      </Select>
-    );
-  }
-
-  if (rule.type === 'group') {
-    return (
-      <Select value={rule.value} onValueChange={(value) => onChange(value || '')}>
-        <SelectTrigger className="w-full h-11">
-          <span className={rule.value ? 'text-sm text-slate-200' : 'text-sm text-slate-500'}>
-            {groups.find(group => group.id === rule.value)?.name || (loadingMeta ? 'Loading groups...' : definition?.placeholder)}
-          </span>
-        </SelectTrigger>
-        <SelectPortal>
-          <SelectContent>
-            {groups.map(group => (
-              <SelectItem key={group.id} value={group.id}>{group.name}</SelectItem>
-            ))}
-          </SelectContent>
-        </SelectPortal>
-      </Select>
-    );
-  }
-
-  if (rule.type === 'device_posture') {
-    return (
-      <Select value={rule.value} onValueChange={(value) => onChange(value || '')}>
-        <SelectTrigger className="w-full h-11">
-          <span className={rule.value ? 'text-sm text-slate-200' : 'text-sm text-slate-500'}>
-            {postureRules.find(posture => posture.id === rule.value)?.name || (loadingMeta ? 'Loading posture checks...' : definition?.placeholder)}
-          </span>
-        </SelectTrigger>
-        <SelectPortal>
-          <SelectContent>
-            {postureRules.map(posture => (
-              <SelectItem key={posture.id} value={posture.id}>{posture.name}</SelectItem>
-            ))}
-          </SelectContent>
-        </SelectPortal>
-      </Select>
-    );
-  }
-
   return (
-    <input
-      value={rule.value}
-      onChange={(event) => onChange(event.target.value)}
-      className="input-glass w-full h-11"
-      placeholder={definition?.placeholder}
-    />
+    <label className="block min-w-0">
+      {label}
+      <input value={text} onChange={event => onChange(event.target.value)} className="input-glass w-full h-11"
+        placeholder={manualId ? 'Posture integration ID' : field.placeholder} />
+    </label>
   );
 }
+
 
 function ToggleRow({
   label,
