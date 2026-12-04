@@ -27,6 +27,7 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Fixed
 
+- Show save, import, and other action results as dismissible toasts that stay visible while scrolling and across navigation.
 - Use the current SMTP form values for test emails without saving them. Outgoing email uses the saved Instance Name as the sender display name.
 - Apply pending SQLite migrations on startup for databases with Prisma migration history. Preserve existing rows and roll back the schema and migration history together on failure.
 - Require an explicit reusable Access policy for Protected application deployment. Review all hostnames in the wizard and verify Cloudflare Access before publishing tunnel ingress or DNS.

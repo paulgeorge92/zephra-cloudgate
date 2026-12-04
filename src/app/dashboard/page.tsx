@@ -8,6 +8,7 @@ import { getDashboard, getSystemStats, getWeather, getMe, getStorageStats, getUn
 import LoadingScreen from '@/components/common/LoadingScreen';
 import { DashboardSummary, SystemStats, WeatherStats, User as AppUser, DiskStats } from '@shared/types';
 import Link from 'next/link';
+import { requireActionSuccess, toast } from '@/lib/toast';
 
 function getGreeting() {
   const hour = new Date().getHours();
@@ -125,10 +126,12 @@ export default function DashboardPage() {
 
   const handleClickNotification = async (id: string) => {
     try {
-      await markNotificationRead(id);
+      const { data } = await markNotificationRead(id);
+      requireActionSuccess(data, 'Could not mark the notification as read.');
       setNotifications(prev => prev.filter(n => n.id !== id));
-    } catch (e) {
-      console.error('Failed to mark notification read', e);
+      toast.success('Notification marked as read.');
+    } catch (error) {
+      toast.failure(error, 'Could not mark the notification as read.');
     }
   };
 

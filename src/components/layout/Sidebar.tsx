@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { LayoutDashboard, Grid, Network, Users, Shield, Activity, Settings, LogOut, HardDrive, Flame, List, Database } from 'lucide-react';
 import ServerLogo from '@/components/branding/ServerLogo';
+import { toast } from '@/lib/toast';
 
 const navItems = [
   { href: '/dashboard', icon: LayoutDashboard, label: 'Dashboard', order: 1 },
@@ -24,6 +25,7 @@ export default function Sidebar({ serverName, logoUrl }: { serverName?: string; 
 
   function logout() {
     localStorage.removeItem('auth_token');
+    toast.success('Signed out.');
     router.replace('/');
   }
 

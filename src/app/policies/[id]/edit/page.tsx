@@ -1,4 +1,5 @@
 'use client';
+import { toast } from '@/lib/toast';
 
 import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
@@ -48,6 +49,7 @@ export default function EditReusablePolicyPage() {
             const { data: result } = await updateAccessPolicy(id, changes, data.policy.updated_at);
             if (!result.success) throw new Error(result.message || 'Could not update policy.');
           }
+          toast.success('Access policy updated.');
           router.push(detail);
         }} />
     </>}

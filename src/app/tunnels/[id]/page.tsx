@@ -5,11 +5,12 @@ import { useRouter } from 'next/navigation';
 import AppLayout from '@/components/layout/AppLayout';
 import { getTunnelDetail, updateTunnel, manageTunnelRoutes } from '@/lib/api';
 import {
-  Plus, Trash2, RefreshCw, Server, AlertTriangle, X,
+  Plus, Trash2, RefreshCw, Server, AlertTriangle,
   Shield, Info, Lock, Eye, EyeOff, Copy, ExternalLink,
   ChevronRight, Globe, Settings, Map
 } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
+import { requireActionSuccess, toast } from '@/lib/toast';
 import TunnelHostnameModal from '@/components/tunnels/TunnelHostnameModal';
 import type { TunnelDetail, TunnelHostnameChange } from '@shared/types';
 
@@ -29,7 +30,6 @@ export default function TunnelDetailPage({ params }: { params: Promise<{ id: str
   const [processing, setProcessing] = useState(false);
 
   // Modals
-  const [errorModal, setErrorModal] = useState({ open: false, msg: '' });
   const [addRouteModal, setAddRouteModal] = useState(false);
   const [renameModal, setRenameModal] = useState(false);
   const [hostnameModal, setHostnameModal] = useState<Pick<TunnelHostnameChange, 'action' | 'rule'>>();
@@ -44,8 +44,8 @@ export default function TunnelDetailPage({ params }: { params: Promise<{ id: str
       const res = await getTunnelDetail(id);
       setTunnel(res.data.result || null);
       setNewName(res.data.result?.name || '');
-    } catch (e: any) {
-      setErrorModal({ open: true, msg: e?.response?.data?.message || 'Failed to fetch tunnel details' });
+    } catch (error) {
+      toast.failure(error, 'Failed to fetch tunnel details');
     } finally {
       setLoading(false);
     }
@@ -53,18 +53,25 @@ export default function TunnelDetailPage({ params }: { params: Promise<{ id: str
 
   useEffect(() => { fetchDetail(); }, [id]);
 
-  const copyToClipboard = (text: string) => {
-    navigator.clipboard.writeText(text);
+  const copyToClipboard = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast.success('Copied to clipboard.');
+    } catch (error) {
+      toast.failure(error, 'Could not copy to the clipboard.');
+    }
   };
 
   const handleRename = async () => {
     setProcessing(true);
     try {
-      await updateTunnel(id, newName);
+      const { data } = await updateTunnel(id, newName);
+      requireActionSuccess(data, 'Could not rename the tunnel.');
+      toast.success('Tunnel renamed.');
       setRenameModal(false);
       fetchDetail();
-    } catch (e: any) {
-      setErrorModal({ open: true, msg: e?.response?.data?.message || 'Failed to rename tunnel' });
+    } catch (error) {
+      toast.failure(error, 'Failed to rename tunnel');
     } finally {
       setProcessing(false);
     }
@@ -73,12 +80,14 @@ export default function TunnelDetailPage({ params }: { params: Promise<{ id: str
   const handleAddRoute = async () => {
     setProcessing(true);
     try {
-      await manageTunnelRoutes(id, 'ADD', newCidr);
+      const { data } = await manageTunnelRoutes(id, 'ADD', newCidr);
+      requireActionSuccess(data, 'Could not add the CIDR route.');
+      toast.success('CIDR route added.');
       setAddRouteModal(false);
       setNewCidr('');
       fetchDetail();
-    } catch (e: any) {
-      setErrorModal({ open: true, msg: e?.response?.data?.message || 'Failed to add route' });
+    } catch (error) {
+      toast.failure(error, 'Failed to add route');
     } finally {
       setProcessing(false);
     }
@@ -88,10 +97,12 @@ export default function TunnelDetailPage({ params }: { params: Promise<{ id: str
     if (!confirm('Are you sure you want to delete this route?')) return;
     setProcessing(true);
     try {
-      await manageTunnelRoutes(id, 'DELETE', undefined, routeId);
+      const { data } = await manageTunnelRoutes(id, 'DELETE', undefined, routeId);
+      requireActionSuccess(data, 'Could not delete the CIDR route.');
+      toast.success('CIDR route deleted.');
       fetchDetail();
-    } catch (e: any) {
-      setErrorModal({ open: true, msg: e?.response?.data?.message || 'Failed to delete route' });
+    } catch (error) {
+      toast.failure(error, 'Failed to delete route');
     } finally {
       setProcessing(false);
     }
@@ -393,21 +404,6 @@ export default function TunnelDetailPage({ params }: { params: Promise<{ id: str
           <button onClick={handleAddRoute} disabled={processing} className="btn-orange w-full py-3">
             {processing ? <RefreshCw className="w-4 h-4 animate-spin mx-auto" /> : 'Create Route'}
           </button>
-        </div>
-      </Modal>
-
-      <Modal
-        isOpen={errorModal.open}
-        onClose={() => setErrorModal({ open: false, msg: '' })}
-        title="Error"
-        maxWidth="sm"
-        footer={<button onClick={() => setErrorModal({ open: false, msg: '' })} className="btn-orange w-full">Understand</button>}
-      >
-        <div className="flex flex-col items-center text-center space-y-4">
-          <div className="w-16 h-16 rounded-full bg-red-500/10 border border-red-500/20 flex items-center justify-center">
-            <X className="w-8 h-8 text-red-500" />
-          </div>
-          <p className="text-slate-300">{errorModal.msg}</p>
         </div>
       </Modal>
     </AppLayout>

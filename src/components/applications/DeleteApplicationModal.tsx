@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { isAxiosError } from 'axios';
+import { toast } from '@/lib/toast';
 import { Modal } from '@/components/ui/Modal';
 import { deleteApplication, previewApplicationDeletion } from '@/lib/api';
 import type { Application, ApplicationCleanupItem, ApplicationDeletionPreview } from '@shared/types';
@@ -63,9 +64,10 @@ export default function DeleteApplicationModal({ app, onClose, onDeleted }: {
         confirmation: preview.confirmation, deleteDedicatedTunnel: dedicated,
       });
       if (!data.success || data.result?.id !== app.id) throw new Error();
+      toast.success('Application deleted.');
       onDeleted();
     } catch (error) {
-      setError(details(error, 'Could not confirm application deletion.'));
+      toast.failure(error, 'Could not confirm application deletion.');
       refresh();
     } finally { setDeleting(false); }
   }

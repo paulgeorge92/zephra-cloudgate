@@ -4,8 +4,8 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import AppLayout from '@/components/layout/AppLayout';
 import { getFirewallPolicies, deleteFirewallPolicy } from '@/lib/api';
-import { Plus, Trash2, Activity, Globe, Shield, RefreshCw, AlertTriangle, Clock, CheckCircle2, XCircle, ShieldOff } from 'lucide-react';
-import { Modal } from '@/components/ui/Modal';
+import { Plus, Trash2, Activity, Globe, Shield, RefreshCw, Clock, CheckCircle2, XCircle, ShieldOff } from 'lucide-react';
+import { requireActionSuccess, toast } from '@/lib/toast';
 import { FirewallPolicy } from '@shared/types';
 
 const TYPE_COLORS: Record<string, string> = {
@@ -33,9 +33,6 @@ export default function FirewallPage() {
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<'NETWORK' | 'DNS' | 'HTTP'>('NETWORK');
 
-  const [errorModalOpen, setErrorModalOpen] = useState(false);
-  const [errorMessage, setErrorMessage] = useState('');
-
   const fetchPolicies = async () => {
     setLoading(true);
     try {
@@ -54,10 +51,12 @@ export default function FirewallPage() {
     e.stopPropagation();
     if (!confirm('Are you sure you want to delete this policy?')) return;
     try {
-      await deleteFirewallPolicy(id);
+      const { data } = await deleteFirewallPolicy(id);
+      requireActionSuccess(data, 'Could not delete the Gateway rule.');
+      toast.success('Gateway rule deleted.');
       fetchPolicies();
-    } catch (e: any) {
-      alert(e?.response?.data?.message || 'Failed to delete policy');
+    } catch (error) {
+      toast.failure(error, 'Could not delete the Gateway rule.');
     }
   }
 
@@ -181,25 +180,6 @@ export default function FirewallPage() {
           ))}
         </div>
       )}
-
-      {/* Error Modal */}
-      <Modal
-        isOpen={errorModalOpen}
-        onClose={() => setErrorModalOpen(false)}
-        title="Deployment Error"
-        maxWidth="sm"
-        footer={<button onClick={() => setErrorModalOpen(false)} className="btn-orange w-full">Got it</button>}
-      >
-        <div className="flex flex-col items-center text-center space-y-4 p-4">
-          <div className="w-16 h-16 rounded-full bg-red-500/10 border border-red-500/20 flex items-center justify-center">
-            <AlertTriangle className="w-8 h-8 text-red-500 shadow-[0_0_20px_rgba(239,68,68,0.2)]" />
-          </div>
-          <div>
-            <p className="text-white font-semibold text-lg">Failed to update Cloudflare</p>
-            <p className="text-slate-300 text-sm mt-1">{errorMessage}</p>
-          </div>
-        </div>
-      </Modal>
     </AppLayout>
   );
 }

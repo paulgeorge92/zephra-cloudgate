@@ -1,5 +1,7 @@
 'use client';
 
+import { requireActionSuccess, toast } from '@/lib/toast';
+
 import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -86,11 +88,12 @@ export default function PolicyDetailPage() {
   const handleDelete = async () => {
     setIsDeleting(true);
     try {
-      await deleteAccessPolicy(id as string);
+      const { data } = await deleteAccessPolicy(id as string);
+      requireActionSuccess(data, 'Could not delete the Access policy.');
+      toast.success('Access policy deleted.');
       router.push('/policies');
-    } catch (err: any) {
-      console.error('Delete error:', err);
-      alert('Failed to delete policy: ' + (err.response?.data?.message || err.message));
+    } catch (error) {
+      toast.failure(error, 'Could not delete the Access policy.');
       setIsDeleting(false);
       setShowDeleteModal(false);
     }

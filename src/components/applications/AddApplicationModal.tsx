@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react';
 import { X, Globe, Lock, Server, ShieldCheck, ChevronRight, ChevronLeft, Rocket, Save } from 'lucide-react';
 import { createApplication, getApplicationAccessOptions, getTunnels } from '@/lib/api';
-import { isAxiosError } from 'axios';
+import { requireActionSuccess, toast } from '@/lib/toast';
 import {
   Select,
   SelectTrigger,
@@ -12,8 +12,6 @@ import {
   SelectPortal,
 } from '../ui/select';
 
-import { Modal } from '../ui/Modal';
-import { AlertTriangle } from 'lucide-react';
 import { Tunnel, ApplicationAccessOption, ApplicationLoginMethods, ApplicationPolicyOption, ApplicationPolicySet, CreateApplicationData } from '@shared/types';
 import { ApplicationExposureTypeEnum } from '@shared/types'
 import Link from 'next/link';
@@ -61,8 +59,6 @@ export default function AddApplicationModal({
   const [accessLoading, setAccessLoading] = useState(false);
   const [accessError, setAccessError] = useState('');
   // Error modal state
-  const [errorModalOpen, setErrorModalOpen] = useState(false);
-  const [errorMessage, setErrorMessage] = useState('');
 
 
 
@@ -112,8 +108,7 @@ export default function AddApplicationModal({
   async function handleSubmit() {
     if (!loginMethodSelectionValid(loginMethods) || editingPolicy) return;
     if (!isLocal && !selectedTunnel) {
-      setErrorMessage('Please select a tunnel to route traffic');
-      setErrorModalOpen(true);
+      toast.error('Please select a tunnel to route traffic');
       return;
     }
     if (requiresPolicy && !policyReady) {
@@ -131,7 +126,9 @@ export default function AddApplicationModal({
           application.createAccess = true;
           application.accessDestination = accessDestination.trim() || undefined;
         }
-        await createApplication(application);
+        const { data } = await createApplication(application);
+        requireActionSuccess(data, 'Could not create the application.');
+        toast.success('Application created.');
         onCreated();
         return;
       }
@@ -148,12 +145,12 @@ export default function AddApplicationModal({
         zoneId: primaryZoneId
       };
 
-      await createApplication(applicationData);
+      const { data } = await createApplication(applicationData);
+      requireActionSuccess(data, 'Could not create the application.');
+      toast.success('Application created.');
       onCreated();
     } catch (error) {
-      const detail = isAxiosError<{ message?: string }>(error) ? error.response?.data?.message : undefined;
-      setErrorMessage(detail || 'Error creating application');
-      setErrorModalOpen(true);
+      toast.failure(error, 'Could not create the application.');
       onSaveFailed?.();
     } finally {
       setLoading(false);
@@ -165,34 +162,29 @@ export default function AddApplicationModal({
     switch (currentStep) {
       case 0:
         if (!name.trim() || (destType === 'URI' && !destUri.trim()) || (destType === 'IP' && (!originIp || !port))) {
-          setErrorMessage('Please fill in all required fields');
-          setErrorModalOpen(true);
+          toast.error('Please fill in all required fields');
           return;
         }
         break;
       case 1:
         if (isPublic && publicUrlConfigs.some(row => !getPublicHostnameValue(row))) {
-          setErrorMessage('Please fill in all required fields');
-          setErrorModalOpen(true);
+          toast.error('Please fill in all required fields');
           return;
         }
         if (isPublic && new Set(publicUrls).size !== publicUrls.length) {
-          setErrorMessage('Duplicate public URLs are not allowed');
-          setErrorModalOpen(true);
+          toast.error('Duplicate public URLs are not allowed');
           return;
         }
         break;
       case 2:
         if (requiresPolicy && !policyReady) {
-          setErrorMessage('Attach at least one Access policy to continue.');
-          setErrorModalOpen(true);
+          toast.error('Attach at least one Access policy to continue.');
           return;
         }
         break;
       case 3:
         if (!selectedTunnel) {
-          setErrorMessage('Please select a tunnel to route traffic');
-          setErrorModalOpen(true);
+          toast.error('Please select a tunnel to route traffic');
           return;
         }
         break;
@@ -465,22 +457,6 @@ export default function AddApplicationModal({
           )}
         </div>
       </div>
-
-      {/* Error Modal */}
-      <Modal
-        isOpen={errorModalOpen}
-        onClose={() => setErrorModalOpen(false)}
-        title="Error"
-        maxWidth="sm"
-        footer={<button onClick={() => setErrorModalOpen(false)} className="btn-orange w-full">Understand</button>}
-      >
-        <div className="flex flex-col items-center text-center space-y-4">
-          <div className="w-16 h-16 rounded-full bg-red-500/10 border border-red-500/20 flex items-center justify-center">
-            <AlertTriangle className="w-8 h-8 text-red-500" />
-          </div>
-          <p className="text-slate-300">{errorMessage}</p>
-        </div>
-      </Modal>
     </div>
   );
 }

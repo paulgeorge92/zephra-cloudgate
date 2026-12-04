@@ -1,5 +1,7 @@
 'use client';
 
+import { requireActionSuccess, toast } from '@/lib/toast';
+
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -83,12 +85,13 @@ export default function ListsPage() {
 
     setIsDeleting(true);
     try {
-      await deleteGatewayList(deletingId);
+      const { data } = await deleteGatewayList(deletingId);
+      requireActionSuccess(data, 'Could not delete the Gateway list.');
+      toast.success('Gateway list deleted.');
       setLists(lists.filter(l => l.id !== deletingId));
       setDeletingId(null);
-    } catch (err: any) {
-      console.error('Delete error:', err);
-      alert('Failed to delete list: ' + (err.response?.data?.message || err.message));
+    } catch (error) {
+      toast.failure(error, 'Could not delete the Gateway list.');
     } finally {
       setIsDeleting(false);
     }

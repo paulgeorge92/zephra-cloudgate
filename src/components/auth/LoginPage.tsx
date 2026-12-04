@@ -3,12 +3,12 @@ import { login, getServerProfile } from '@/lib/api';
 import { Lock, Mail, Eye, EyeOff } from 'lucide-react';
 import ServerLogo from '@/components/branding/ServerLogo';
 import { ServerProfile } from '@shared/types';
+import { toast } from '@/lib/toast';
 
 export default function LoginPage({ onLogin }: { onLogin: () => void }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPass, setShowPass] = useState(false);
-  const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [branding, setBranding] = useState<ServerProfile | null>(null);
 
@@ -21,16 +21,14 @@ export default function LoginPage({ onLogin }: { onLogin: () => void }) {
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
-    setError('');
     try {
-      setLoading(true);
-      const res = await login(email, password);
-      if (res.data.result?.access_token) {
-        localStorage.setItem('auth_token', res.data.result.access_token);
-      }
+      const { data } = await login(email, password);
+      if (!data.success || !data.result?.access_token) throw new Error('Sign-in failed.');
+      localStorage.setItem('auth_token', data.result.access_token);
+      toast.success('Signed in.');
       onLogin();
     } catch {
-      setError('Invalid credentials. Please try again.');
+      toast.error('Invalid credentials. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -78,7 +76,6 @@ export default function LoginPage({ onLogin }: { onLogin: () => void }) {
             </div>
           </div>
 
-          {error && <p className="text-red-400 text-sm text-center">{error}</p>}
 
           <button type="submit" disabled={loading} className="btn-orange w-full justify-center mt-2">
             {loading ? <span className="w-4 h-4 rounded-full border-2 border-white/50 border-t-white animate-spin" /> : 'Sign In'}

@@ -2,9 +2,10 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { isAxiosError } from 'axios';
+import { requireActionSuccess, toast } from '@/lib/toast';
 import AppLayout from '@/components/layout/AppLayout';
 import { getUsers, createUser, deleteUser, getUserDeletionPreview, updateUser } from '@/lib/api';
-import { Plus, Users, Trash2, Shield, UserCheck, X, RefreshCw, Pencil } from 'lucide-react';
+import { Plus, Users, Trash2, Shield, UserCheck, RefreshCw, Pencil } from 'lucide-react';
 import { Pagination } from '@/components/ui/Pagination';
 import {
   Select,
@@ -36,8 +37,6 @@ export default function UsersPage() {
   const previewRequest = useRef<AbortController | null>(null);
   const deletionBlocked = deletionPreview?.policies.some(policy => policy.blocker);
   const canDelete = !!deletionPreview && !checkingDeletion && !deletingMode;
-  const [errorModalOpen, setErrorModalOpen] = useState(false);
-  const [errorMessage, setErrorMessage] = useState('');
   const [processing, setProcessing] = useState(false);
 
   const fetchUsers = (page = 1) => {
@@ -67,18 +66,17 @@ export default function UsersPage() {
   async function handleSave() {
     setProcessing(true);
     try {
-      if (editingUser) {
-        await updateUser(editingUser.id, { name: form.name, role: form.role });
-      } else {
-        await createUser(form);
-      }
+      const { data } = editingUser
+        ? await updateUser(editingUser.id, { name: form.name, role: form.role })
+        : await createUser(form);
+      requireActionSuccess(data, 'Could not save the user.');
+      toast.success(editingUser ? 'User updated.' : 'User added.');
       setForm({ name: '', email: '', role: 'MEMBER' });
       setShowAdd(false);
       setEditingUser(null);
       fetchUsers();
-    } catch (e: any) {
-      setErrorMessage(e?.response?.data?.message || `Failed to ${editingUser ? 'update' : 'add'} user`);
-      setErrorModalOpen(true);
+    } catch (error) {
+      toast.failure(error, editingUser ? 'Could not update the user.' : 'Could not add the user.');
     } finally {
       setProcessing(false);
     }
@@ -135,14 +133,15 @@ export default function UsersPage() {
     setDeletingMode(mode);
     try {
       const { data } = await deleteUser(userToDelete.id, { confirmation: deletionPreview.confirmation, mode });
-      if (!data.success) throw new Error('Deletion was not confirmed');
+      if (!data.success) throw new Error(data.message || 'Could not confirm user deletion.');
+      toast.success('User deleted.');
       setUserToDelete(null);
       setDeletionPreview(null);
       fetchUsers(users.length === 1 ? Math.max(1, currentPage - 1) : currentPage);
     } catch (error) {
-      const detail = isAxiosError<{ message?: string }>(error) ? error.response?.data?.message : undefined;
       setDeletionPreview(null);
-      setDeletionError(detail || 'CloudGate could not confirm deletion. Refresh the preview before retrying.');
+      setDeletionError('Refresh the deletion preview before retrying.');
+      toast.failure(error, 'CloudGate could not confirm deletion.');
     } finally {
       setDeletingMode(null);
     }
@@ -331,22 +330,6 @@ export default function UsersPage() {
               </div>
             </>
           )}
-        </div>
-      </Modal>
-
-      {/* Error Modal */}
-      <Modal
-        isOpen={errorModalOpen}
-        onClose={() => setErrorModalOpen(false)}
-        title="Error"
-        maxWidth="sm"
-        footer={<button onClick={() => setErrorModalOpen(false)} className="btn-orange w-full">Close</button>}
-      >
-        <div className="flex flex-col items-center text-center space-y-4">
-          <div className="w-16 h-16 rounded-full bg-red-500/10 border border-red-500/20 flex items-center justify-center">
-            <X className="w-8 h-8 text-red-500" />
-          </div>
-          <p className="text-slate-300">{errorMessage}</p>
         </div>
       </Modal>
     </AppLayout>

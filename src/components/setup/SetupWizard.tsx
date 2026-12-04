@@ -1,4 +1,5 @@
 'use client';
+import { requireActionSuccess, toast } from '@/lib/toast';
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -163,7 +164,7 @@ export default function SetupWizard({ adminExists }: { adminExists: boolean }) {
     if (step === 1 && !adminProfile) {
       if (adminExists) {
         if (!admin.email.trim() || !admin.password) {
-          setBannerError('Enter the admin email and password to continue setup.');
+          toast.error('Enter the admin email and password to continue setup.');
           return;
         }
       } else if (!validateAdmin()) {
@@ -171,12 +172,12 @@ export default function SetupWizard({ adminExists }: { adminExists: boolean }) {
       }
     }
     if (step === 2 && !/^[a-f0-9]{32}$/i.test(cf.accountId.trim())) {
-      setBannerError('Enter a 32-character hexadecimal Cloudflare Account ID.');
+      toast.error('Enter a 32-character hexadecimal Cloudflare Account ID.');
       return;
     }
     if (step === 3) {
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cf.email.trim()) || !cf.globalApiKey?.trim()) {
-        setBannerError('Enter a valid Cloudflare email and Global API Key.');
+        toast.error('Enter a valid Cloudflare email and Global API Key.');
         return;
       }
     }
@@ -186,7 +187,7 @@ export default function SetupWizard({ adminExists }: { adminExists: boolean }) {
       return;
     }
     if (step === 4 && !cf.teamName.trim()) {
-      setBannerError('Enter your Cloudflare Zero Trust team name.');
+      toast.error('Enter your Cloudflare Zero Trust team name.');
       return;
     }
 
@@ -198,7 +199,7 @@ export default function SetupWizard({ adminExists }: { adminExists: boolean }) {
           const res = adminExists ? await login(email.trim(), password) : await setupAdmin({ email, name, password });
           const session = res.data.result;
           if (!res.data.success || !session?.access_token || session.user.role !== 'ADMIN') {
-            setBannerError('Sign in with the local admin account to continue setup.');
+            toast.error('Sign in with the local admin account to continue setup.');
             return;
           }
           localStorage.setItem('auth_token', session.access_token);
@@ -206,16 +207,17 @@ export default function SetupWizard({ adminExists }: { adminExists: boolean }) {
           setAdmin({ name: '', email: '', password: '', confirm: '' });
         }
       } else if (step === 4) {
-        await saveCloudflareConfig({
+        const { data } = await saveCloudflareConfig({
           accountId: cf.accountId,
           email: cf.email,
           globalApiKey: cf.globalApiKey,
           teamName: cf.teamName.trim(),
         });
+        requireActionSuccess(data, 'Could not save Cloudflare settings.');
       } else if (step === 5) {
         const { data } = await saveServerProfile(server, logoFile);
         if (!data.success || !data.result) {
-          setBannerError(data.message || 'Could not save the server profile.');
+          toast.error(data.message || 'Could not save the server profile.');
           return;
         }
         const { name, logoUrl, website, description } = data.result;
@@ -224,7 +226,8 @@ export default function SetupWizard({ adminExists }: { adminExists: boolean }) {
       } else if (step === 6) {
         // Only save if some info is provided, otherwise treat as skip
         if (smtp.host.trim()) {
-          await saveSmtpConfig(smtp);
+          const { data } = await saveSmtpConfig(smtp);
+          requireActionSuccess(data, 'Could not save SMTP settings.');
         }
         setVerifyResult(null);
       } else if (step === 7) {
@@ -232,12 +235,13 @@ export default function SetupWizard({ adminExists }: { adminExists: boolean }) {
         const { data } = await completeSetup();
         setVerifyResult(data.result ?? null);
         if (!data.success || !data.result?.credentials.success || !data.result.account.success) {
-          setBannerError(data.message || 'Cloudflare verification failed. Check your credentials and try again.');
+          toast.error(data.message || 'Cloudflare verification failed. Check your credentials and try again.');
           return;
         }
       }
 
       if (step === 8) {
+        toast.success('Setup completed.');
         router.replace('/dashboard');
         return;
       }
@@ -250,7 +254,7 @@ export default function SetupWizard({ adminExists }: { adminExists: boolean }) {
           ? e.response.data.errors.join(' ')
           : null) ||
         'Something went wrong. Please try again.';
-      setBannerError(Array.isArray(msg) ? msg.join(' ') : msg);
+      toast.error(Array.isArray(msg) ? msg.join(' ') : msg);
     } finally {
       setLoading(false);
     }

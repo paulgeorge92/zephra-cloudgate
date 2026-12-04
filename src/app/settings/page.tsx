@@ -2,8 +2,8 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { isAxiosError } from 'axios';
-import { Save, Cloud, Server, Mail, ShieldCheck, Hash, AlertCircle, CheckCircle, Download } from 'lucide-react';
+import { Save, Cloud, Server, Mail, ShieldCheck, Hash, Download } from 'lucide-react';
+import { requireActionSuccess, toast } from '@/lib/toast';
 import AppLayout from '@/components/layout/AppLayout';
 import ServerLogoFields from '@/components/branding/ServerLogoFields';
 import AccessGrantEmails from '@/components/settings/AccessGrantEmails';
@@ -17,7 +17,6 @@ export default function SettingsPage() {
   const [saving, setSaving] = useState<string | null>(null);
   const [logoFile, setLogoFile] = useState<File | null>(null);
   const [serverProfileLoaded, setServerProfileLoaded] = useState(false);
-  const [message, setMessage] = useState<{ type: 'success' | 'error', text: string } | null>(null);
 
   const [cf, setCf] = useState<CloudflareConfigData & { teamName: string }>({
     accountId: '', email: '', globalApiKey: '', teamName: ''
@@ -68,15 +67,16 @@ export default function SettingsPage() {
   const handleSaveCf = async () => {
     setSaving('cf');
     try {
-      await saveCloudflareConfig({
+      const { data } = await saveCloudflareConfig({
         accountId: cf.accountId,
         email: cf.email,
         globalApiKey: cf.globalApiKey,
         teamName: cf.teamName,
       });
-      setMessage({ type: 'success', text: 'Cloudflare configuration saved successfully.' });
-    } catch (err: any) {
-      setMessage({ type: 'error', text: err.response?.data?.message || 'Failed to save Cloudflare config.' });
+      requireActionSuccess(data, 'Failed to save Cloudflare config.');
+      toast.success('Cloudflare configuration saved successfully.');
+    } catch (error) {
+      toast.failure(error, 'Failed to save Cloudflare config.');
     } finally {
       setSaving(null);
     }
@@ -85,14 +85,14 @@ export default function SettingsPage() {
   const handleImportCf = async () => {
     setSaving('import');
     try {
-      const result = (await importCloudflareData())?.data.result?.result;
-      const { users, applications } = result || { users: 0, applications: 0 }
-      setMessage({
-        type: 'success',
-        text: `Import completed: ${users} users and  ${applications} applications synced.`
-      });
-    } catch (err: any) {
-      setMessage({ type: 'error', text: err.response?.data?.message || 'Failed to import Cloudflare data.' });
+      const { data } = await importCloudflareData();
+      requireActionSuccess(data, 'Failed to import Cloudflare data.');
+      const result = data.result?.result;
+      if (!result) throw new Error('CloudGate could not confirm the import result.');
+      const { users, applications } = result;
+      toast.success(`Import completed. Synced ${users} users and ${applications} applications.`);
+    } catch (error) {
+      toast.failure(error, 'Failed to import Cloudflare data.');
     } finally {
       setSaving(null);
     }
@@ -107,11 +107,10 @@ export default function SettingsPage() {
       const { name, logoUrl, website, description } = data.result;
       setServer({ name, logoUrl, website, description });
       setLogoFile(null);
-      setMessage({ type: 'success', text: 'Server profile updated successfully.' });
+      toast.success('Server profile updated successfully.');
       window.dispatchEvent(new CustomEvent('server-branding-updated'));
     } catch (error) {
-      const detail = isAxiosError<{ message?: string }>(error) ? error.response?.data?.message : undefined;
-      setMessage({ type: 'error', text: detail || 'Failed to update server profile.' });
+      toast.failure(error, 'Failed to update server profile.');
     } finally {
       setSaving(null);
     }
@@ -120,12 +119,12 @@ export default function SettingsPage() {
   const handleSaveSmtp = async () => {
     setSaving('smtp');
     try {
-      await saveSmtpConfig(smtp);
+      const { data } = await saveSmtpConfig(smtp);
+      requireActionSuccess(data, 'Failed to save SMTP settings.');
       setSmtp(prev => ({ ...prev, password: '' }));
-      setMessage({ type: 'success', text: 'SMTP settings saved successfully.' });
+      toast.success('SMTP settings saved successfully.');
     } catch (error) {
-      const detail = isAxiosError<{ message?: string }>(error) ? error.response?.data?.message : undefined;
-      setMessage({ type: 'error', text: detail || 'Failed to save SMTP settings.' });
+      toast.failure(error, 'Failed to save SMTP settings.');
     } finally {
       setSaving(null);
     }
@@ -135,10 +134,10 @@ export default function SettingsPage() {
     setSaving('smtp-test');
     try {
       const { data } = await sendSmtpTest(smtp);
-      setMessage({ type: 'success', text: `SMTP accepted the test email for ${data.result?.recipient ?? 'your administrator address'}.` });
+      requireActionSuccess(data, 'CloudGate could not send the SMTP test email.');
+      toast.success(`SMTP accepted the test email for ${data.result?.recipient ?? 'your administrator address'}.`);
     } catch (error) {
-      const detail = isAxiosError<{ message?: string }>(error) ? error.response?.data?.message : undefined;
-      setMessage({ type: 'error', text: detail || 'CloudGate could not send the SMTP test email.' });
+      toast.failure(error, 'CloudGate could not send the SMTP test email.');
     } finally {
       setSaving(null);
     }
@@ -148,14 +147,13 @@ export default function SettingsPage() {
     event.preventDefault();
     if (saving || !accountChanged) return;
     if (account.password !== account.confirm) {
-      setMessage({ type: 'error', text: 'Passwords do not match.' });
+      toast.error('Passwords do not match.');
       return;
     }
     if (account.password && (account.password.length < 8 || new TextEncoder().encode(account.password).length > 72)) {
-      setMessage({ type: 'error', text: 'Use a password with at least 8 characters and at most 72 UTF-8 bytes.' });
+      toast.error('Use a password with at least 8 characters and at most 72 UTF-8 bytes.');
       return;
     }
-    setMessage(null);
     setSaving('account');
     try {
       const email = account.email.trim().toLowerCase();
@@ -168,14 +166,14 @@ export default function SettingsPage() {
       setSavedAdminEmail(data.result.user.email);
       setAccount({ email: data.result.user.email, currentPassword: '', password: '', confirm: '' });
       if (data.result.signInRequired) {
+        toast.success('Admin account updated. Sign in again to continue.');
         localStorage.removeItem('auth_token');
         router.replace('/login');
         return;
       }
-      setMessage({ type: 'success', text: 'Admin account updated successfully.' });
+      toast.success('Admin account updated successfully.');
     } catch (error) {
-      const text = isAxiosError<{ message?: string }>(error) ? error.response?.data?.message : undefined;
-      setMessage({ type: 'error', text: text || 'Failed to update account.' });
+      toast.failure(error, 'Failed to update account.');
     } finally {
       setSaving(null);
     }
@@ -198,15 +196,6 @@ export default function SettingsPage() {
           <h1 className="text-3xl font-bold text-white mb-2">Settings</h1>
           <p className="text-slate-400 text-sm">Manage your server identity, Cloudflare integration, and system notifications.</p>
         </div>
-
-        {message && (
-          <div className={`p-4 rounded-xl border flex items-center gap-3 animate-in fade-in slide-in-from-top-2 ${message.type === 'success' ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400' : 'bg-red-500/10 border-red-500/30 text-red-400'
-            }`}>
-            {message.type === 'success' ? <CheckCircle className="w-5 h-5" /> : <AlertCircle className="w-5 h-5" />}
-            <span className="text-sm font-medium">{message.text}</span>
-            <button onClick={() => setMessage(null)} className="ml-auto text-xs opacity-50 hover:opacity-100">Dismiss</button>
-          </div>
-        )}
 
         <div className="grid grid-cols-1 lg:grid-cols-4 gap-8">
           {/* Sidebar Tabs */}

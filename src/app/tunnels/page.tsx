@@ -2,9 +2,10 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { requireActionSuccess, toast } from '@/lib/toast';
 import AppLayout from '@/components/layout/AppLayout';
 import { getTunnels, createTunnel, deleteTunnel, getCloudflareConfig } from '@/lib/api';
-import { Plus, Network, Trash2, RefreshCw, Activity, ExternalLink, Clock, Server, AlertTriangle, X, Layers } from 'lucide-react';
+import { Plus, Network, Trash2, RefreshCw, Activity, ExternalLink, Clock, Server, AlertTriangle, Layers } from 'lucide-react';
 import { Pagination } from '@/components/ui/Pagination';
 import { Modal } from '@/components/ui/Modal';
 import { Tunnel } from '@shared/types';
@@ -23,10 +24,6 @@ export default function TunnelsPage() {
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const [tunnelToDelete, setTunnelToDelete] = useState<{ id: string; name: string } | null>(null);
   const [deleting, setDeleting] = useState(false);
-
-  // Error modal state
-  const [errorModalOpen, setErrorModalOpen] = useState(false);
-  const [errorMessage, setErrorMessage] = useState('');
 
   const fetchTunnels = (page = 1) => {
     setLoading(true);
@@ -66,13 +63,14 @@ export default function TunnelsPage() {
     if (!newName) return;
     setCreating(true);
     try {
-      await createTunnel(newName);
+      const { data } = await createTunnel(newName);
+      requireActionSuccess(data, 'Could not create the tunnel.');
+      toast.success('Tunnel created.');
       setNewName('');
       setShowCreate(false);
       fetchTunnels(1);
-    } catch (e: any) {
-      setErrorMessage(e?.response?.data?.message || 'Failed to create tunnel');
-      setErrorModalOpen(true);
+    } catch (error) {
+      toast.failure(error, 'Could not create the tunnel.');
     } finally {
       setCreating(false);
     }
@@ -87,13 +85,14 @@ export default function TunnelsPage() {
     if (!tunnelToDelete) return;
     setDeleting(true);
     try {
-      await deleteTunnel(tunnelToDelete.id);
+      const { data } = await deleteTunnel(tunnelToDelete.id);
+      requireActionSuccess(data, 'Could not delete the tunnel.');
+      toast.success('Tunnel deleted.');
       setDeleteModalOpen(false);
       setTunnelToDelete(null);
       fetchTunnels(1);
-    } catch (e: any) {
-      setErrorMessage(e?.response?.data?.message || 'Failed to delete tunnel');
-      setErrorModalOpen(true);
+    } catch (error) {
+      toast.failure(error, 'Could not delete the tunnel.');
     } finally {
       setDeleting(false);
     }
@@ -297,34 +296,6 @@ export default function TunnelsPage() {
               You are about to delete <span className="text-white font-medium">"{tunnelToDelete?.name}"</span>. 
               This action cannot be undone and will disconnect any applications linked to this tunnel.
             </p>
-          </div>
-        </div>
-      </Modal>
-
-      {/* Error Modal */}
-      <Modal
-        isOpen={errorModalOpen}
-        onClose={() => setErrorModalOpen(false)}
-        title="Action Failed"
-        maxWidth="sm"
-        footer={(
-          <div className="flex justify-end">
-            <button 
-              onClick={() => setErrorModalOpen(false)} 
-              className="btn-orange w-full"
-            >
-              Understand
-            </button>
-          </div>
-        )}
-      >
-        <div className="flex flex-col items-center text-center space-y-4">
-          <div className="w-16 h-16 rounded-full bg-red-500/10 border border-red-500/20 flex items-center justify-center mb-2">
-            <X className="w-8 h-8 text-red-500" />
-          </div>
-          <div>
-            <p className="text-white font-semibold text-lg">Error Occurred</p>
-            <p className="text-slate-400 text-sm mt-1">{errorMessage}</p>
           </div>
         </div>
       </Modal>

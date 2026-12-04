@@ -1,10 +1,12 @@
 'use client';
 
+import { toast } from '@/lib/toast';
+
 import { useEffect, useMemo, useState } from 'react';
 import { getCfAccessGroups, getDevicePostureRules, getGatewayLists } from '@/lib/api';
 import { Select, SelectContent, SelectItem, SelectPortal, SelectTrigger } from '@/components/ui/select';
 import { AccessCondition, AccessPolicyDefinition, DevicePostureRule, ReusableList } from '@shared/types';
-import { AlertTriangle, ArrowRight, CheckCircle2, Globe, ListFilter, Lock, Plus, RefreshCw, Trash2, UserCheck } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Globe, ListFilter, Lock, Plus, RefreshCw, Trash2, UserCheck } from 'lucide-react';
 
 type Decision = 'allow' | 'deny' | 'bypass' | 'non_identity';
 type RuleSection = 'include' | 'require' | 'exclude';
@@ -124,7 +126,6 @@ export default function AccessPolicyForm({ initial, onSave, onCancel, submitLabe
   const [postureRules, setPostureRules] = useState<DevicePostureRule[]>([]);
   const [loadingMeta, setLoadingMeta] = useState(true);
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     async function fetchMetadata() {
@@ -199,12 +200,12 @@ export default function AccessPolicyForm({ initial, onSave, onCancel, submitLabe
     const exclude = buildConditions(excludeRules);
 
     if (!name.trim()) {
-      setError('Policy name is required.');
+      toast.error('Policy name is required.');
       return;
     }
 
     if (include.length === 0) {
-      setError('Add at least one Include rule.');
+      toast.error('Add at least one Include rule.');
       return;
     }
 
@@ -214,12 +215,11 @@ export default function AccessPolicyForm({ initial, onSave, onCancel, submitLabe
       .filter(Boolean);
 
     if (!approvalLocked && approvalRequired && approvalEmails.length === 0) {
-      setError('Enter at least one approver email.');
+      toast.error('Enter at least one approver email.');
       return;
     }
 
     setSubmitting(true);
-    setError(null);
 
     const payload: AccessPolicyDefinition = {
       name: name.trim(), decision, include, require, exclude, isolation_required: isolationRequired,
@@ -240,9 +240,8 @@ export default function AccessPolicyForm({ initial, onSave, onCancel, submitLabe
 
     try {
       await onSave(changes);
-    } catch (err: unknown) {
-      const error = err as { response?: { data?: { message?: string } }; message?: string };
-      setError(error.response?.data?.message || error.message || 'Failed to save policy.');
+    } catch (error) {
+      toast.failure(error, 'Could not save the Access policy.');
     } finally {
       setSubmitting(false);
     }
@@ -383,13 +382,6 @@ export default function AccessPolicyForm({ initial, onSave, onCancel, submitLabe
                 checked={isolationRequired}
                 onChange={setIsolationRequired}
               />
-
-              {error && (
-                <div className="p-4 rounded-xl bg-red-500/10 border border-red-500/20 flex items-start gap-3">
-                  <AlertTriangle className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
-                  <p className="text-xs text-red-400 leading-relaxed">{error}</p>
-                </div>
-              )}
 
               <button type="button"
                 disabled={submitting || submitDisabled}

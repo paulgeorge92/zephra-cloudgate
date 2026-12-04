@@ -1,5 +1,7 @@
 'use client';
 
+import { requireActionSuccess, toast } from '@/lib/toast';
+
 import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import AppLayout from '@/components/layout/AppLayout';
@@ -80,14 +82,16 @@ export default function ListDetailPage() {
   const handleSaveMetadata = async () => {
     setIsSavingMetadata(true);
     try {
-      await updateGatewayListDetails(id as string, {
+      const { data } = await updateGatewayListDetails(id as string, {
         name: editName,
         description: editDesc,
       });
+      requireActionSuccess(data, 'Could not save Gateway list details.');
+      toast.success('Gateway list details saved.');
       setList({ ...list, name: editName, description: editDesc });
       setIsEditingMetadata(false);
-    } catch (err: any) {
-      alert('Failed to update list details: ' + (err.response?.data?.message || err.message));
+    } catch (error) {
+      toast.failure(error, 'Could not update list details.');
     } finally {
       setIsSavingMetadata(false);
     }
@@ -97,16 +101,18 @@ export default function ListDetailPage() {
     if (!newItemValue) return;
     setIsAddingItem(true);
     try {
-      await updateGatewayList(id as string, {
+      const { data } = await updateGatewayList(id as string, {
         append: [{ value: newItemValue, description: newItemDesc }]
       });
+      requireActionSuccess(data, 'Could not add the list item.');
+      toast.success('List item added.');
       // Refresh to see the new item (Cloudflare processing might take a moment, but typically reflected quickly in UI)
       await fetchData();
       setShowAddModal(false);
       setNewItemValue('');
       setNewItemDesc('');
-    } catch (err: any) {
-      alert('Failed to add item: ' + (err.response?.data?.message || err.message));
+    } catch (error) {
+      toast.failure(error, 'Could not add item.');
     } finally {
       setIsAddingItem(false);
     }
@@ -115,16 +121,18 @@ export default function ListDetailPage() {
   const handleDeleteItem = async (value: string) => {
     setIsDeletingItem(true);
     try {
-      await updateGatewayList(id as string, {
+      const { data } = await updateGatewayList(id as string, {
         remove: [value]
       });
+      requireActionSuccess(data, 'Could not remove the list item.');
+      toast.success('List item removed.');
       setList({
         ...list,
         items: list.items.filter((i: any) => i.value !== value),
         count: list.count - 1
       });
-    } catch (err: any) {
-      alert('Failed to remove item: ' + (err.response?.data?.message || err.message));
+    } catch (error) {
+      toast.failure(error, 'Could not remove item.');
     } finally {
       setIsDeletingItem(false);
       setDeletingItemId(null);
@@ -134,10 +142,12 @@ export default function ListDetailPage() {
   const handleDeleteList = async () => {
     setIsDeletingList(true);
     try {
-      await deleteGatewayList(id as string);
+      const { data } = await deleteGatewayList(id as string);
+      requireActionSuccess(data, 'Could not delete the Gateway list.');
+      toast.success('Gateway list deleted.');
       router.push('/lists');
-    } catch (err: any) {
-      alert('Failed to delete list: ' + (err.response?.data?.message || err.message));
+    } catch (error) {
+      toast.failure(error, 'Could not delete list.');
       setIsDeletingList(false);
     }
   };

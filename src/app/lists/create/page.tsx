@@ -1,5 +1,7 @@
 'use client';
 
+import { requireActionSuccess, toast } from '@/lib/toast';
+
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -10,7 +12,6 @@ import {
   Database,
   Plus,
   Trash2,
-  AlertTriangle,
   Info,
   Check,
   RefreshCw,
@@ -44,7 +45,6 @@ export default function CreateListPage() {
   const [newDesc, setNewDesc] = useState('');
 
   const [isSaving, setIsSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
   const addEntry = () => {
     if (!newValue.trim()) return;
@@ -59,12 +59,11 @@ export default function CreateListPage() {
 
   const handleCreate = async () => {
     if (!name.trim()) {
-      setError('List name is required');
+      toast.error('Enter a Gateway list name.');
       return;
     }
 
     setIsSaving(true);
-    setError(null);
 
     try {
       const payload = {
@@ -77,15 +76,12 @@ export default function CreateListPage() {
         }))
       };
 
-      const res = await createGatewayList(payload);
-      if (res.data?.success === false) {
-        throw new Error(res.data.message || 'Failed to create list');
-      }
-
+      const { data } = await createGatewayList(payload);
+      requireActionSuccess(data, 'Could not create the Gateway list.');
+      toast.success('Gateway list created.');
       router.push('/lists');
-    } catch (err: any) {
-      console.error('Create error:', err);
-      setError(err.response?.data?.message || err.message || 'An unexpected error occurred');
+    } catch (error) {
+      toast.failure(error, 'Could not create the Gateway list.');
     } finally {
       setIsSaving(false);
     }
@@ -119,13 +115,6 @@ export default function CreateListPage() {
           Create & Save List
         </button>
       </div>
-
-      {error && (
-        <div className="mb-6 p-4 rounded-xl bg-red-500/10 border border-red-500/20 flex items-center gap-3 text-red-400 text-sm animate-in fade-in slide-in-from-top-2">
-          <AlertTriangle className="w-5 h-5 shrink-0" />
-          {error}
-        </div>
-      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-10 gap-8">
         {/* Form Settings */}

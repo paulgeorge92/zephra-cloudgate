@@ -1,4 +1,5 @@
 'use client';
+import { requireActionSuccess, toast } from '@/lib/toast';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
@@ -6,7 +7,7 @@ import AppLayout from '@/components/layout/AppLayout';
 import { Modal } from '@/components/ui/Modal';
 import { createR2Object, deleteR2Object, getR2BucketObjects, getR2BucketDomain, previewR2Object, getR2Bucket, getCloudflareConfig } from '@/lib/api';
 import { R2Bucket, R2Object } from '@shared/types';
-import { ArrowLeft, Upload, Trash2, RefreshCw, File, AlertTriangle, HardDrive, Folder, ChevronRight, Eye, Download, Copy, FileImage, FileText, Archive, CheckCircle2, ExternalLink } from 'lucide-react';
+import { ArrowLeft, Upload, Trash2, RefreshCw, File, AlertTriangle, HardDrive, Folder, ChevronRight, Eye, Download, Copy, FileImage, FileText, Archive, ExternalLink } from 'lucide-react';
 
 interface TreeNode {
   name: string;
@@ -40,7 +41,6 @@ export default function BucketDetailPage() {
   const [previewItem, setPreviewItem] = useState<{ key: string; name: string; contentType?: string } | null>(null);
   const [previewContent, setPreviewContent] = useState<string | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [bucket, setBucket] = useState<R2Bucket>({} as R2Bucket);
   const [accountId, setAccountId] = useState('');
   const fetchObjects = useCallback(async () => {
@@ -143,21 +143,18 @@ export default function BucketDetailPage() {
       for (const file of Array.from(selectedFiles)) {
         const key = buildObjectKey(file, activeFolder);
         const arrayBuffer = await file.arrayBuffer();
-        await createR2Object(bucketName, key, new Uint8Array(arrayBuffer));
+        const { data } = await createR2Object(bucketName, key, new Uint8Array(arrayBuffer));
+        requireActionSuccess(data, 'Could not upload all selected files.');
       }
+      toast.success(selectedFiles.length === 1 ? 'File uploaded.' : 'Files uploaded.');
       setSelectedFiles(null);
+      setUploadModalOpen(false);
       await fetchObjects();
     } catch (error) {
-      console.error('Failed to upload files', error);
+      toast.failure(error, 'Could not upload all selected files.');
     } finally {
       setUploading(false);
     }
-  };
-
-  const handleUploadClick = async () => {
-    if (!selectedFiles?.length) return;
-    await handleUpload();
-    setUploadModalOpen(false);
   };
 
   const confirmCreateFolder = async () => {
@@ -169,12 +166,14 @@ export default function BucketDetailPage() {
     const key = folderPath ? `${folderPath}/${sanitizedName}/` : `${sanitizedName}/`;
 
     try {
-      await createR2Object(bucketName, key, new Uint8Array(), 'application/octet-stream');
+      const { data } = await createR2Object(bucketName, key, new Uint8Array(), 'application/octet-stream');
+      requireActionSuccess(data, 'Could not create the folder.');
+      toast.success('Folder created.');
       await fetchObjects();
       setCreateFolderModalOpen(false);
       setNewFolderName('');
     } catch (error) {
-      console.error('Failed to create folder', error);
+      toast.failure(error, 'Could not create the folder.');
     } finally {
       setCreatingFolder(false);
     }
@@ -189,12 +188,14 @@ export default function BucketDetailPage() {
     if (!itemToDelete) return;
     setDeletingKey(itemToDelete.key);
     try {
-      await deleteR2Object(bucketName, itemToDelete.key);
+      const { data } = await deleteR2Object(bucketName, itemToDelete.key);
+      requireActionSuccess(data, 'Could not delete the item.');
+      toast.success('Item deleted.');
       setDeleteModalOpen(false);
       setItemToDelete(null);
       await fetchObjects();
     } catch (error) {
-      console.error('Failed to delete object', error);
+      toast.failure(error, 'Could not delete the item.');
     } finally {
       setDeletingKey(null);
     }
@@ -233,8 +234,7 @@ export default function BucketDetailPage() {
         setPreviewContent(text);
       }
     } catch (error) {
-      console.error('Failed to preview object', error);
-      setPreviewContent('Unable to preview this file.');
+      toast.failure(error, 'Could not preview the file.');
     } finally {
       setPreviewLoading(false);
     }
@@ -253,8 +253,9 @@ export default function BucketDetailPage() {
       anchor.click();
       document.body.removeChild(anchor);
       window.URL.revokeObjectURL(url);
+      toast.success('Download started.');
     } catch (error) {
-      console.error('Failed to download object', error);
+      toast.failure(error, 'Could not download the file.');
     }
   };
 
@@ -265,10 +266,9 @@ export default function BucketDetailPage() {
 
     try {
       await navigator.clipboard.writeText(url);
-      setCopiedKey(item.key);
-      window.setTimeout(() => setCopiedKey((current) => (current === item.key ? null : current)), 1500);
+      toast.success('File URL copied.');
     } catch (error) {
-      console.error('Failed to copy object URL', error);
+      toast.failure(error, 'Could not copy the file URL.');
     }
   };
 
@@ -356,7 +356,7 @@ export default function BucketDetailPage() {
           </button>
           {domain &&
             <button onClick={() => handleCopyUrl({ key: node.key, name: node.name })} className="rounded-lg border border-white/10 bg-black/20 p-2 text-slate-400 hover:text-white">
-              {copiedKey === node.key ? <CheckCircle2 className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
+              <Copy className="w-4 h-4" />
             </button>
           }
           <button onClick={() => openDeleteModal({ key: node.key, name: node.name })} className="text-slate-500 hover:text-red-400 p-2 rounded-lg hover:bg-red-500/10 transition-all">
@@ -489,7 +489,7 @@ export default function BucketDetailPage() {
               setUploadModalOpen(false);
               setDragActive(false);
             }} className="btn-ghost">Cancel</button>
-            <button onClick={handleUploadClick} disabled={!selectedFiles?.length || uploading} className="btn-orange inline-flex items-center gap-2 disabled:opacity-50">
+            <button onClick={handleUpload} disabled={!selectedFiles?.length || uploading} className="btn-orange inline-flex items-center gap-2 disabled:opacity-50">
               {uploading ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />} Upload files
             </button>
           </div>

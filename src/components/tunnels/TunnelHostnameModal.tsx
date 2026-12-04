@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { isAxiosError } from 'axios';
 import { RefreshCw } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
+import { toast } from '@/lib/toast';
 import { applyTunnelHostnameChange, previewTunnelHostnameChange } from '@/lib/api';
 import type { TunnelHostnameChange, TunnelHostnamePreview } from '@shared/types';
 
@@ -50,10 +51,11 @@ export default function TunnelHostnameModal({ tunnelId, rule, action, onClose, o
         ...review.change, confirmation: review.impact.confirmation, deleteApplicationIds: deleteIds,
       });
       if (!data.success || !data.result?.changed) throw new Error('Could not apply the hostname change.');
+      toast.success(action === 'delete' ? 'Public hostname deleted.' : 'Public hostname updated.');
       onSaved();
     } catch (error) {
       if (isAxiosError(error) && error.response?.status === 409) setReview(undefined);
-      setError(message(error, 'Could not apply the hostname change.'));
+      toast.failure(error, 'Could not apply the hostname change.');
     } finally {
       setPending(undefined);
     }

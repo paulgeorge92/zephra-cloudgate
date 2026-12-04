@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { isAxiosError } from 'axios';
+import { requireActionSuccess, toast } from '@/lib/toast';
 import { getAccessGrantEmails, retryAccessGrantEmail } from '@/lib/api';
 import type { AccessGrantEmailHistory, AccessGrantEmailStatus } from '@shared/types';
 
@@ -45,12 +45,12 @@ export default function AccessGrantEmails() {
     setRetrying(email.id);
     setError('');
     try {
-      await retryAccessGrantEmail(email.id, email.status === 'UNCERTAIN');
+      const { data } = await retryAccessGrantEmail(email.id, email.status === 'UNCERTAIN');
+      requireActionSuccess(data, 'CloudGate could not retry this email.');
+      toast.success('Email queued for retry.');
       await refresh();
     } catch (error) {
-      setError(isAxiosError<{ message?: string }>(error)
-        ? error.response?.data?.message || 'CloudGate could not retry this email.'
-        : 'CloudGate could not retry this email.');
+      toast.failure(error, 'CloudGate could not retry this email.');
     } finally {
       setRetrying(undefined);
     }

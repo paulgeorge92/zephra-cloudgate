@@ -1,6 +1,7 @@
 ﻿'use client';
 
 import { useRouter } from 'next/navigation';
+import { toast } from '@/lib/toast';
 import AppLayout from '@/components/layout/AppLayout';
 import AccessPolicyForm from '@/components/policies/AccessPolicyForm';
 import { createAccessPolicy } from '@/lib/api';
@@ -25,6 +26,7 @@ export default function CreatePolicyPage() {
       const { data } = await createAccessPolicy(policy);
       if (data.success === false || data.result?.success === false) throw new Error(data.message || 'Cloudflare could not create the policy.');
       const id = data.result?.result?.id || data.result?.id;
+      toast.success('Access policy created.');
       router.push(id ? '/policies/' + id : '/policies');
     }} />
   </AppLayout>;

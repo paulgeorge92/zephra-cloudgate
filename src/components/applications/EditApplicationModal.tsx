@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useId, useState, type FormEvent } from 'react';
-import { isAxiosError } from 'axios';
+import { toast } from '@/lib/toast';
 import { Save } from 'lucide-react';
 import { getApplicationAccessOptions, getTunnels, updateApplication } from '@/lib/api';
 import type { ApplicationLoginMethods, ApplicationPolicySet } from '@shared/types';
@@ -50,7 +50,6 @@ export default function EditApplicationModal({ app, onClose, onSaved, onSaveFail
   const [accessDestination, setAccessDestination] = useState('');
   const [confirmed, setConfirmed] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
   const publicExposure = exposure === Exposure.PUBLIC || exposure === Exposure.PUBLIC_WITH_ACCESS;
   const warp = exposure === Exposure.WARP;
   const configuredAccessApp = warp && app.exposureType !== Exposure.WARP ? undefined : app.accessAppId;
@@ -114,7 +113,6 @@ export default function EditApplicationModal({ app, onClose, onSaved, onSaveFail
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!canSave) return;
-    setError('');
     let submittedOrigin = destinationUrl;
     if (destinationType === 'IP') {
       submittedOrigin = app.destinationUrl;
@@ -124,7 +122,7 @@ export default function EditApplicationModal({ app, onClose, onSaved, onSaveFail
         const ip = address.trim();
         const portNumber = Number(port);
         if (!ip || !Number.isInteger(portNumber) || portNumber < 1 || portNumber > 65535) {
-          setError('Enter an IP address and a port between 1 and 65535.');
+          toast.error('Enter an IP address and a port between 1 and 65535.');
           return;
         }
         const host = ip.includes(':') && !ip.startsWith('[') ? `[${ip}]` : ip;
@@ -149,10 +147,11 @@ export default function EditApplicationModal({ app, onClose, onSaved, onSaveFail
       }
       if (showPolicies && policySet) data.policySet = policySet;
       const response = await updateApplication(app.id, data);
-      if (!response.data.success || !response.data.result) throw new Error('Update failed');
+      if (!response.data.success || !response.data.result) throw new Error(response.data.message || 'Could not save the application.');
+      toast.success('Application updated.');
       onSaved();
     } catch (error) {
-      setError(isAxiosError<{ message?: string }>(error) ? error.response?.data?.message || 'Could not save the application.' : 'Could not save the application.');
+      toast.failure(error, 'Could not save the application.');
       onSaveFailed?.();
     } finally { setSaving(false); }
   }
@@ -168,7 +167,6 @@ export default function EditApplicationModal({ app, onClose, onSaved, onSaveFail
     }>
       <form id="edit-application-form" onSubmit={save} className="max-h-[58vh] overflow-y-auto pr-1">
         <fieldset disabled={saving} className="space-y-4">
-          {error && <p role="alert" className="rounded-lg border border-red-400/30 bg-red-400/10 p-3 text-sm text-red-300">{error}</p>}
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="text-sm text-slate-200">Application name<input required className="input-glass mt-1" value={name} onChange={e => setName(e.target.value)} /></label>
             <label className="text-sm text-slate-200">Logo URL (optional)<input className="input-glass mt-1" value={logoUrl} onChange={e => setLogoUrl(e.target.value)} /></label>

@@ -287,3 +287,8 @@ This is an append-only operational record for meaningful repository work. It com
 
 - Updated APP-13 so Settings sends the current form values to the test endpoint without persisting them. A blank password can reuse the saved credential only with the same connection settings. Outgoing test and grant emails use the saved Instance Name as the From display name.
 - The production build, 107 regression tests, and a Chromium form check passed. A local SMTP server verified both the envelope sender and the From header. Changed files passed lint. Repository-wide lint reports 10 existing errors outside the changed files.
+
+## 2026-12-03 — Show action results as toasts throughout CloudGate
+
+- Committed APP-13 as `e3aaf68` before starting UX-04. Added a fixed, dismissible toast viewport at the root layout and routed action results from Settings and management screens through it.
+- The production build and 107 regression tests passed. Chromium verified scrolled Settings messages, import success and failure, keyboard and mouse dismissal over dialogs, navigation persistence, and narrow-screen placement with mocked APIs. Repository-wide lint reports 10 existing errors.

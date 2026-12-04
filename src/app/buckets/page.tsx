@@ -1,4 +1,5 @@
 'use client';
+import { requireActionSuccess, toast } from '@/lib/toast';
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -42,12 +43,14 @@ export default function BucketsPage() {
 
     setCreating(true);
     try {
-      await createR2Bucket(name);
+      const { data } = await createR2Bucket(name);
+      requireActionSuccess(data, 'Could not create the bucket.');
+      toast.success('Bucket created.');
       setBucketName('');
       setShowCreateModal(false);
       fetchBuckets();
     } catch (error) {
-      console.error('Failed to create bucket', error);
+      toast.failure(error, 'Could not create the bucket.');
     } finally {
       setCreating(false);
     }
@@ -63,12 +66,14 @@ export default function BucketsPage() {
 
     setDeleting(true);
     try {
-      await deleteR2Bucket(bucketToDelete.name);
+      const { data } = await deleteR2Bucket(bucketToDelete.name);
+      requireActionSuccess(data, 'Could not delete the bucket.');
+      toast.success('Bucket deleted.');
       setDeleteModalOpen(false);
       setBucketToDelete(null);
       fetchBuckets();
     } catch (error) {
-      console.error('Failed to delete bucket', error);
+      toast.failure(error, 'Could not delete the bucket.');
     } finally {
       setDeleting(false);
     }

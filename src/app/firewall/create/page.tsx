@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useMemo, useRef } from 'react';
 import { useRouter } from 'next/navigation';
+import { requireActionSuccess, toast } from '@/lib/toast';
 import AppLayout from '@/components/layout/AppLayout';
 import { getFirewallCategories, getGatewayLists, createFirewallPolicy, getGatewayUiOptions, getDlpFileTypes } from '@/lib/api';
 import { FirewallPolicy, FirewallContentCategory, ReusableList } from '@shared/types';
@@ -573,7 +574,6 @@ export default function CreateFirewallPolicyPage() {
   const [dlpFileTypes, setDlpFileTypes] = useState<Record<string, { name: string; category: string; type: string }>>({});
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
   // Form State
   const [name, setName] = useState('');
@@ -716,12 +716,11 @@ export default function CreateFirewallPolicyPage() {
 
   const handleSubmit = async () => {
     if (!name) {
-      setError('Please provide a policy name.');
+      toast.error('Enter a Gateway rule name.');
       return;
     }
 
     setSubmitting(true);
-    setError(null);
 
     const trafficExpr = stringifyWirefilter(trafficBlocks);
     const identityExpr = stringifyWirefilter(identityBlocks.filter(b => b.conditions.some(c => c.value)));
@@ -742,14 +741,12 @@ export default function CreateFirewallPolicyPage() {
     };
 
     try {
-      const res = await createFirewallPolicy(payload);
-      if (res.data.success) {
-        router.push('/firewall');
-      } else {
-        setError(res.data.message || 'Failed to create policy');
-      }
-    } catch (err: any) {
-      setError(err?.response?.data?.message || 'A sync error occurred with Cloudflare');
+      const { data } = await createFirewallPolicy(payload);
+      requireActionSuccess(data, 'Could not create the Gateway rule.');
+      toast.success('Gateway rule created.');
+      router.push('/firewall');
+    } catch (error) {
+      toast.failure(error, 'Could not create the Gateway rule.');
     } finally {
       setSubmitting(false);
     }
@@ -1265,12 +1262,6 @@ export default function CreateFirewallPolicyPage() {
 
               {/* Submit Section */}
               <div className="pt-8 space-y-3">
-                {error && (
-                  <div className="p-4 rounded-xl bg-red-500/10 border border-red-500/20 flex items-start gap-3 mb-4">
-                    <AlertTriangle className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
-                    <p className="text-[10px] text-red-400 leading-relaxed">{error}</p>
-                  </div>
-                )}
                 <button
                   disabled={submitting || !name}
                   onClick={handleSubmit}

@@ -49,6 +49,8 @@ Feature routes live in `src/app`: dashboard; users; tunnels and tunnel detail; a
 
 Styling is Tailwind CSS v4 with shared global styling in `src/app/globals.css`, Lucide icons, and a dark visual theme. Most pages are client components that fetch via the centralized API layer.
 
+The root layout hosts Base UI action toasts. Client actions use `src/lib/toast.ts` for transient success and error feedback. The viewport is fixed and persists across route transitions. Forms and recovery screens render persistent validation, load failures, and confirmation details in place.
+
 ## Backend module map
 
 `ApiAccessModule` registers `JwtAuthGuard` globally. Management handlers require a valid local-admin JWT and the verified setup marker. `@ApiAccess('public')` permits anonymous requests to the API greeting, login, first-admin creation, setup status, and server profile. `@ApiAccess('setup')` permits the authenticated admin to read their session and complete wizard steps before setup is verified.

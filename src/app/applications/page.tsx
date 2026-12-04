@@ -7,7 +7,7 @@ import { useSearchParams } from 'next/navigation';
 import AddApplicationModal from '@/components/applications/AddApplicationModal';
 import EditApplicationModal from '@/components/applications/EditApplicationModal';
 import { getApplicationRecovery, getApplications, retryApplicationRecovery } from '@/lib/api';
-import { isAxiosError } from 'axios';
+import { requireActionSuccess, toast } from '@/lib/toast';
 import { Plus, Globe, Lock, Server, ShieldCheck, ExternalLink, Pencil, Trash2, Layers } from 'lucide-react';
 import DeleteApplicationModal from '@/components/applications/DeleteApplicationModal';
 import type { Application, ApplicationRecovery, Tunnel } from '@shared/types';
@@ -51,6 +51,7 @@ function ApplicationsContent() {
   const fetchRecovery = async () => {
     try {
       setRecovery((await getApplicationRecovery()).data.result ?? null);
+      setRecoveryMessage('');
     } catch {
       setRecoveryMessage('CloudGate could not load application recovery. Refresh the page to check again.');
     }
@@ -59,15 +60,13 @@ function ApplicationsContent() {
   const retryRecovery = async () => {
     if (!recovery || retrying) return;
     setRetrying(true);
-    setRecoveryMessage('');
     try {
-      await retryApplicationRecovery(recovery.id);
-      setRecoveryMessage('Application rollback completed.');
+      const { data } = await retryApplicationRecovery(recovery.id);
+      requireActionSuccess(data, 'CloudGate could not retry the rollback.');
+      toast.success('Application rollback completed.');
       void fetchApps();
     } catch (error) {
-      setRecoveryMessage(isAxiosError<{ message?: string }>(error)
-        ? error.response?.data?.message || 'CloudGate could not retry the rollback.'
-        : 'CloudGate could not retry the rollback.');
+      toast.failure(error, 'CloudGate could not retry the rollback.');
     } finally {
       await fetchRecovery();
       setRetrying(false);
