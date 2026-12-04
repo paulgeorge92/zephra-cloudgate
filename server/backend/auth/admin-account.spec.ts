@@ -11,6 +11,7 @@ import { NestFactory } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
 import { ApiAccessModule } from './api-access.module';
 import { ApplicationsModule } from '../applications/applications.module';
+import { DnsModule } from '../dns/dns.module';
 import { UsersModule } from '../users/users.module';
 import { TunnelsModule } from '../tunnels/tunnels.module';
 import { PoliciesModule } from '../policies/policies.module';
@@ -19,7 +20,7 @@ import type { CloudflareAccessApplication, CloudflareAccessPolicy, CloudflareDNS
 import { PrismaService } from '../prisma.service';
 import { HttpExceptionFilter } from '../shared/filters/http-exception.filter';
 import { ApplicationExposureTypeEnum, type Application, type ApplicationAccessOption, type ApplicationPolicyOption, type AuthResponse, type RequestResponse, type SetupStatus, type UpdateAdminProfileResult, type User } from '../shared/types';
-import type { AccessGrantEmailHistory, ApplicationRecovery, TunnelHostnamePreview } from '../shared/types';
+import type { AccessGrantEmailHistory, ApplicationDnsLookup, ApplicationRecovery, TunnelHostnamePreview } from '../shared/types';
 import { AccessGrantMailService } from '../mail/access-grant-mail.service';
 import { SmtpDeliveryError, SmtpService } from '../mail/smtp.service';
 
@@ -36,7 +37,7 @@ function requireResult<T>({ data }: { data: RequestResponse<T> }): T {
   return data.result;
 }
 
-@Module({ imports: [ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true }), ApiAccessModule, ApplicationsModule, UsersModule, TunnelsModule, PoliciesModule] })
+@Module({ imports: [ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true }), ApiAccessModule, ApplicationsModule, DnsModule, UsersModule, TunnelsModule, PoliciesModule] })
 class AdminTestModule {}
 
 test('identity migration preserves legacy admin credentials and separates an imported membership', () => {
@@ -138,6 +139,8 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
   assert.deepEqual(requireResult(await request<SetupStatus>('GET', '/setup/status')), { adminExists: false, setupComplete: false });
   assert.equal((await request('GET', '/setup/server')).status, 200);
   assert.equal((await request('GET', '/users')).status, 401);
+  assert.equal((await request('GET', '/dns/application/unknown')).status, 401);
+  assert.equal((await request('PATCH', '/dns', {})).status, 401);
   const setup = await Promise.all([
     request<AuthResponse>('POST', '/auth/setup', original),
     request<AuthResponse>('POST', '/auth/setup', original),
@@ -511,6 +514,10 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
       exposureType: ApplicationExposureTypeEnum.LOCAL,
     }, token));
     const url = '/applications/' + local.id;
+    assert.deepEqual(requireResult(await request<ApplicationDnsLookup>('GET', '/dns/application/' + local.id, undefined, token)), {
+      applicationId: local.id, updatedAt: local.updatedAt, records: [],
+    });
+    assert.equal((await request('DELETE', '/dns', { zoneId: 'zone', recordId: 'record' }, token)).status, 400);
     assert.equal((await request('GET', url + '/deletion-preview')).status, 401);
     assert.equal((await request('DELETE', url, undefined, token)).status, 400);
     const preview = requireResult(await request<{ confirmation: string; remove: unknown[] }>('GET', url + '/deletion-preview', undefined, token));

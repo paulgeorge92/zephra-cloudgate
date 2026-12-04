@@ -5,7 +5,8 @@ import { CloudflareService } from '../cloudflare/cloudflare.service';
 import type { CloudflareAccessApplication, CloudflareAccessApplicationWrite, CloudflareAccessPolicy, CloudflareAppPrivateDestination, CloudflareDNSRecord, CloudflareIngressRule, CloudflareResponse, CloudflareTunnelConfig } from '../cloudflare/cloudflare.types';
 import { PrismaService } from '../prisma.service';
 import { normalizeServerLogoUrl } from '../shared/server-branding';
-import { ApplicationExposureTypeEnum as Exposure, type CreateApplicationData, type UpdateApplicationData } from '../shared/types';
+import { ApplicationExposureTypeEnum as Exposure, type ApplicationDnsSource, type ApplicationDnsTarget, type CreateApplicationData, type UpdateApplicationData } from '../shared/types';
+import { applicationDnsComment, hostname, ownsApplicationDnsRecord, pointsToTunnel, storedHostname, zoneFor } from '../dns/application-dns';
 import { getPrivateAccessDestination, parseStoredList, validateLocalDestination } from './application-fields';
 import { assertApplicationAssignmentsAvailable, newApplicationAssignments } from './application-assignments';
 import { findWarpRoute, matchesWarpDestination, provisionWarpRoute, verifyWarpTunnel, warpAccessDestination, warpOrigin } from './application-private-routing';
@@ -20,6 +21,7 @@ export type AccessPlan = { id?: string | null; previous?: CloudflareAccessApplic
 type AccessProtection = { hosts: string[]; policyId?: string };
 type WarpAccessPlan = { plan: AccessPlan; verify?: { destination: CloudflareAppPrivateDestination; policyIds: string[]; allowAllNetworks: boolean } };
 type HostPlan = { hostname: string; zoneId: string; record?: CloudflareDNSRecord; reused?: boolean };
+type DnsSelection = { source?: ApplicationDnsSource; target?: ApplicationDnsTarget };
 
 @Injectable()
 export class ApplicationEditService {
@@ -30,7 +32,7 @@ export class ApplicationEditService {
     this.rollback = new ApplicationRollbackService(db, cloudflare);
   }
 
-  async update(id: string, input: UpdateApplicationData) {
+  async update(id: string, input: UpdateApplicationData, dnsSelection?: DnsSelection) {
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new BadRequestException('Enter valid application settings.');
     return this.withApplicationChange(async () => {
       const current = await this.db.application.findUnique({ where: { id } });
@@ -39,7 +41,7 @@ export class ApplicationEditService {
       if (input.expectedUpdatedAt !== undefined && input.expectedUpdatedAt !== current.updatedAt.toISOString()) {
         throw new ConflictException('This application changed. Reload its settings before saving.');
       }
-      return this.save(current, input);
+      return this.save(current, input, false, dnsSelection);
     });
   }
 
@@ -69,7 +71,7 @@ export class ApplicationEditService {
     return this.editing ? null : this.rollback.pending();
   }
 
-  private async save(current: StoredApplication, input: UpdateApplicationData, creating = false) {
+  private async save(current: StoredApplication, input: UpdateApplicationData, creating = false, dnsSelection?: DnsSelection) {
     const where = { id: current.id, updatedAt: current.updatedAt };
     const state = editFields(current, input);
     const protectedApp = state.exposureType === Exposure.PUBLIC_WITH_ACCESS;
@@ -86,7 +88,7 @@ export class ApplicationEditService {
     const knownShared = parseStoredList(current.sharedPublicHostnames).filter(host => state.hosts.includes(host));
     const verifyShared = (knownShared.length || state.previousHosts.length) &&
       (state.exposureChanged || input.policy || input.policySet !== undefined || input.accessMode === 'configure');
-    const routing = state.publicRoutingChanged || verifyShared ? await this.planPublicRouting(current, state) : undefined;
+    const routing = state.publicRoutingChanged || verifyShared || dnsSelection ? await this.planPublicRouting(current, state, dnsSelection) : undefined;
     const warpRouteChanged = warp && (state.exposureChanged || state.originChanged || state.tunnelChanged);
     const warpTarget = warp && (warpRouteChanged || input.policy?.type === 'RESTRICTED' || input.policySet !== undefined || input.accessMode === 'configure' || input.accessMode === 'link')
       ? warpOrigin(state.destinationUrl, state.destinationType === 'CIDR') : undefined;
@@ -199,7 +201,7 @@ export class ApplicationEditService {
     } };
   }
 
-  private async planPublicRouting(current: StoredApplication, state: EditFields) {
+  private async planPublicRouting(current: StoredApplication, state: EditFields, dnsSelection?: DnsSelection) {
     const previousHosts = state.previousHosts.map(hostname);
     const oldTunnels = parseStoredList(current.tunnelId);
     if (previousHosts.length && oldTunnels.length !== 1) {
@@ -221,7 +223,7 @@ export class ApplicationEditService {
     const old = new Map<string, HostPlan>();
     const next = new Map<string, HostPlan>();
     const savedIds = new Set(parseStoredList(current.dnsRecordId));
-    const borrowed = new Set(parseStoredList(current.sharedPublicHostnames));
+    const borrowed = new Set(parseStoredList(current.sharedPublicHostnames).map(storedHostname));
     const retainedHosts = new Set<string>();
     const zones = await call('read Cloudflare DNS zones', () => this.cloudflare.getZones(true));
     const otherApps = await this.db.application.findMany({
@@ -238,8 +240,7 @@ export class ApplicationEditService {
     }
 
     for (const host of new Set([...previousHosts, ...state.hosts])) {
-      const zone = zones.filter(zone => host === zone.name.toLowerCase() || host.endsWith('.' + zone.name.toLowerCase()))
-        .sort((a, b) => b.name.length - a.name.length)[0];
+      const zone = zoneFor(host, zones);
       if (!zone) throw new ConflictException('Cloudflare has no managed DNS zone for ' + host + '.');
       const template = { hostname: host, zoneId: zone.id };
       const dns = await call('read DNS for ' + host, () => this.cloudflare.getDnsRecords(zone.id, host));
@@ -255,6 +256,9 @@ export class ApplicationEditService {
         if (records.length !== 1 || !pointsToTunnel(record, oldTunnel) ||
           (!readonly && !savedIds.has(record.id)) || !rule || (!readonly && !sameOrigin(rule.service, current.destinationUrl))) {
           throw new ConflictException('CloudGate cannot confirm DNS and ingress for ' + host + '. Reconcile this hostname in Cloudflare before editing it.');
+        }
+        if (!readonly && (!state.hosts.includes(host) || oldTunnel !== newTunnel) && !ownsApplicationDnsRecord(record, current.id, savedIds)) {
+          throw new ConflictException(`CloudGate cannot verify ownership of DNS for ${host}. Check the record in Cloudflare before changing it.`);
         }
         old.set(host, { ...template, record });
         if (state.hosts.includes(host)) {
@@ -279,6 +283,22 @@ export class ApplicationEditService {
         next.set(host, { ...template, record, reused: true });
       } else {
         next.set(host, template);
+      }
+    }
+
+    if (dnsSelection?.source) {
+      const { name, zoneId, recordId } = dnsSelection.source;
+      const entry = old.get(name);
+      if (entry?.zoneId !== zoneId || entry.record?.id !== recordId || retainedHosts.has(name) ||
+        !ownsApplicationDnsRecord(entry.record, current.id, savedIds)) {
+        throw new ConflictException(`CloudGate cannot verify ownership of the selected DNS record for ${name}. Reload the application before retrying.`);
+      }
+    }
+    if (dnsSelection?.target) {
+      const { name, zoneId } = dnsSelection.target;
+      const entry = next.get(name);
+      if (entry?.zoneId !== zoneId || entry.reused) {
+        throw new ConflictException(`The selected zone or DNS record for ${name} has changed or is already in use.`);
       }
     }
 
@@ -336,7 +356,9 @@ export class ApplicationEditService {
     const ids: string[] = [];
     for (const host of plan.next.values()) {
       const { hostname, zoneId, record } = host;
-      const content = `${plan.newTunnel}.cfargotunnel.com`;
+      const previous = record ?? (plan.old.size === 1 ? [...plan.old.values()][0].record : undefined);
+      const suffix = previous?.content && storedHostname(previous.content).endsWith('.fed-cfargotunnel.com') ? 'fed-cfargotunnel.com' : 'cfargotunnel.com';
+      const content = `${plan.newTunnel}.${suffix}`;
       if (record) {
         if (host.reused || plan.retainedHosts.has(hostname)) {
           await this.verifyDns(host);
@@ -344,19 +366,21 @@ export class ApplicationEditService {
           await this.verifyDns(host);
           await changes.record('Restore DNS for ' + hostname, { kind: 'dns', zoneId, before: record, after: { ...record, content } });
           await call(`update DNS for ${hostname}`, () => this.cloudflare.updateDnsRecord(zoneId, record.id, { content }));
+          await this.verifyDns({ ...host, record: { ...record, content } });
         }
         ids.push(record.id);
       } else {
         await this.verifyDns(host);
         const payload = {
-          name: hostname, content, type: 'CNAME', ttl: 1, proxied: true, comment: `CloudGate application ${current.id}`,
+          name: hostname, content, type: 'CNAME', ttl: 1, proxied: true, comment: applicationDnsComment(current.id),
         };
         const action = { kind: 'dns' as const, zoneId, after: { ...payload, tags: undefined, settings: undefined }, id: undefined as string | undefined };
         await changes.record('Remove new DNS for ' + hostname, action);
         const created = await call(`create DNS for ${hostname}`, () => this.cloudflare.createDnsRecord(zoneId, payload));
         if (!created.id) throw new BadGatewayException(`Cloudflare did not return a DNS ID for ${hostname}. Check the record in Cloudflare before retrying.`);
         action.id = created.id;
-        Object.assign(action.after, created);
+        await changes.persist();
+        Object.assign(action.after, await this.verifyDns({ ...host, record: { ...created, ...payload } }));
         await changes.persist();
         ids.push(created.id);
       }
@@ -375,9 +399,10 @@ export class ApplicationEditService {
     const dns = await call(`verify DNS for ${hostname}`, () => this.cloudflare.getDnsRecords(zoneId, hostname));
     const matches = dns.filter(item => storedHostname(item.name) === hostname);
     if (record ? matches.length !== 1 || matches[0].id !== record.id || matches[0].type !== record.type ||
-      storedHostname(matches[0].content || '') !== storedHostname(record.content || '') : matches.length > 0) {
+      matches[0].comment !== record.comment || storedHostname(matches[0].content || '') !== storedHostname(record.content || '') : matches.length > 0) {
       throw new ConflictException(`DNS for ${hostname} changed during this edit. Reload and retry.`);
     }
+    return matches[0];
   }
 
   private async verifySharedProtection(hosts: HostPlan[], policyId?: string, policyIds?: string[]) {
@@ -720,18 +745,8 @@ function identifier(value: unknown, label: string) {
   return value;
 }
 
-function storedHostname(value: string) {
-  return value.trim().replace(/^https?:\/\//i, '').split(/[/?#]/, 1)[0].replace(/\.$/, '').toLowerCase();
-}
-
 function sameOrigin(a: string, b: string) {
   try { return new URL(a.trim()).href === new URL(b.trim()).href; } catch { return a.trim() === b.trim(); }
-}
-
-function pointsToTunnel(record?: CloudflareDNSRecord, tunnelId?: string) {
-  if (!tunnelId || record?.type !== 'CNAME') return false;
-  const target = record.content?.trim().replace(/\.$/, '').toLowerCase();
-  return target === tunnelId.toLowerCase() + '.cfargotunnel.com' || target === tunnelId.toLowerCase() + '.fed-cfargotunnel.com';
 }
 
 function wildcardMatches(pattern: string, host: string) {
@@ -743,15 +758,6 @@ function findRoute(ingress: CloudflareIngressRule[], host: string) {
   if (exact.length !== 1 || exact[0].path) return undefined;
   const first = ingress.find(rule => !rule.hostname || storedHostname(rule.hostname) === host || wildcardMatches(rule.hostname, host));
   return first === exact[0] ? first : undefined;
-}
-
-function hostname(value: string) {
-  const host = storedHostname(value);
-  if (!/^(?:https?:\/\/)?[^/:?#]+\/?$/i.test(value.trim()) || host.length > 253 || !host.includes('.') ||
-      !host.split('.').every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))) {
-    throw new BadRequestException('Enter valid public hostnames without paths, ports, or wildcards.');
-  }
-  return host;
 }
 
 function validateProtection(app: CloudflareAccessApplicationWrite, hosts: string[]) {

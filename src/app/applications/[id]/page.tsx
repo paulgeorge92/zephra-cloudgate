@@ -8,6 +8,7 @@ import { ArrowLeft, ExternalLink, Globe, Lock, Pencil, Route, Server, ShieldChec
 import AppLayout from '@/components/layout/AppLayout';
 import EditApplicationModal from '@/components/applications/EditApplicationModal';
 import ApplicationTunnelHealth from '@/components/applications/ApplicationTunnelHealth';
+import ApplicationDnsRecords from '@/components/applications/ApplicationDnsRecords';
 import { getAccessApp, getApplication } from '@/lib/api';
 import { Application, HealthStatus } from '@shared/types';
 import { ApplicationExposureTypeEnum } from '@shared/types'
@@ -79,7 +80,7 @@ function normalizePublicUrls(app?: ApplicationDetail | null) {
   if (!app) return [];
 
   const rawUrls = [
-    ...(((app as any).publicUrls || []) as string[]),
+    ...(app.publicUrls ?? []),
     ...(Array.isArray(app.publicUrl) ? app.publicUrl : app.publicUrl ? [app.publicUrl] : []),
   ];
 
@@ -257,6 +258,7 @@ export default function ApplicationDetailPage() {
                 ) : (
                   <p className="text-sm text-slate-500">No public URLs are configured for this application.</p>
                 )}
+                {publicUrls.length > 0 && <ApplicationDnsRecords key={`${app.id}:${app.updatedAt}`} applicationId={app.id} updatedAt={app.updatedAt} />}
               </section>
 
               <section className="glass-panel p-6">

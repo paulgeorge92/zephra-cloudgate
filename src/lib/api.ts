@@ -3,6 +3,7 @@ import type { AccessGrantEmailHistory } from '@shared/types';
 import type { ApplicationDeletionPreview, ApplicationRecovery, ConfirmApplicationDeletion } from '@shared/types';
 import type { AccessPolicy, AccessPolicyDefinition, ApplicationPolicySettings } from '@shared/types';
 import type { ApplicationIdentityProvider, ApplicationLoginMethods } from '@shared/types';
+import type { ApplicationDnsChange, ApplicationDnsLookup, CreateApplicationDns, DeleteApplicationDns, UpdateApplicationDns } from '@shared/types';
 import type { ConfirmTunnelHostnameChange, TunnelHostnameChange, TunnelHostnamePreview } from '@shared/types';
 import { User, Application, DashboardSummary, SystemStats, WeatherStats, Tunnel, TunnelDetail, Device, FirewallPolicy, SetupStatus, ServerProfile, SetupAdminData, CloudflareConfigData, SmtpConfigData, CreateApplicationData, CreateUserData, UpdateUserData, IngressRule, AuthResponse, RequestResponse, AccessApp, DevicePostureRule, FirewallContentCategory, ReusableList, DiskStats, SetupVerificationResult, R2Object, R2Bucket, R2BucketURL } from '@shared/types';
 import {CloudflareAccessApplication} from '@cloudflare'
@@ -193,7 +194,11 @@ export const createCfAccessApp = (data: any) => api.post<void>('/api/v1/cloudfla
 //#region Cloudflare API requests
 export const getDomains = () => api.get<RequestResponse<any[]>>('/api/v1/domains');
 export const getCfAccessGroups = () => api.get<RequestResponse<any[]>>('/api/v1/cloudflare/access/groups');
-export const createDns = (zoneId: string, data: any) => api.post<void>('/api/v1/dns', { zoneId, data });
+export const getApplicationDns = (applicationId: string, signal?: AbortSignal) =>
+  api.get<RequestResponse<ApplicationDnsLookup>>(`/api/v1/dns/application/${encodeURIComponent(applicationId)}`, { signal });
+export const createDns = (data: CreateApplicationDns) => api.post<RequestResponse<ApplicationDnsChange>>('/api/v1/dns', data);
+export const updateDns = (data: UpdateApplicationDns) => api.patch<RequestResponse<ApplicationDnsChange>>('/api/v1/dns', data);
+export const deleteDns = (data: DeleteApplicationDns) => api.delete<RequestResponse<ApplicationDnsChange>>('/api/v1/dns', { data });
 export const importCloudflareData = () => api.post<RequestResponse<{result: { users: number; applications: number }; logs: string[]}>>('/api/v1/cloudflare/import');
 //#endregion
 

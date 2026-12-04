@@ -6,6 +6,7 @@ This is the durable feature/change ledger requested for the memory bank. Dates r
 
 ### Fixed
 
+- Show live application DNS ownership and use the application save workflow for DNS changes, including verified record replacement when a hostname moves zones (`DNS-02`).
 - Show live Cloudflare tunnel health on Application Details and count saved CloudGate apps per linked tunnel (`TUN-06`).
 - Show action results as shared toasts across Settings and the rest of CloudGate (`UX-04`).
 - Test SMTP form changes without saving and use the saved Instance Name as the email sender display name (`APP-13`).

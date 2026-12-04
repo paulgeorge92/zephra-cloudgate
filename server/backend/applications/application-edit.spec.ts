@@ -8,6 +8,7 @@ import { projectApplications, reconcileApplications } from '../cloudflare/applic
 import type { CloudflareAccessApplication, CloudflareAccessPolicy, CloudflareDNSRecord, CloudflareHostnameRoute, CloudflareNetworkRoute, CloudflareResponse, CloudflareTunnelConfig } from '../cloudflare/cloudflare.types';
 import type { PrismaService } from '../prisma.service';
 import { ApplicationExposureTypeEnum as Exposure } from '../shared/types';
+import { DnsService } from '../dns/dns.service';
 import { ApplicationEditService } from './application-edit.service';
 
 const oldHost = 'old.example.test';
@@ -20,7 +21,8 @@ function response<T>(result: T): CloudflareResponse<T> {
 }
 
 function dnsRecord(id: string, name: string, content = 'tunnel-a.cfargotunnel.com'): CloudflareDNSRecord {
-  return { id, name, content, type: 'CNAME', proxied: true, ttl: 1, settings: {}, tags: [], created_on: '', modified_on: '' };
+  return { id, name, content, type: 'CNAME', proxied: true, ttl: 1, settings: {}, tags: [], created_on: '', modified_on: '',
+    ...(id === 'original-dns' && { comment: 'CloudGate application local-id' }) };
 }
 
 function fixture() {
@@ -378,6 +380,110 @@ test('blocks stale edits, unconfirmed changes, and DNS owned elsewhere before an
   state.records.push(dnsRecord('belongs-elsewhere', newHost, 'another-service.example.test'));
   await assert.rejects(service.update(state.row.id, edit), status(409, /already in use/));
   assert.deepEqual(state.writes, []);
+});
+
+test('looks up DNS ownership using the live record, saved IDs, and other app links', async () => {
+  const { service, state, db, cloudflare } = fixture();
+  const dns = new DnsService(db, cloudflare, service);
+  const second = 'docs.another.test';
+  const unavailable = 'unknown.example.test';
+  state.row.publicUrl = JSON.stringify([`https://${oldHost}/`, second, unavailable]);
+  state.records.push(dnsRecord('shared-dns', second));
+  state.others.push({ ...state.row, id: 'borrower', publicUrl: null, dnsRecordId: 'shared-dns' });
+  assert.deepEqual(await dns.lookup(state.row.id), {
+    applicationId: state.row.id, updatedAt: changedAt.toISOString(), records: [
+      { hostname: oldHost, ownership: 'OWNED', zoneId: 'zone', zoneName: 'example.test', recordId: 'original-dns', target: 'tunnel-a.cfargotunnel.com' },
+      { hostname: second, ownership: 'SHARED', zoneId: 'second-zone', zoneName: 'another.test', recordId: 'shared-dns',
+        target: 'tunnel-a.cfargotunnel.com', sharedWith: [{ id: 'borrower', name: 'App' }] },
+      { hostname: unavailable, ownership: 'UNVERIFIED', zoneId: 'zone', zoneName: 'example.test', reason: 'No record matches this hostname.' },
+    ],
+  });
+  state.records[0].comment = 'Managed externally';
+  assert.equal((await dns.lookup(state.row.id)).records[0].ownership, 'UNVERIFIED');
+  state.records[0].content = 'tunnel-b.cfargotunnel.com';
+  assert.match((await dns.lookup(state.row.id)).records[0].reason!, /does not point to a tunnel/);
+});
+
+test('creates and removes a protected hostname through the app DNS service', async () => {
+  const { service, state, db, cloudflare } = fixture();
+  const dns = new DnsService(db, cloudflare, service);
+  const revision = { applicationId: state.row.id, expectedUpdatedAt: changedAt.toISOString() };
+  const target = { name: newHost, zoneId: 'zone', tunnelId: 'tunnel-a' };
+  await assert.rejects(dns.create({ ...revision, ...target, zoneId: 'second-zone' }), status(409, /selected zone/));
+  assert.deepEqual(state.writes, []);
+  const saved = await dns.create({ ...revision, ...target });
+  assert.deepEqual(state.access.destinations, [{ type: 'public', uri: oldHost }, { type: 'public', uri: newHost }]);
+  assert.ok(state.tunnel.config.ingress.some(rule => rule.hostname === newHost));
+  assert.deepEqual(JSON.parse(state.row.dnsRecordId!), ['original-dns', 'new-dns']);
+  const source = { zoneId: 'zone', name: newHost, recordId: 'new-dns' };
+  await assert.rejects(dns.delete({ ...revision, ...source, confirmRoutingChange: true }), status(409, /application changed/));
+  await dns.delete({ ...revision, ...source, expectedUpdatedAt: saved.updatedAt, confirmRoutingChange: true });
+  assert.deepEqual(state.access.destinations, [{ type: 'public', uri: oldHost }]);
+  assert.deepEqual(state.records.map(record => record.name), [oldHost]);
+  assert.deepEqual(JSON.parse(state.row.publicUrl!), [oldHost]);
+});
+
+test('rejects stale or shared DNS selections and external records before provider writes', async () => {
+  const { service, state, db, cloudflare } = fixture();
+  const dns = new DnsService(db, cloudflare, service);
+  const move = {
+    applicationId: state.row.id, expectedUpdatedAt: changedAt.toISOString(), confirmRoutingChange: true as const,
+    source: { zoneId: 'zone', name: oldHost, recordId: 'original-dns' },
+    target: { zoneId: 'zone', name: newHost, tunnelId: 'tunnel-a' },
+  };
+  await assert.rejects(dns.update({ ...move, source: { ...move.source, recordId: 'different' } }), status(409, /selected DNS record/));
+  state.others.push({ ...state.row, id: 'borrower', accessAppId: null });
+  await assert.rejects(dns.update(move), status(409, /selected DNS record/));
+  state.others.length = 0;
+  state.records[0].comment = 'Managed externally';
+  await assert.rejects(dns.update(move), status(409, /cannot verify ownership/));
+  assert.deepEqual(state.writes, []);
+});
+
+test('reads back a cross-zone replacement before deleting its original DNS record', async t => {
+  const { service, state, db, cloudflare } = fixture();
+  const dns = new DnsService(db, cloudflare, service);
+  const target = 'docs.another.test';
+  const records = cloudflare.getDnsRecords.bind(cloudflare);
+  let verified = false;
+  t.mock.method(cloudflare, 'getDnsRecords', async (zone: string, host: string) => {
+    const result = await records(zone, host);
+    if (host === target && result.result.length) {
+      assert.equal(zone, 'second-zone');
+      assert.equal(state.records[0].id, 'original-dns');
+      verified = true;
+    }
+    return result;
+  });
+  await dns.update({ applicationId: state.row.id, expectedUpdatedAt: changedAt.toISOString(), confirmRoutingChange: true,
+    source: { zoneId: 'zone', name: oldHost, recordId: 'original-dns' },
+    target: { zoneId: 'second-zone', name: target, tunnelId: 'tunnel-a' },
+  });
+  assert.ok(verified);
+  assert.deepEqual(state.records.map(record => record.name), [target]);
+  assert.deepEqual(state.dnsZones, ['second-zone']);
+  assert.equal(state.access.domain, target);
+});
+
+test('preserves the original record and rolls back when Cloudflare fails to verify replacement DNS', async t => {
+  const { service, state, cloudflare } = fixture();
+  const before = structuredClone(state);
+  const records = cloudflare.getDnsRecords.bind(cloudflare);
+  let failed = false;
+  t.mock.method(cloudflare, 'getDnsRecords', async (zone: string, host: string) => {
+    if (!failed && host === newHost && state.records.some(record => record.name === newHost)) {
+      failed = true;
+      throw new Error('Cloudflare DNS read unavailable');
+    }
+    return records(zone, host);
+  });
+  await assert.rejects(service.update(state.row.id, edit), status(502, /verify DNS/));
+  assert.ok(failed);
+  assert.deepEqual(state.records, before.records);
+  assert.deepEqual(state.tunnel.config, before.tunnel.config);
+  assert.deepEqual(state.access, before.access);
+  assert.deepEqual(state.row, before.row);
+  assert.equal(state.rollback, null);
 });
 
 function sharedDraft(overrides: Partial<Parameters<ApplicationEditService['createPublished']>[0]> = {}) {

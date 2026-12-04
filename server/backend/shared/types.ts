@@ -204,6 +204,49 @@ export interface UpdateApplicationData extends Partial<CreateApplicationData> {
   confirmRoutingChange?: boolean;
 }
 
+export interface ApplicationDnsRecord {
+  hostname: string;
+  ownership: 'OWNED' | 'SHARED' | 'UNVERIFIED';
+  zoneId?: string;
+  zoneName?: string;
+  recordId?: string;
+  target?: string;
+  reason?: string;
+  sharedWith?: { id: string; name: string }[];
+}
+
+export interface ApplicationDnsLookup {
+  applicationId: string;
+  updatedAt: string;
+  records: ApplicationDnsRecord[];
+}
+
+export interface ApplicationDnsSource {
+  zoneId: string;
+  name: string;
+  recordId: string;
+}
+
+export interface ApplicationDnsTarget {
+  zoneId: string;
+  name: string;
+  tunnelId: string;
+}
+
+export interface ApplicationDnsRevision {
+  applicationId: string;
+  expectedUpdatedAt: string;
+}
+
+export type CreateApplicationDns = ApplicationDnsRevision & ApplicationDnsTarget;
+export type UpdateApplicationDns = ApplicationDnsRevision & {
+  source: ApplicationDnsSource;
+  target: ApplicationDnsTarget;
+  confirmRoutingChange: true;
+};
+export type DeleteApplicationDns = ApplicationDnsRevision & ApplicationDnsSource & { confirmRoutingChange: true };
+export type ApplicationDnsChange = Omit<ApplicationDnsLookup, 'records'>;
+
 export interface ApplicationPolicyOption {
   id: string;
   name: string;

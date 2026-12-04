@@ -6,6 +6,7 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Added
 
+- Show live DNS ownership, tunnel targets, and shared app associations in Application Details.
 - Email recipients when CloudGate verifies a new individual Cloudflare Access grant. Settings can send an SMTP test email and show or retry grant email deliveries.
 - Retry interrupted application rollbacks from the Applications page. CloudGate records DNS, tunnel, Access, and WARP steps in SQLite and preserves Access protection while routing recovery is unresolved.
 - Preview and delete an application’s verified Cloudflare resources and resume cleanup after a failure.

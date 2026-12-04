@@ -87,7 +87,7 @@ Retain completed items and record validation or link to the relevant change befo
 - [ ] **TUN-05** Rotate tunnel tokens and explain the impact on connectors.
 - [x] **TUN-06** Show each linked tunnel’s Cloudflare health on Application Details, separate from origin health. Count saved CloudGate apps once per associated tunnel. [Service coverage](../server/backend/tunnels/tunnels.service.spec.ts). Chromium verified multiple links, unavailable status, and zero counts with mocked APIs.
 - [x] **DNS-01** List Cloudflare zones for application hostname selection.
-- [ ] **DNS-02** **Partial.** Manage app DNS records. Create and delete paths exist. Align browser and API payloads, add ownership lookup, and update or replace records as appropriate when moving hostnames.
+- [x] **DNS-02** Manage application DNS records. Application Details shows live ownership, related apps, zone, record ID, and target. Typed, authenticated DNS operations use the application edit workflow. CloudGate patches an owned CNAME for a tunnel move and verifies replacement DNS before removing an old hostname or zone record. Verification covers ownership conflicts, app-scoped API requests, Cloudflare readback, and rollback on failure.
 - [ ] **DNS-03** Build zone management for supported create and update operations. Require two explicit confirmations for zone deletion.
 
 ## Access policies Gateway rules and lists

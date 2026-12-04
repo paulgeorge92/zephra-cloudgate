@@ -11,5 +11,6 @@ import { MailModule } from '../mail/mail.module';
   imports: [PrismaModule, CloudflareModule, MailModule],
   controllers: [ApplicationsController],
   providers: [ApplicationsService, ApplicationEditService, ApplicationDeleteService],
+  exports: [ApplicationEditService],
 })
 export class ApplicationsModule {}

@@ -297,3 +297,9 @@ This is an append-only operational record for meaningful repository work. It com
 
 - Committed UX-04 as `3bce237` before starting TUN-06. Application Details shows live Cloudflare health for each linked tunnel, including failures and removed tunnels, separately from origin health. The tunnel list and overview count saved SQLite application associations, including imported arrays and legacy IDs. The list no longer fetches ingress for app counts.
 - The production build and 110 regression tests passed. Chromium verified independent tunnel states, zero and unavailable counts, direct tunnel links, and Local apps with mocked APIs. Repository-wide lint reports 10 existing errors.
+
+## 2026-12-04 — Verify ownership before changing application DNS
+
+- Committed TUN-06 as `22693de` before implementing DNS-02. Added live ownership and zone details to Application Details. The authenticated DNS API checks the application revision and selected Cloudflare record and delegates mutations to the application save workflow.
+- A tunnel move patches the existing owned CNAME. A hostname replacement verifies the new record before deleting the old one. Existing application rollback restores DNS, Access, and ingress when Cloudflare fails to confirm the change.
+- The production build, lint for changed code, and 115 regression tests passed. Chromium verified the ownership badges, zone and record details, shared associations, Edit Application, and failed lookups with mocked APIs. Repository-wide lint reports 10 existing errors. No live Cloudflare records were changed during verification.
