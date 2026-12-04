@@ -314,3 +314,9 @@ This is an append-only operational record for meaningful repository work. It com
 
 - Reproduced the Applications warning against the local SQLite database. Prisma returned `P2021` because the `ApplicationRollback` table was missing.
 - Backed up the database, verified both pending additive migrations on a copy, and applied them to the configured database. The SQLite integrity check passed, existing applications, configuration, administrator, and user data matched their pre-upgrade values, and the recovery lookup returned no pending rollback.
+
+## 2026-12-05 — Block deletion of referenced policies and lists
+
+- Committed POL-04 as `3e4694b` before starting POL-05. The policy and list pages share a deletion dialog that checks live Cloudflare dependencies. Confirming deletion requires a clear preview and triggers a fresh scan on the server.
+- The scan covers account and zone Access attachments, nested groups, approval lists, Gateway expressions, and serial-number and device-ID posture checks. Remaining references, incomplete Cloudflare reads, and stale confirmations block deletion.
+- The production build, lint for changed code, and 125 regression tests passed. Chromium verified all four deletion entry points, loading and failure states, the dependency recheck, a new reference added after preview, and confirmed deletion using mocked Cloudflare responses. Repository-wide lint reports six existing errors.

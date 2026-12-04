@@ -99,3 +99,34 @@ test('reads account-scoped service token pages and exposes only selector IDs and
   ]);
   assert.deepEqual(seen, [1, 2]);
 });
+
+test('scopes dependency checks to the configured Cloudflare account and its selected zones', async t => {
+  const original = axios.defaults.adapter;
+  t.after(() => { axios.defaults.adapter = original; });
+  const calls: string[] = [];
+  axios.defaults.adapter = async config => {
+    const path = new URL(config.url!).pathname;
+    calls.push(`${config.method} ${path}`);
+    if (path.endsWith('/zones')) assert.equal(config.params['account.id'], accountId);
+    return { config, status: 200, statusText: 'OK', headers: {}, data: { success: true, result: [] } };
+  };
+  const client = await new CloudflareService(prisma).createReferenceDeletionClient();
+  await client.zones();
+  await client.applications();
+  await client.applicationPolicies('app-id', 'zone-id');
+  await client.groups('zone-id');
+  await client.postureRules();
+  await client.gatewayRules();
+  await client.remove('policy', 'policy-id');
+  await client.remove('list', 'list-id');
+  assert.deepEqual(calls, [
+    'get /client/v4/zones',
+    `get /client/v4/accounts/${accountId}/access/apps`,
+    'get /client/v4/zones/zone-id/access/apps/app-id/policies',
+    'get /client/v4/zones/zone-id/access/groups',
+    `get /client/v4/accounts/${accountId}/devices/posture`,
+    `get /client/v4/accounts/${accountId}/gateway/rules`,
+    `delete /client/v4/accounts/${accountId}/access/policies/policy-id`,
+    `delete /client/v4/accounts/${accountId}/gateway/lists/list-id`,
+  ]);
+});

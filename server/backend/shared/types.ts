@@ -107,6 +107,30 @@ export interface AccessSelectorOption {
   name: string;
 }
 
+export type ReferencedResourceKind = 'policy' | 'list';
+
+export interface ResourceDeletionReference {
+  id: string;
+  name: string;
+  type: 'access-app' | 'access-policy' | 'access-group' | 'gateway-rule' | 'device-posture';
+  zoneId?: string;
+  zoneName?: string;
+  application?: string;
+  via?: string[];
+}
+
+export interface ResourceDeletionPreview {
+  id: string;
+  name: string;
+  references: ResourceDeletionReference[];
+  blocker?: string;
+  confirmation?: string;
+}
+
+export interface ConfirmResourceDeletion {
+  confirmation: string;
+}
+
 export interface HealthStatus {
   status: 'UNKNOWN' | 'ONLINE' | 'OFFLINE' | 'UNSUPPORTED';
   message: string;

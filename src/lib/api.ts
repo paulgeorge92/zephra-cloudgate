@@ -4,6 +4,7 @@ import type { ApplicationDeletionPreview, ApplicationRecovery, ConfirmApplicatio
 import type { AccessPolicy, AccessPolicyDefinition, AccessSelectorOption, ApplicationPolicySettings } from '@shared/types';
 import type { ApplicationIdentityProvider, ApplicationLoginMethods } from '@shared/types';
 import type { ApplicationDnsChange, ApplicationDnsLookup, CreateApplicationDns, DeleteApplicationDns, UpdateApplicationDns } from '@shared/types';
+import type { ConfirmResourceDeletion, ReferencedResourceKind, ResourceDeletionPreview } from '@shared/types';
 import type { ConfirmTunnelHostnameChange, TunnelHostnameChange, TunnelHostnamePreview } from '@shared/types';
 import { User, Application, DashboardSummary, SystemStats, WeatherStats, Tunnel, TunnelDetail, Device, FirewallPolicy, SetupStatus, ServerProfile, SetupAdminData, CloudflareConfigData, SmtpConfigData, CreateApplicationData, CreateUserData, UpdateUserData, IngressRule, AuthResponse, RequestResponse, AccessApp, DevicePostureRule, FirewallContentCategory, ReusableList, DiskStats, SetupVerificationResult, R2Object, R2Bucket, R2BucketURL } from '@shared/types';
 import type { CloudflareAccessApplication, CloudflareResponse } from '@cloudflare';
@@ -172,7 +173,6 @@ export const createGatewayList = (data: any) => api.post<RequestResponse<Reusabl
 export const getGatewayList = (id: string) => api.get<RequestResponse<ReusableList>>(`/api/v1/lists/${id}`);
 export const updateGatewayList = (id: string, data: any) => api.patch<RequestResponse<ReusableList>>(`/api/v1/lists/${id}`, data);
 export const updateGatewayListDetails = (id: string, data: any) => api.post<RequestResponse<ReusableList>>(`/api/v1/lists/${id}`, data);
-export const deleteGatewayList = (id: string) => api.delete<RequestResponse<null>>(`/api/v1/lists/${id}`);
 //#endregion
 
 //#region Policies API requests
@@ -182,8 +182,16 @@ export const createAccessPolicy = (data: Partial<AccessPolicyDefinition>) => api
 export const getAccessServiceTokenOptions = () => api.get<RequestResponse<AccessSelectorOption[]>>('/api/v1/policies/service-token-options');
 export const updateAccessPolicy = (id: string, changes: Partial<AccessPolicyDefinition>, expectedUpdatedAt?: string) =>
   api.put<RequestResponse<AccessPolicy>>(`/api/v1/policies/${encodeURIComponent(id)}`, { changes, expectedUpdatedAt });
-export const deleteAccessPolicy = (id: string) => api.delete<any>(`/api/v1/policies/${id}`);
 export const getAppsUsingPolicy = (id:string) => api.get<RequestResponse<AccessApp[]>>(`/api/v1/policies/${id}/apps`);
+
+function referencedResourcePath(kind: ReferencedResourceKind, id: string) {
+  return `/api/v1/${kind === 'policy' ? 'policies' : 'lists'}/${encodeURIComponent(id)}`;
+}
+
+export const previewResourceDeletion = (kind: ReferencedResourceKind, id: string, signal?: AbortSignal) =>
+  api.get<RequestResponse<ResourceDeletionPreview>>(`${referencedResourcePath(kind, id)}/deletion-preview`, { signal });
+export const confirmResourceDeletion = (kind: ReferencedResourceKind, id: string, data: ConfirmResourceDeletion) =>
+  api.delete<RequestResponse<null>>(referencedResourcePath(kind, id), { data });
 //#endregion
 
 //#region Access Apps API requests

@@ -6,6 +6,7 @@ This is the durable feature/change ledger requested for the memory bank. Dates r
 
 ### Fixed
 
+- Preview live dependencies and block deletion of reusable Access policies or Zero Trust lists until their references are resolved (`POL-05`).
 - Expand the reusable and app-only Access policy editors to cover Cloudflare selectors. Preserve provider-created rules and reject incomplete conditions (`POL-04`).
 - Show live application DNS ownership and use the application save workflow for DNS changes, including verified record replacement when a hostname moves zones (`DNS-02`).
 - Show live Cloudflare tunnel health on Application Details and count saved CloudGate apps per linked tunnel (`TUN-06`).

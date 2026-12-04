@@ -1,6 +1,7 @@
 import { Controller, Get, Post, Patch, Delete, Param, Body, Query } from '@nestjs/common';
 import { ListsService } from './lists.service';
 import { RequestResponse } from '../shared/types';
+import type { ConfirmResourceDeletion, ResourceDeletionPreview } from '../shared/types';
 
 @Controller('lists')
 export class ListsController {
@@ -36,9 +37,14 @@ export class ListsController {
     return { ...res };
   }
 
+  @Get(':id/deletion-preview')
+  async deletionPreview(@Param('id') id: string): Promise<RequestResponse<ResourceDeletionPreview>> {
+    return { success: true, result: await this.listsService.deletionPreview(id) };
+  }
+
   @Delete(':id')
-  async delete(@Param('id') id: string): Promise<RequestResponse<any>> {
-    const res = await this.listsService.delete(id);
-    return { ...res };
+  async delete(@Param('id') id: string, @Body() input: ConfirmResourceDeletion): Promise<RequestResponse<null>> {
+    await this.listsService.delete(id, input);
+    return { success: true, result: null };
   }
 }

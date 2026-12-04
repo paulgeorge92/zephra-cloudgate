@@ -15,12 +15,13 @@ import { DnsModule } from '../dns/dns.module';
 import { UsersModule } from '../users/users.module';
 import { TunnelsModule } from '../tunnels/tunnels.module';
 import { PoliciesModule } from '../policies/policies.module';
+import { ListsModule } from '../lists/lists.module';
 import { CloudflareService } from '../cloudflare/cloudflare.service';
 import type { CloudflareAccessApplication, CloudflareAccessPolicy, CloudflareDNSRecord, CloudflareResponse, CloudflareTunnel, CloudflareTunnelConfig } from '../cloudflare/cloudflare.types';
 import { PrismaService } from '../prisma.service';
 import { HttpExceptionFilter } from '../shared/filters/http-exception.filter';
 import { ApplicationExposureTypeEnum, type Application, type ApplicationAccessOption, type ApplicationPolicyOption, type AuthResponse, type RequestResponse, type SetupStatus, type UpdateAdminProfileResult, type User } from '../shared/types';
-import type { AccessGrantEmailHistory, ApplicationDnsLookup, ApplicationRecovery, TunnelHostnamePreview } from '../shared/types';
+import type { AccessGrantEmailHistory, ApplicationDnsLookup, ApplicationRecovery, ReferencedResourceKind, ResourceDeletionPreview, TunnelHostnamePreview } from '../shared/types';
 import { AccessGrantMailService } from '../mail/access-grant-mail.service';
 import { SmtpDeliveryError, SmtpService } from '../mail/smtp.service';
 
@@ -37,7 +38,7 @@ function requireResult<T>({ data }: { data: RequestResponse<T> }): T {
   return data.result;
 }
 
-@Module({ imports: [ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true }), ApiAccessModule, ApplicationsModule, DnsModule, UsersModule, TunnelsModule, PoliciesModule] })
+@Module({ imports: [ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true }), ApiAccessModule, ApplicationsModule, DnsModule, UsersModule, TunnelsModule, PoliciesModule, ListsModule] })
 class AdminTestModule {}
 
 test('identity migration preserves legacy admin credentials and separates an imported membership', () => {
@@ -586,6 +587,35 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
     const saved = requireResult(await request<CloudflareAccessPolicy>('POST', path, policy, token));
     assert.deepEqual(saved, { ...policy, id: 'new-reusable-policy' });
     assert.equal(create.mock.callCount(), 1);
+  });
+
+  await t.test('requires a live deletion preview on both management APIs', async deletionTest => {
+    const cloudflare = app.get(CloudflareService);
+    const accountId = await cloudflare.getConfiguredAccountId();
+    const reply = <T,>(result: T): CloudflareResponse<T> => ({ success: true, result, errors: [], messages: [] });
+    let attached = false;
+    const remove = deletionTest.mock.fn(async (_kind: ReferencedResourceKind, id: string) => reply({ id }));
+    deletionTest.mock.method(cloudflare, 'createReferenceDeletionClient', async () => ({
+      accountId, resource: async (_kind: ReferencedResourceKind, id: string) => reply({ id, name: id }),
+      zones: async () => [], applications: async () => attached ? [{ id: 'policy-app', name: 'Protected app', type: 'self_hosted' }] : [],
+      applicationPolicies: async () => [{ id: 'test-policy' }], policies: async () => [], groups: async () => [],
+      gatewayRules: async () => reply([]), remove,
+    }));
+    for (const path of ['/policies/test-policy', '/lists/test-list']) {
+      assert.equal((await request('GET', path + '/deletion-preview')).status, 401);
+      assert.equal((await request('DELETE', path, undefined, token)).status, 400);
+      const preview = requireResult(await request<ResourceDeletionPreview>('GET', path + '/deletion-preview', undefined, token));
+      assert.deepEqual(preview.references, []);
+      if (path.startsWith('/policies')) {
+        attached = true;
+        assert.equal((await request('DELETE', path, { confirmation: preview.confirmation }, token)).status, 409);
+        attached = false;
+      }
+      assert.deepEqual(await request('DELETE', path, { confirmation: preview.confirmation }, token), {
+        status: 200, data: { success: true, result: null },
+      });
+    }
+    assert.deepEqual(remove.mock.calls.map(call => call.arguments), [['policy', 'test-policy'], ['list', 'test-list']]);
   });
 
   await t.test('queues new grants from a reusable policy edit only for affected users and apps', async policyTest => {

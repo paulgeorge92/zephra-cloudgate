@@ -1,12 +1,10 @@
 'use client';
 
-import { requireActionSuccess, toast } from '@/lib/toast';
-
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import AppLayout from '@/components/layout/AppLayout';
-import { getGatewayLists, deleteGatewayList } from '@/lib/api';
+import { getGatewayLists } from '@/lib/api';
 import {
   Trash2,
   Database,
@@ -23,7 +21,7 @@ import {
   HardDrive,
   Link as LinkIcon
 } from 'lucide-react';
-import { Modal } from '@/components/ui/Modal';
+import ResourceDeletionModal from '@/components/cloudflare/ResourceDeletionModal';
 import { Pagination } from '@/components/ui/Pagination';
 import {
   Select,
@@ -53,7 +51,6 @@ export default function ListsPage() {
 
   // Deletion state
   const [deletingId, setDeletingId] = useState<string | null>(null);
-  const [isDeleting, setIsDeleting] = useState(false);
 
   const fetchLists = async () => {
     setLoading(true);
@@ -78,23 +75,6 @@ export default function ListsPage() {
 
   const handleRowClick = (listId: string) => {
     router.push(`/lists/${listId}`);
-  };
-
-  const confirmDelete = async () => {
-    if (!deletingId) return;
-
-    setIsDeleting(true);
-    try {
-      const { data } = await deleteGatewayList(deletingId);
-      requireActionSuccess(data, 'Could not delete the Gateway list.');
-      toast.success('Gateway list deleted.');
-      setLists(lists.filter(l => l.id !== deletingId));
-      setDeletingId(null);
-    } catch (error) {
-      toast.failure(error, 'Could not delete the Gateway list.');
-    } finally {
-      setIsDeleting(false);
-    }
   };
 
   const formatType = (type: string) => {
@@ -264,6 +244,7 @@ export default function ListsPage() {
                       <td className="px-6 py-4 text-right">
                         <div className="flex items-center justify-end gap-2">
                           <button
+                            aria-label={`Delete ${list.name}`}
                             onClick={(e) => {
                               e.stopPropagation();
                               setDeletingId(list.id);
@@ -290,34 +271,11 @@ export default function ListsPage() {
         </div>
       )}
 
-      {/* Delete Confirmation Modal */}
-      <Modal
-        isOpen={!!deletingId}
-        onClose={() => setDeletingId(null)}
-        title="Delete Reusable List"
-        maxWidth="sm"
-        footer={
-          <div className="flex justify-end gap-3 w-full">
-            <button onClick={() => setDeletingId(null)} className="btn-ghost">Cancel</button>
-            <button
-              onClick={confirmDelete}
-              disabled={isDeleting}
-              className="px-4 py-2 rounded-xl bg-red-500 text-white font-bold hover:bg-red-600 transition-colors flex items-center gap-2"
-            >
-              {isDeleting ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
-              Delete List
-            </button>
-          </div>
-        }
-      >
-        <div className="text-center">
-          <div className="w-16 h-16 rounded-full bg-red-500/10 border border-red-500/20 flex items-center justify-center mx-auto mb-4">
-            <AlertTriangle className="w-8 h-8 text-red-500" />
-          </div>
-          <p className="text-slate-300 mb-2 font-medium">Are you sure you want to delete this list?</p>
-          <p className="text-sm text-slate-500">This action is permanent and will remove the list from your Zero Trust account. Any policies using this list will stop working correctly.</p>
-        </div>
-      </Modal>
+      {deletingId && (
+        <ResourceDeletionModal key={deletingId} kind="list" id={deletingId}
+          onClose={() => setDeletingId(null)}
+          onDeleted={() => { setLists(current => current.filter(list => list.id !== deletingId)); setDeletingId(null); }} />
+      )}
     </AppLayout>
   );
 }

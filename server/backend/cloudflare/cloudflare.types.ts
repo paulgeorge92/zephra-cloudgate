@@ -81,6 +81,8 @@ export interface CloudflareAccessApplication {
 
 export type CloudflareAccessCondition = AccessCondition;
 
+export type CloudflareAccessGroup = Pick<CloudflareAccessPolicy, 'id' | 'name' | 'include' | 'require' | 'exclude'>;
+
 export interface CloudflareAccessPolicy {
   id: string;
   precedence?: number;
@@ -646,6 +648,7 @@ export interface CloudflareGatewayRule {
   filters?: string[];
   traffic: string;
   identity?: string;
+  device_posture?: string;
   rule_settings?: {
     dns_resolvers?: string[];
     check_subdomains?: boolean;

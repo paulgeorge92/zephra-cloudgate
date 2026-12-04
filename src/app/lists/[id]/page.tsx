@@ -5,7 +5,7 @@ import { requireActionSuccess, toast } from '@/lib/toast';
 import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import AppLayout from '@/components/layout/AppLayout';
-import { getGatewayList, updateGatewayList, updateGatewayListDetails, deleteGatewayList } from '@/lib/api';
+import { getGatewayList, updateGatewayList, updateGatewayListDetails } from '@/lib/api';
 import {
   Database,
   ChevronLeft,
@@ -13,7 +13,6 @@ import {
   Edit2,
   RefreshCw,
   Trash2,
-  AlertTriangle,
   Plus,
   Search,
   X,
@@ -27,6 +26,7 @@ import {
   Link as LinkIcon
 } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
+import ResourceDeletionModal from '@/components/cloudflare/ResourceDeletionModal';
 
 export default function ListDetailPage() {
   const { id } = useParams();
@@ -53,7 +53,6 @@ export default function ListDetailPage() {
   const [deletingItemId, setDeletingItemId] = useState<string | null>(null);
   const [isDeletingItem, setIsDeletingItem] = useState(false);
   const [showDeleteListModal, setShowDeleteListModal] = useState(false);
-  const [isDeletingList, setIsDeletingList] = useState(false);
 
   const fetchData = async () => {
     setLoading(true);
@@ -136,19 +135,6 @@ export default function ListDetailPage() {
     } finally {
       setIsDeletingItem(false);
       setDeletingItemId(null);
-    }
-  };
-
-  const handleDeleteList = async () => {
-    setIsDeletingList(true);
-    try {
-      const { data } = await deleteGatewayList(id as string);
-      requireActionSuccess(data, 'Could not delete the Gateway list.');
-      toast.success('Gateway list deleted.');
-      router.push('/lists');
-    } catch (error) {
-      toast.failure(error, 'Could not delete list.');
-      setIsDeletingList(false);
     }
   };
 
@@ -477,39 +463,16 @@ export default function ListDetailPage() {
           <div className="w-16 h-16 rounded-full bg-red-500/10 border border-red-500/20 flex items-center justify-center mx-auto mb-4">
             <Trash2 className="w-8 h-8 text-red-500" />
           </div>
-          <p className="text-slate-300 mb-2 font-medium">Remove "{deletingItemId}"?</p>
+          <p className="text-slate-300 mb-2 font-medium">Remove &quot;{deletingItemId}&quot;?</p>
           <p className="text-sm text-slate-500">This will immediately remove this entry from the list. Policies using this list will be updated accordingly.</p>
         </div>
       </Modal>
 
-      {/* Delete List Confirmation */}
-      <Modal
-        isOpen={showDeleteListModal}
-        onClose={() => setShowDeleteListModal(false)}
-        title="Delete Entire List"
-        maxWidth="sm"
-        footer={
-          <div className="flex justify-end gap-3 w-full">
-            <button onClick={() => setShowDeleteListModal(false)} className="btn-ghost">Cancel</button>
-            <button
-              onClick={handleDeleteList}
-              disabled={isDeletingList}
-              className="px-4 py-2 rounded-xl bg-red-500 text-white font-bold hover:bg-red-600 transition-colors flex items-center gap-2 shadow-lg shadow-red-500/20 cursor-pointer"
-            >
-              {isDeletingList ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
-              Delete List
-            </button>
-          </div>
-        }
-      >
-        <div className="text-center">
-          <div className="w-16 h-16 rounded-full bg-red-500/10 border border-red-500/20 flex items-center justify-center mx-auto mb-4">
-            <AlertTriangle className="w-8 h-8 text-red-500" />
-          </div>
-          <p className="text-slate-300 mb-2 font-medium">Permanently delete "{list.name}"?</p>
-          <p className="text-sm text-slate-500">This list and its {list.count} entries will be removed from Cloudflare. <strong>Warning:</strong> Policies that reference this list will fail to validate traffic correctly.</p>
-        </div>
-      </Modal>
+      {showDeleteListModal && (
+        <ResourceDeletionModal key={id as string} kind="list" id={id as string}
+          onClose={() => setShowDeleteListModal(false)}
+          onDeleted={() => { router.push('/lists'); }} />
+      )}
     </AppLayout>
   );
 }

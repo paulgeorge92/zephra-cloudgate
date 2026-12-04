@@ -6,6 +6,7 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Added
 
+- Preview linked Access applications, policies, groups, Gateway rules, and device posture checks before deleting a reusable Access policy or Zero Trust list. CloudGate blocks deletion while references remain or when it cannot complete the check.
 - Configure Cloudflare login methods, identity-provider claims and groups, device posture, service tokens, and other Access selectors in reusable and app-only policies. Policy details resolve available Cloudflare names.
 - Show live DNS ownership, tunnel targets, and shared app associations in Application Details.
 - Email recipients when CloudGate verifies a new individual Cloudflare Access grant. Settings can send an SMTP test email and show or retry grant email deliveries.

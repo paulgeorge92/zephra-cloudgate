@@ -8,7 +8,8 @@ import axios, { AxiosResponse } from 'axios';
 import { CloudflareTunnelConfig, CloudflareAccessApplication, CloudflareMember, CloudflareResponse, CloudflareNetworkRoute, CloudflareAccountRole, CloudflareZone, CloudflareTunnelWithToken, CloudflareTunnel, CloudflareDevice, CloudflareTunnelConnectionDetail, CloudflareDNSRecord, CloudflareAccessPolicy, CloudflareContentCategory, CloudflareDevicePostureRule, CloudflareGatewayRule, CloudflareTrafficLog, CloudflareHTTPLog, CloudflareDNSLog, CloudflareNetworkLog, CloudflareR2ObjectStorage, CloudflareR2BucketDomain, CloudflareR2Object } from './cloudflare.types';
 import { ApplicationExposureTypeEnum, FirewallAppType, ReusableList, ReusableListEntry, SetupVerificationResult } from '../shared/types';
 import { findPublishedTunnelHostnames, findTunnelRoutes, projectApplications, reconcileApplications } from './application-import';
-import type { CloudflareAccessApplicationWrite, CloudflareHostnameRoute } from './cloudflare.types';
+import type { CloudflareAccessApplicationWrite, CloudflareAccessGroup, CloudflareHostnameRoute } from './cloudflare.types';
+import type { ReferencedResourceKind } from '../shared/types';
 
 const CONFIG_KEYS = {
   CF_ACCOUNT_ID: 'cf_account_id',
@@ -258,6 +259,34 @@ export class CloudflareService {
       removeListValues: (id: string, remove: string[]) => this.apiRequest<ReusableList>('PATCH',
         `${account}/gateway/lists/${encodeURIComponent(id)}`, { remove }, undefined, client),
       deleteMember: (id: string) => this.apiRequest<unknown>('DELETE', `${account}/members/${encodeURIComponent(id)}`, undefined, undefined, client),
+    };
+  }
+
+  async createReferenceDeletionClient() {
+    const client = await this.getClient();
+    const account = `/accounts/${encodeURIComponent(client.accountId)}`;
+    const scope = (zoneId?: string) => zoneId ? `/zones/${encodeURIComponent(zoneId)}` : account;
+    const get = <T>(path: string, params?: object) => this.apiRequest<T>('GET', path, undefined, params, client);
+    const paged = <T extends { id?: string }>(path: string, name: string) =>
+      this.getAllRecords((page, per_page) => get<T[]>(path, { page, per_page }), name);
+    const resourcePath = (kind: ReferencedResourceKind, id: string) =>
+      `${account}${kind === 'policy' ? '/access/policies' : '/gateway/lists'}/${encodeURIComponent(id)}`;
+
+    return {
+      accountId: client.accountId,
+      resource: (kind: ReferencedResourceKind, id: string) => get<CloudflareAccessPolicy | ReusableList>(resourcePath(kind, id)),
+      zones: () => this.getAllRecords((page, per_page) => get<CloudflareZone[]>('/zones', {
+        'account.id': client.accountId, page, per_page,
+      }), 'DNS zone', 50),
+      applications: (zoneId?: string) => paged<CloudflareAccessApplication>(`${scope(zoneId)}/access/apps`, 'Access application'),
+      policies: () => paged<CloudflareAccessPolicy>(`${account}/access/policies`, 'Access policy'),
+      applicationPolicies: (appId: string, zoneId?: string) => paged<CloudflareAccessPolicy>(
+        `${scope(zoneId)}/access/apps/${encodeURIComponent(appId)}/policies`, 'application policy',
+      ),
+      groups: (zoneId?: string) => paged<CloudflareAccessGroup>(`${scope(zoneId)}/access/groups`, 'Access group'),
+      postureRules: () => paged<CloudflareDevicePostureRule>(`${account}/devices/posture`, 'device posture rule'),
+      gatewayRules: () => get<CloudflareGatewayRule[]>(`${account}/gateway/rules`),
+      remove: (kind: ReferencedResourceKind, id: string) => this.apiRequest<unknown>('DELETE', resourcePath(kind, id), undefined, undefined, client),
     };
   }
 
@@ -636,11 +665,6 @@ export class CloudflareService {
     return this.apiRequest<CloudflareAccessPolicy>('POST', `/accounts/${accountId}/access/policies`, data);
   }
 
-  async deleteAccessPolicy(policyId: string): Promise<CloudflareResponse<null>> {
-    const { accountId } = await this.getClient();
-    return this.apiRequest('DELETE', `/accounts/${accountId}/access/policies/${policyId}`);
-  }
-
   async getAccessGroups(): Promise<CloudflareResponse<any[]>> {
     const { accountId } = await this.getClient();
     return this.apiRequest('GET', `/accounts/${accountId}/access/groups`);
@@ -739,11 +763,6 @@ export class CloudflareService {
   async updateGatewayListDetails(listId: string, payload: any): Promise<CloudflareResponse<ReusableList>> {
     const { accountId } = await this.getClient();
     return this.apiRequest('PUT', `/accounts/${accountId}/gateway/lists/${listId}`, payload);
-  }
-
-  async deleteGatewayList(listId: string): Promise<CloudflareResponse<null>> {
-    const { accountId } = await this.getClient();
-    return this.apiRequest('DELETE', `/accounts/${accountId}/gateway/lists/${listId}`);
   }
 
   //#endregion

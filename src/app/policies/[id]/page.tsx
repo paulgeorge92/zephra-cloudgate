@@ -1,14 +1,12 @@
 'use client';
 
-import { requireActionSuccess, toast } from '@/lib/toast';
-
 import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import AppLayout from '@/components/layout/AppLayout';
-import { getAccessPolicy, getAppsUsingPolicy, deleteAccessPolicy } from '@/lib/api';
-import { Shield, ChevronLeft, ExternalLink, Clock, AppWindow, UserCheck, Globe, RefreshCw, CheckCircle2, XCircle, Info, Layers, Activity, Trash2, AlertTriangle, type LucideIcon } from 'lucide-react';
-import { Modal } from '@/components/ui/Modal';
+import { getAccessPolicy, getAppsUsingPolicy } from '@/lib/api';
+import { Shield, ChevronLeft, ExternalLink, Clock, AppWindow, UserCheck, Globe, RefreshCw, CheckCircle2, XCircle, Info, Layers, Activity, Trash2, type LucideIcon } from 'lucide-react';
+import ResourceDeletionModal from '@/components/cloudflare/ResourceDeletionModal';
 import type { AccessApp, AccessCondition, AccessPolicy } from '@shared/types';
 import PolicyConditionSummary from '@/components/policies/PolicyConditionSummary';
 import { usePolicySelectorOptions, type PolicySelectorOptions } from '@/components/policies/usePolicySelectorOptions';
@@ -22,7 +20,6 @@ export default function PolicyDetailPage() {
   const options = usePolicySelectorOptions();
 
   const [showDeleteModal, setShowDeleteModal] = useState(false);
-  const [isDeleting, setIsDeleting] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -35,20 +32,6 @@ export default function PolicyDetailPage() {
     return () => { active = false; };
   }, [id]);
 
-
-  const handleDelete = async () => {
-    setIsDeleting(true);
-    try {
-      const { data } = await deleteAccessPolicy(id);
-      requireActionSuccess(data, 'Could not delete the Access policy.');
-      toast.success('Access policy deleted.');
-      router.push('/policies');
-    } catch (error) {
-      toast.failure(error, 'Could not delete the Access policy.');
-      setIsDeleting(false);
-      setShowDeleteModal(false);
-    }
-  };
 
   if (!current) {
     return (
@@ -303,34 +286,11 @@ export default function PolicyDetailPage() {
         </div>
       </div>
 
-      {/* Delete Confirmation Modal */}
-      <Modal
-        isOpen={showDeleteModal}
-        onClose={() => setShowDeleteModal(false)}
-        title="Delete Policy"
-        maxWidth="sm"
-        footer={
-          <div className="flex justify-end gap-3 w-full">
-            <button onClick={() => setShowDeleteModal(false)} className="btn-ghost">Cancel</button>
-            <button
-              onClick={handleDelete}
-              disabled={isDeleting}
-              className="px-4 py-2 rounded-xl bg-red-500 text-white font-bold hover:bg-red-600 transition-colors flex items-center gap-2 shadow-lg shadow-red-500/20 cursor-pointer"
-            >
-              {isDeleting ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
-              Delete Policy
-            </button>
-          </div>
-        }
-      >
-        <div className="text-center">
-          <div className="w-16 h-16 rounded-full bg-red-500/10 border border-red-500/20 flex items-center justify-center mx-auto mb-4">
-            <AlertTriangle className="w-8 h-8 text-red-500" />
-          </div>
-          <p className="text-slate-300 mb-2 font-medium">Are you sure you want to delete this policy?</p>
-          <p className="text-sm text-slate-500">This action is permanent and will remove the policy from Cloudflare. Applications relying on this policy may lose protection.</p>
-        </div>
-      </Modal>
+      {showDeleteModal && (
+        <ResourceDeletionModal key={id} kind="policy" id={id}
+          onClose={() => setShowDeleteModal(false)}
+          onDeleted={() => { router.push('/policies'); }} />
+      )}
     </AppLayout>
   );
 }

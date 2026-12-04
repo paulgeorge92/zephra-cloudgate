@@ -1,6 +1,7 @@
 import { Controller, Get, Delete, Param, Query, Put, Body } from '@nestjs/common';
 import { PoliciesService } from './policies.service';
 import { AccessApp, AccessPolicy, AccessSelectorOption, RequestResponse } from '../shared/types';
+import type { ConfirmResourceDeletion, ResourceDeletionPreview } from '../shared/types';
 import type { CloudflareAccessPolicy } from '../cloudflare/cloudflare.types';
 
 @Controller('policies')
@@ -63,9 +64,14 @@ export class PoliciesController {
     return { success: true, result: await this.policiesService.update(id, body) };
   }
 
+  @Get(':id/deletion-preview')
+  async deletionPreview(@Param('id') id: string): Promise<RequestResponse<ResourceDeletionPreview>> {
+    return { success: true, result: await this.policiesService.deletionPreview(id) };
+  }
+
   @Delete(':id')
-  async delete(@Param('id') id: string): Promise<RequestResponse<any>> {
-    const result = await this.policiesService.delete(id);
-    return { ...result };
+  async delete(@Param('id') id: string, @Body() input: ConfirmResourceDeletion): Promise<RequestResponse<null>> {
+    await this.policiesService.delete(id, input);
+    return { success: true, result: null };
   }
 }

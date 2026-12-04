@@ -4,10 +4,13 @@ import { CloudflareAccessApplication, CloudflareResponse } from '../cloudflare/c
 import { mergePolicyDefinition } from './access-policy-fields';
 import { AccessGrantsService } from '../mail/access-grants.service';
 import { policyJson } from '../applications/application-policy-set';
+import { ReferenceDeletionService } from '../cloudflare/reference-deletion.service';
+import type { ConfirmResourceDeletion } from '../shared/types';
 
 @Injectable()
 export class PoliciesService {
-  constructor(private readonly cloudflare: CloudflareService, private readonly grants: AccessGrantsService) {}
+  constructor(private readonly cloudflare: CloudflareService, private readonly grants: AccessGrantsService,
+    private readonly deletion: ReferenceDeletionService) {}
 
   async findAll(page?: number, per_page?: number) {
     return this.cloudflare.getAccessPolicies(page, per_page);
@@ -17,9 +20,9 @@ export class PoliciesService {
     return this.cloudflare.getAccessPolicy(id);
   }
 
-  async delete(id: string) {
-    return this.cloudflare.deleteAccessPolicy(id);
-  }
+  deletionPreview(id: string) { return this.deletion.preview('policy', id); }
+
+  delete(id: string, confirmation: ConfirmResourceDeletion) { return this.deletion.delete('policy', id, confirmation); }
 
   async serviceTokenOptions() {
     return this.cloudflare.getAllAccessServiceTokens().catch(() => {
