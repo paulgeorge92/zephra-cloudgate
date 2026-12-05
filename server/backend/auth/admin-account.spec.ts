@@ -16,12 +16,13 @@ import { UsersModule } from '../users/users.module';
 import { TunnelsModule } from '../tunnels/tunnels.module';
 import { PoliciesModule } from '../policies/policies.module';
 import { ListsModule } from '../lists/lists.module';
-import { CloudflareService } from '../cloudflare/cloudflare.service';
-import type { CloudflareAccessApplication, CloudflareAccessPolicy, CloudflareDNSRecord, CloudflareResponse, CloudflareTunnel, CloudflareTunnelConfig } from '../cloudflare/cloudflare.types';
+import { FirewallModule } from '../firewall/firewall.module';
+import { CloudflareRequestError, CloudflareService } from '../cloudflare/cloudflare.service';
+import type { CloudflareAccessApplication, CloudflareAccessPolicy, CloudflareDNSRecord, CloudflareGatewayRule, CloudflareResponse, CloudflareTunnel, CloudflareTunnelConfig } from '../cloudflare/cloudflare.types';
 import { PrismaService } from '../prisma.service';
 import { HttpExceptionFilter } from '../shared/filters/http-exception.filter';
 import { ApplicationExposureTypeEnum, type Application, type ApplicationAccessOption, type ApplicationPolicyOption, type AuthResponse, type RequestResponse, type SetupStatus, type UpdateAdminProfileResult, type User } from '../shared/types';
-import type { AccessGrantEmailHistory, ApplicationDnsLookup, ApplicationRecovery, ReferencedResourceKind, ResourceDeletionPreview, TunnelHostnamePreview } from '../shared/types';
+import type { AccessGrantEmailHistory, ApplicationDnsLookup, ApplicationRecovery, FirewallPolicy, FirewallVirtualNetwork, ReferencedResourceKind, ResourceDeletionPreview, TunnelHostnamePreview } from '../shared/types';
 import { AccessGrantMailService } from '../mail/access-grant-mail.service';
 import { SmtpDeliveryError, SmtpService } from '../mail/smtp.service';
 
@@ -38,7 +39,7 @@ function requireResult<T>({ data }: { data: RequestResponse<T> }): T {
   return data.result;
 }
 
-@Module({ imports: [ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true }), ApiAccessModule, ApplicationsModule, DnsModule, UsersModule, TunnelsModule, PoliciesModule, ListsModule] })
+@Module({ imports: [ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true }), ApiAccessModule, ApplicationsModule, DnsModule, UsersModule, TunnelsModule, PoliciesModule, ListsModule, FirewallModule] })
 class AdminTestModule {}
 
 test('identity migration preserves legacy admin credentials and separates an imported membership', () => {
@@ -616,6 +617,73 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
       });
     }
     assert.deepEqual(remove.mock.calls.map(call => call.arguments), [['policy', 'test-policy'], ['list', 'test-list']]);
+  });
+
+  await t.test('creates and reads back DNS, Network, and HTTP rules with their identity conditions', async gatewayTest => {
+    const cloudflare = app.get(CloudflareService);
+    const reply = <T,>(result: T): CloudflareResponse<T> => ({ success: true, result, errors: [], messages: [] });
+    const rules = new Map<string, CloudflareGatewayRule>();
+    const create = gatewayTest.mock.method(cloudflare, 'createGatewayRule', async (body: CloudflareGatewayRule) => {
+      if (body.identity === 'invalid Wirefilter') throw new CloudflareRequestError('Rejected', 400, 'Cloudflare 1001: Invalid identity expression.');
+      const id = `rule-${rules.size + 1}`;
+      const rule = { ...body, id, traffic: body.traffic.trim(), identity: body.identity?.trim() };
+      rules.set(id, rule);
+      if (body.name === 'Missing identity readback') return reply({ ...rule, identity: undefined });
+      return reply(rule);
+    });
+    gatewayTest.mock.method(cloudflare, 'getGatewayRule', async (id: string) => reply(rules.get(id)));
+    gatewayTest.mock.method(cloudflare, 'getGatewayRules', async () => reply([...rules.values()]));
+    const basePath = '/firewall/policies';
+    const identity = '  (identity.email in $staff or any(identity.oidc_claims[*] == "department=Engineering"))  ';
+    assert.equal((await request('POST', basePath, {})).status, 401);
+    assert.equal((await request('POST', basePath, { name: 'Invalid', type: 'DNS', action: 'BLOCK', identity: [] }, token)).status, 400);
+    assert.equal(create.mock.callCount(), 0);
+    for (const [type, filter, traffic] of [
+      ['DNS', 'dns', 'dns.fqdn == "example.test"'],
+      ['NETWORK', 'l4', 'any(net.dst.ip[*] in {192.0.2.0/24 2001:db8::/32})'],
+      ['HTTP', 'http', 'lower(http.request.host) == "example.test"'],
+    ]) {
+      const data = { name: `${type} rule`, description: 'Matches staff only', type, action: 'BLOCK', traffic, identity, enabled: false };
+      const saved = requireResult(await request<FirewallPolicy>('POST', basePath, data, token));
+      const sent = create.mock.calls.at(-1)!.arguments[0];
+      assert.equal(sent.identity, identity);
+      assert.equal(sent.traffic, traffic);
+      assert.equal(sent.enabled, false);
+      assert.deepEqual(sent.filters, [filter]);
+      const read = requireResult(await request<FirewallPolicy>('GET', `${basePath}/${saved.id}`, undefined, token));
+      assert.equal(read.identity, identity.trim());
+      assert.equal(read.traffic, traffic);
+      assert.deepEqual(read, saved);
+    }
+    assert.ok(requireResult(await request<FirewallPolicy[]>('GET', basePath, undefined, token)).every(rule => rule.identity === identity.trim()));
+    const rejected = await request('POST', basePath, { name: 'Bad identity', type: 'DNS', action: 'BLOCK', identity: 'invalid Wirefilter' }, token);
+    assert.equal(rejected.status, 400);
+    assert.match(rejected.data.message!, /Invalid identity expression/);
+    const incomplete = await request('POST', basePath, { name: 'Missing identity readback', type: 'DNS', action: 'BLOCK', identity }, token);
+    assert.equal(incomplete.status, 502);
+    assert.match(incomplete.data.message!, /did not return all submitted conditions/);
+  });
+
+  await t.test('virtual network name metadata requires authentication and omits removed or unnamed networks', async networkTest => {
+    const cloudflare = app.get(CloudflareService);
+    const id = '8d29be50-7988-4025-b60d-6212a3026501';
+    let unavailable = false;
+    const read = networkTest.mock.method(cloudflare, 'getAllVirtualNetworks', async () => {
+      if (unavailable) throw new Error('Provider read failed');
+      return [
+        { id, name: 'Home Network', comment: 'Provider metadata' },
+        { id: 'removed', name: 'Old network', deleted_at: '2026-05-01T00:00:00Z' },
+        { id: 'unnamed', name: ' ' },
+      ];
+    });
+    const path = '/firewall/policies/virtual_networks';
+    assert.equal((await request('GET', path)).status, 401);
+    assert.equal(read.mock.callCount(), 0);
+    assert.deepEqual(requireResult(await request<FirewallVirtualNetwork[]>('GET', path, undefined, token)), [{ id, name: 'Home Network' }]);
+    unavailable = true;
+    assert.deepEqual((await request('GET', path, undefined, token)).data, {
+      success: false, message: 'Cloudflare could not load the virtual network names.',
+    });
   });
 
   await t.test('queues new grants from a reusable policy edit only for affected users and apps', async policyTest => {

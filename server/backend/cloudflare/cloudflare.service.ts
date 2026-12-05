@@ -8,7 +8,7 @@ import axios, { AxiosResponse } from 'axios';
 import { CloudflareTunnelConfig, CloudflareAccessApplication, CloudflareMember, CloudflareResponse, CloudflareNetworkRoute, CloudflareAccountRole, CloudflareZone, CloudflareTunnelWithToken, CloudflareTunnel, CloudflareDevice, CloudflareTunnelConnectionDetail, CloudflareDNSRecord, CloudflareAccessPolicy, CloudflareContentCategory, CloudflareDevicePostureRule, CloudflareGatewayRule, CloudflareTrafficLog, CloudflareHTTPLog, CloudflareDNSLog, CloudflareNetworkLog, CloudflareR2ObjectStorage, CloudflareR2BucketDomain, CloudflareR2Object } from './cloudflare.types';
 import { ApplicationExposureTypeEnum, FirewallAppType, ReusableList, ReusableListEntry, SetupVerificationResult } from '../shared/types';
 import { findPublishedTunnelHostnames, findTunnelRoutes, projectApplications, reconcileApplications } from './application-import';
-import type { CloudflareAccessApplicationWrite, CloudflareAccessGroup, CloudflareHostnameRoute } from './cloudflare.types';
+import type { CloudflareAccessApplicationWrite, CloudflareAccessGroup, CloudflareHostnameRoute, CloudflareVirtualNetwork } from './cloudflare.types';
 import type { ReferencedResourceKind } from '../shared/types';
 
 const CONFIG_KEYS = {
@@ -429,6 +429,13 @@ export class CloudflareService {
     return result[0].id;
   }
 
+  async getAllVirtualNetworks(): Promise<CloudflareVirtualNetwork[]> {
+    const client = await this.getClient();
+    return this.getAllRecords((page, per_page) => this.apiRequest<CloudflareVirtualNetwork[]>(
+      'GET', `/accounts/${client.accountId}/teamnet/virtual_networks`, undefined, { page, per_page }, client,
+    ), 'virtual network');
+  }
+
   async getAllPrivateHostnameRoutes(): Promise<CloudflareHostnameRoute[]> {
     const client = await this.getClient();
     return this.getAllRecords((page, per_page) => this.apiRequest<CloudflareHostnameRoute[]>(
@@ -780,8 +787,13 @@ export class CloudflareService {
   }
 
   async createGatewayRule(payload: Partial<CloudflareGatewayRule>): Promise<CloudflareResponse<CloudflareGatewayRule>> {
-    const { accountId } = await this.getClient();
-    return this.apiRequest<CloudflareGatewayRule>('POST', `/accounts/${accountId}/gateway/rules`, payload);
+    const client = await this.getClient();
+    const response = await this.apiRequest<CloudflareGatewayRule>('POST', `/accounts/${client.accountId}/gateway/rules`, payload, undefined, client);
+    if (!response.success) {
+      const detail = this.providerErrorDetail(response, [client.headers['X-Auth-Key'], client.email]);
+      throw new CloudflareRequestError('Cloudflare rejected the Gateway rule.', undefined, detail);
+    }
+    return response;
   }
 
   async updateGatewayRule(ruleId: string, payload: Partial<CloudflareGatewayRule>): Promise<CloudflareResponse<CloudflareGatewayRule>> {

@@ -304,7 +304,7 @@
       "ui_string": "Source IP",
       "filters": ["l4", "egress"],
       "wf_string": "net.src.ip",
-      "splat": false,
+      "splat": true,
       "operators": ["==", "!=", "in", "not in", "in list", "not in list"],
       "actions": ["Block", "Allow", "Network Override", "Audit SSH", "Egress"],
       "condition_type": "traffic",
@@ -324,7 +324,7 @@
       "ui_string": "Destination IP",
       "filters": ["l4", "egress"],
       "wf_string": "net.dst.ip",
-      "splat": false,
+      "splat": true,
       "operators": ["==", "!=", "in", "not in", "in list", "not in list"],
       "actions": ["Block", "Allow", "Network Override", "Audit SSH", "Egress"],
       "condition_type": "traffic",
@@ -364,7 +364,7 @@
     {
       "ui_string": "Detected Protocol",
       "filters": ["l4"],
-      "wf_string": "net.detected_protocol",
+      "wf_string": "net.protocol.detection",
       "splat": false,
       "operators": ["==", "in", "!=", "not in"],
       "actions": ["Block", "Allow"],
@@ -473,6 +473,59 @@
       "deprecated": false
     },
     {
+      "ui_string": "User Name",
+      "filters": ["dns", "http", "l4"],
+      "wf_string": "identity.name",
+      "splat": false,
+      "operators": ["==", "!=", "in", "not in", "matches", "does not match"],
+      "actions": [],
+      "condition_type": "identity",
+      "deprecated": false
+    },
+    {
+      "ui_string": "User Group Names",
+      "filters": ["dns", "http", "l4"],
+      "wf_string": "identity.groups.name",
+      "splat": true,
+      "wf_splat": "identity.groups[*].name",
+      "operators": ["in", "not in"],
+      "actions": [],
+      "condition_type": "identity",
+      "deprecated": false
+    },
+    {
+      "ui_string": "User Group IDs",
+      "filters": ["dns", "http", "l4"],
+      "wf_string": "identity.groups.id",
+      "splat": true,
+      "wf_splat": "identity.groups[*].id",
+      "operators": ["in", "not in"],
+      "actions": [],
+      "condition_type": "identity",
+      "deprecated": false
+    },
+    {
+      "ui_string": "User Group Emails",
+      "filters": ["dns", "http", "l4"],
+      "wf_string": "identity.groups.email",
+      "splat": true,
+      "wf_splat": "identity.groups[*].email",
+      "operators": ["in", "not in"],
+      "actions": [],
+      "condition_type": "identity",
+      "deprecated": false
+    },
+    {
+      "ui_string": "OIDC Claims",
+      "filters": ["dns", "http", "l4"],
+      "wf_string": "identity.oidc_claims",
+      "splat": true,
+      "operators": ["==", "!="],
+      "actions": [],
+      "condition_type": "identity",
+      "deprecated": false
+    },
+    {
       "ui_string": "Host",
       "filters": ["http"],
       "wf_string": "http.conn.hostname",
@@ -496,7 +549,7 @@
       "ui_string": "Source IP",
       "filters": ["http"],
       "wf_string": "http.conn.src_ip",
-      "splat": false,
+      "splat": true,
       "operators": ["==", "!=", "in", "not in", "in list", "not in list"],
       "actions": ["Block", "Allow", "Do Not Scan", "Do Not Inspect", "Quarantine", "Redirect"],
       "condition_type": "traffic",
@@ -846,7 +899,8 @@
       "actions": ["Do Not Inspect", "Block", "Allow", "Do Not Scan", "Isolate", "Do Not Isolate", "Quarantine", "Redirect"],
       "condition_type": "traffic",
       "deprecated": false,
-      "gateKey": "unified-access-application-definition"
+      "gateKey": "unified-access-application-definition",
+      "values": ["Present", "Not Present"]
     }
   ],
   "Actions": [

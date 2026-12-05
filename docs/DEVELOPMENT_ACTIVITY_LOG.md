@@ -320,3 +320,20 @@ This is an append-only operational record for meaningful repository work. It com
 - Committed POL-04 as `3e4694b` before starting POL-05. The policy and list pages share a deletion dialog that checks live Cloudflare dependencies. Confirming deletion requires a clear preview and triggers a fresh scan on the server.
 - The scan covers account and zone Access attachments, nested groups, approval lists, Gateway expressions, and serial-number and device-ID posture checks. Remaining references, incomplete Cloudflare reads, and stale confirmations block deletion.
 - The production build, lint for changed code, and 125 regression tests passed. Chromium verified all four deletion entry points, loading and failure states, the dependency recheck, a new reference added after preview, and confirmed deletion using mocked Cloudflare responses. Repository-wide lint reports six existing errors.
+
+## 2026-12-05 — Preserve Gateway rule conditions through creation and readback
+
+- Committed POL-05 as `a6afb87` before starting GW-02. The create API forwards traffic and identity expressions and returns Cloudflare’s saved rule. Cloudflare validation messages appear in the wizard toast.
+- The Gateway wizard shares the visual editor between traffic and identity. It serializes typed values, reusable lists, and logical groups, validates every configured row, and preserves separate advanced Wirefilter drafts. After successful creation, the wizard opens the rule detail page. The detail page shows the stored Wirefilter when a visual breakdown would be inaccurate.
+- The production build, lint for changed code, 127 backend and launcher regressions, and four Wirefilter tests passed. Chromium verified DNS, Network, and HTTP creation, incomplete rows, provider rejection, list filtering, advanced drafts, and saved readback with mocked Cloudflare responses. Repository-wide lint reports six existing errors.
+
+## 2026-12-05 — Resolve compound Wirefilter in saved Gateway rules
+
+- Updated the GW-02 detail view after reviewing Cloudflare’s Gateway examples and the Wirefilter grammar. The view groups AND, XOR, and OR by precedence and shows scalar and mapped conditions, memberships and exclusions, `any` and `all`, and explicit negation. The reported Network rule displays both IP addresses with their respective excluded ports.
+- Retained the saved traffic and identity expressions verbatim and kept unfamiliar clauses readable alongside the visual groups. Explicit negation around equality remains visible because Wirefilter can give inequality different behavior when a field is missing.
+- The production build, lint for changed code, nine Wirefilter tests, and 127 backend and launcher regressions passed. Chromium verified the reported rule, nested logic, and raw fallback with mocked Cloudflare responses. Repository-wide lint reports six existing errors.
+
+## 2026-12-05 — Show virtual network names in Gateway rules
+
+- Added an authenticated virtual network lookup to the GW-02 detail view. It reads the configured Cloudflare account and resolves `net.vnet_id` and `http.conn.vnet_id` conditions to current names. The saved UUID remains in the original expression and appears in the visual breakdown if the network is missing or the lookup fails.
+- The production build, lint for changed files, nine Wirefilter tests, and 129 backend and launcher tests passed. Chromium verified both selectors, grouped conditions, mixed known and missing IDs, and lookup failures using mocked Cloudflare data. Repository-wide lint reports six existing errors.

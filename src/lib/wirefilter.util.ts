@@ -5,6 +5,7 @@ export interface FirewallField {
   wf_string: string;
   filters: string[];
   splat: boolean;
+  wf_splat?: string;
   operators: string[];
   actions: string[];
   condition_type: 'traffic' | 'identity' | '';
@@ -43,310 +44,134 @@ const CONFIG = firewallConfig as {
   FieldTypes: FirewallFieldType[];
 };
 
-export interface ParsedCondition {
+const FIELD_TYPES = new Map(CONFIG.FieldTypes.map(field => [field.ui_string, field.field_type]));
+const NUMBER_TYPES = new Set(['app_type_id', 'content_category', 'security_category', 'http_response', 'file_size', 'ip_port', 'dns_rtype']);
+const PRESENCE_FIELDS = new Set(['access.private_app', 'access.target']);
+const QUOTED_LITERAL = /^"(?:[^"\\\r\n]|\\["\\])*"$/;
+const NUMBER = /^\d+$/;
+const INTEGER_RANGE = /^\d+\.\.\d+$/;
+
+function fieldType(field: FirewallField) {
+  return FIELD_TYPES.get(field.ui_string);
+}
+
+function arrayField(field: FirewallField) {
+  return field.wf_splat ?? field.wf_string + '[*]';
+}
+
+function isIpValue(value: string, allowCidr: boolean) {
+  const parts = value.split('/');
+  const [ip, prefix] = parts;
+  if (parts.length > 2 || (prefix !== undefined && (!allowCidr || !NUMBER.test(prefix)))) return false;
+  if (ip.includes(':')) {
+    if (!/^[a-f\d:.]+$/i.test(ip)) return false;
+    try {
+      new URL('http://[' + ip + ']/');
+      return prefix === undefined || Number(prefix) <= 128;
+    } catch { return false; }
+  }
+  return /^(?:\d{1,3}\.){3}\d{1,3}$/.test(ip) && ip.split('.').every(octet => Number(octet) <= 255) &&
+    (prefix === undefined || Number(prefix) <= 32);
+}
+
+function splitVisualSet(input: string) {
+  const values: string[] = [];
+  let start = 0;
+  let quoted = false;
+  for (let index = 0; index < input.length; index++) {
+    const char = input[index];
+    if (quoted && char === '\\') { index++; continue; }
+    if (char === '"') quoted = !quoted;
+    if (!quoted && char === ',') {
+      values.push(input.slice(start, index));
+      start = index + 1;
+    }
+  }
+  if (quoted) throw new Error('Close the quoted value.');
+  return [...values, input.slice(start)];
+}
+
+function quotedValue(literal: string) {
+  return QUOTED_LITERAL.test(literal) ? literal.slice(1, -1).replace(/\\(["\\])/g, '$1') : undefined;
+}
+
+export interface WirefilterCondition {
   field: string;
   operator: string;
-  value: string;
-  isList: boolean;
-  logic?: 'and' | 'or';
-}
-
-class WirefilterParseError extends Error {}
-
-const AND = 'and';
-const OR = 'or';
-const EXPRESSION_REGEX = /^([^\s]+)\s+([^\s]+)\s+(.*)$/;
-const NOT_REGEX = /^not\((.*)\)$/;
-const LEGACY_NOT_REGEX = /^not\s+(.*)$/;
-const ANY_REGEX = /^any\(([^\s]+)\[\*?\]\s+([^\s]+)\s+(.*)\)$/;
-const SET_REGEX = /^\{(.*)\}$/;
-
-function isKeyword(value: string): boolean {
-  return ['true', 'false', 'null'].includes(value);
-}
-
-function isSpecialValue(value: string): boolean {
-  return /^(\$|ip\.|http\.|cf\.|geo\.)/.test(value);
-}
-
-function isIPv4(value: string): boolean {
-  return /^(\d{1,3}\.){3}\d{1,3}$/.test(value);
-}
-
-function isNumber(value: string): boolean {
-  return /^-?\d+(\.\d+)?$/.test(value);
-}
-
-function escapeString(value: unknown): string {
-  return `"${`${value}`.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`;
-}
-
-function parseValue(value: string): string | number | boolean | null {
-  if (!value) return value;
-
-  if (value.startsWith('"') && value.endsWith('"')) {
-    return value.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, '\\');
-  }
-
-  if (isIPv4(value)) return value;
-  if (value === 'true') return true;
-  if (value === 'false') return false;
-  if (value === 'null') return null;
-  if (isSpecialValue(value) || value.startsWith('$')) return value;
-  if (isNumber(value)) return Number(value);
-
-  return value;
-}
-
-function splitSafe(input: string, separator: string): string[] {
-  const result: string[] = [];
-  let current = '';
-  let inQuotes = false;
-  let escaped = false;
-  let parenDepth = 0;
-  let braceDepth = 0;
-
-  for (let i = 0; i < input.length; i++) {
-    const ch = input[i];
-
-    if (escaped) {
-      current += ch;
-      escaped = false;
-      continue;
-    }
-
-    if (ch === '\\') {
-      current += ch;
-      escaped = true;
-      continue;
-    }
-
-    if (ch === '"') {
-      inQuotes = !inQuotes;
-      current += ch;
-      continue;
-    }
-
-    if (!inQuotes) {
-      if (ch === '(') parenDepth++;
-      if (ch === ')') parenDepth = Math.max(0, parenDepth - 1);
-      if (ch === '{') braceDepth++;
-      if (ch === '}') braceDepth = Math.max(0, braceDepth - 1);
-
-      if (parenDepth === 0 && braceDepth === 0 && input.substring(i, i + separator.length) === separator) {
-        result.push(current.trim());
-        current = '';
-        i += separator.length - 1;
-        continue;
-      }
-    }
-
-    current += ch;
-  }
-
-  if (current.trim()) result.push(current.trim());
-
-  return result;
-}
-
-function stripOuterParens(input: string): string {
-  let expression = input.trim();
-
-  while (expression.startsWith('(') && expression.endsWith(')')) {
-    let depth = 0;
-    let inQuotes = false;
-    let escaped = false;
-    let wrapsWholeExpression = true;
-
-    for (let i = 0; i < expression.length; i++) {
-      const ch = expression[i];
-
-      if (escaped) {
-        escaped = false;
-        continue;
-      }
-
-      if (ch === '\\') {
-        escaped = true;
-        continue;
-      }
-
-      if (ch === '"') {
-        inQuotes = !inQuotes;
-        continue;
-      }
-
-      if (inQuotes) continue;
-
-      if (ch === '(') depth++;
-      if (ch === ')') depth--;
-
-      if (depth === 0 && i < expression.length - 1) {
-        wrapsWholeExpression = false;
-        break;
-      }
-    }
-
-    if (!wrapsWholeExpression) break;
-    expression = expression.slice(1, -1).trim();
-  }
-
-  return expression;
-}
-
-function splitSetValues(input: string): string[] {
-  return splitSafe(input, ' ');
-}
-
-function parseRhs(rhs: string): string | number | boolean | null | Array<string | number | boolean | null> {
-  const setMatch = SET_REGEX.exec(rhs.trim());
-
-  if (setMatch) {
-    return splitSetValues(setMatch[1]).filter(Boolean).map(parseValue);
-  }
-
-  return parseValue(rhs.trim());
-}
-
-function mapOperator(wfOperator: string, neg: boolean, rhs: unknown): string {
-  const isList = typeof rhs === 'string' && rhs.startsWith('$');
-  const match = CONFIG.Operators.find((operator) => operator.wf_string === wfOperator && operator.neg === neg && operator.rhs_list === isList);
-
-  if (match) return match.ui_string;
-
-  const fallback = CONFIG.Operators.find((operator) => operator.wf_string === wfOperator && operator.neg === neg);
-
-  if (fallback) return fallback.ui_string;
-
-  if (wfOperator === '!=' && !neg) return '!=';
-
-  return wfOperator;
-}
-
-function normalizeParsedValue(value: string | number | boolean | null | Array<string | number | boolean | null>): string {
-  if (Array.isArray(value)) {
-    return value.map((item) => (item === null ? 'null' : String(item))).join(', ');
-  }
-
-  if (value === null) return 'null';
-  if (typeof value === 'string' && value.startsWith('$')) return value.slice(1);
-
-  return String(value);
-}
-
-function parseSingleCondition(segment: string, logic?: 'and' | 'or'): ParsedCondition | null {
-  const expr = stripOuterParens(segment);
-  const notMatch = NOT_REGEX.exec(expr) || LEGACY_NOT_REGEX.exec(expr);
-  const isNeg = !!notMatch;
-  const inner = notMatch?.[1] || expr;
-  const match = ANY_REGEX.exec(inner) || EXPRESSION_REGEX.exec(inner);
-
-  if (!match) {
-    throw new WirefilterParseError(`Invalid expression: ${segment}`);
-  }
-
-  const [, lhs, wfOperator, rhsExpression] = match;
-  const rhs = parseRhs(rhsExpression);
-  const operator = mapOperator(wfOperator, isNeg, rhs);
-
-  return {
-    field: lhs,
-    operator,
-    value: normalizeParsedValue(rhs),
-    isList: typeof rhs === 'string' && rhs.startsWith('$'),
-    logic
-  };
-}
-
-export function parseWirefilter(expr: string): ParsedCondition[] {
-  if (!expr) return [];
-
-  const conditions: ParsedCondition[] = [];
-  const orGroups = splitSafe(expr, ` ${OR} `);
-
-  for (let groupIndex = 0; groupIndex < orGroups.length; groupIndex++) {
-    const group = stripOuterParens(orGroups[groupIndex]);
-    const andExpressions = splitSafe(group, ` ${AND} `);
-
-    for (let expressionIndex = 0; expressionIndex < andExpressions.length; expressionIndex++) {
-      const logic = conditions.length === 0 ? undefined : expressionIndex === 0 ? 'or' : 'and';
-      const parsed = parseSingleCondition(andExpressions[expressionIndex], logic);
-
-      if (parsed) conditions.push(parsed);
-    }
-  }
-
-  return conditions;
+  value: string | string[];
 }
 
 export interface WirefilterBlock {
-  logic: 'AND' | 'OR';
-  conditions: {
-    field: string;
-    operator: string;
-    value: string;
-  }[];
+  conditions: WirefilterCondition[];
 }
 
-function valueLooksNumeric(value: string): boolean {
-  return isNumber(value);
+function formatScalar(value: string, selector: FirewallField, operator: FirewallOperator) {
+  const type = fieldType(selector);
+  if (!value || /[\u0000-\u001f\u007f]/.test(value)) throw new Error('Enter a value.');
+  if (!operator.rhs_regex && type === 'ip_address') {
+    if (!isIpValue(value, operator.rhs_set)) throw new Error('Enter a valid IPv4 or IPv6 address or CIDR.');
+    return value;
+  }
+  if (!operator.rhs_regex && type && NUMBER_TYPES.has(type)) {
+    if (!NUMBER.test(value) && !(type === 'ip_port' && operator.rhs_set && INTEGER_RANGE.test(value))) {
+      throw new Error('Enter a whole number.');
+    }
+    if (type === 'ip_port') {
+      const [start, end = start] = value.split('..').map(Number);
+      if (start > end || end > 65535) throw new Error('Enter a port or range from 0 through 65535.');
+    }
+    return value;
+  }
+  if (type === 'protocol' || type === 'detected_protocol') return JSON.stringify(value.toLowerCase());
+  return JSON.stringify(value);
 }
 
-function formatRhsValue(value: string): string {
-  const trimmed = value.trim();
+function buildCondition(condition: WirefilterCondition): string {
+  const selector = CONFIG.Fields.find(field => field.wf_string === condition.field && !field.deprecated);
+  const operator = getOperatorsForField(condition.field).find(operator => operator.ui_string === condition.operator);
+  if (!selector || !operator) throw new Error('Select a field and a compatible operator.');
+  const field = selector.wf_string;
+  const text = typeof condition.value === 'string' ? condition.value.trim() : '';
+  if (PRESENCE_FIELDS.has(field)) {
+    if (text === 'Present') return field;
+    if (text === 'Not Present') return 'not(' + field + ')';
+    throw new Error('Choose Present or Not Present.');
+  }
 
-  if (trimmed.startsWith('$')) return trimmed;
-  if (isKeyword(trimmed) || isSpecialValue(trimmed)) return trimmed;
-  if (valueLooksNumeric(trimmed)) return trimmed;
-
-  return escapeString(trimmed);
-}
-
-function formatRhs(value: string, operator: FirewallOperator): string {
+  let rhs: string;
   if (operator.rhs_list) {
-    return value.startsWith('$') ? value : `$${value}`;
+    const id = text.replace(/^\$/, '');
+    if (!/^[\w-]+$/.test(id)) throw new Error('Select a reusable list.');
+    rhs = '$' + id;
+  } else if (operator.rhs_set) {
+    const type = fieldType(selector);
+    const items = Array.isArray(condition.value) ? condition.value : type && (NUMBER_TYPES.has(type) || type === 'ip_address')
+      ? text.split(/[\s,]+/) : splitVisualSet(text);
+    const values = items.map(item => item.trim()).filter(Boolean);
+    if (!values.length) throw new Error('Enter at least one value.');
+    rhs = '{' + values.map(value => formatScalar(quotedValue(value) ?? value, selector, operator)).join(' ') + '}';
+  } else {
+    rhs = formatScalar(text, selector, operator);
   }
 
-  if (operator.rhs_set) {
-    const values = splitSafe(value.replaceAll(',', ' '), ' ').filter(Boolean);
-    return `{${values.map(formatRhsValue).join(' ')}}`;
-  }
-
-  return formatRhsValue(value);
-}
-
-function buildCondition(condition: WirefilterBlock['conditions'][number]): string {
-  const fieldCfg = CONFIG.Fields.find((field) => field.wf_string === condition.field);
-  const opCfg = CONFIG.Operators.find((operator) => operator.ui_string === condition.operator);
-
-  if (!fieldCfg || !opCfg || !condition.value) return '';
-
-  const rhs = formatRhs(condition.value, opCfg);
-  let expr = `${fieldCfg.wf_string} ${opCfg.wf_string} ${rhs}`;
-
-  if (fieldCfg.splat) {
-    expr = `any(${fieldCfg.wf_string}[*] ${opCfg.wf_string} ${rhs})`;
-  }
-
-  if (opCfg.neg) {
-    expr = `not(${expr})`;
-  }
-
-  return expr;
+  const comparison = [selector.splat ? arrayField(selector) : field, operator.wf_string, rhs].join(' ');
+  const term = selector.splat ? 'any(' + comparison + ')' : comparison;
+  return operator.neg ? 'not(' + term + ')' : term;
 }
 
 export function stringifyWirefilter(blocks: WirefilterBlock[]): string {
-  if (!blocks || blocks.length === 0) return '';
-
-  return blocks
-    .filter((b) => b.conditions && b.conditions.length > 0)
-    .map((block) => {
-      const blockExpr = block.conditions.map(buildCondition).filter(Boolean).join(` ${AND} `);
-
-      return blockExpr.includes(` ${AND} `) ? `(${blockExpr})` : blockExpr;
-    })
-    .join(' or ');
+  return blocks.map((block, blockIndex) => {
+    if (!block.conditions.length) throw new Error('Add a condition to group ' + (blockIndex + 1) + '.');
+    const group = block.conditions.map((condition, index) => {
+      try { return buildCondition(condition); } catch (error) {
+        const message = error instanceof Error ? error.message : 'Complete this condition.';
+        throw new Error('Group ' + (blockIndex + 1) + ', condition ' + (index + 1) + '. ' + message);
+      }
+    }).join(' and ');
+    return block.conditions.length > 1 ? '(' + group + ')' : group;
+  }).join(' or ');
 }
+
 
 // Dynamic Helper Functions
 
@@ -379,13 +204,11 @@ export function getListTypeForField(fieldWf: string): 'IP' | 'DOMAIN' | 'EMAIL' 
   const field = CONFIG.Fields.find((f) => f.wf_string === fieldWf);
   if (!field) return undefined;
 
-  const fieldType = CONFIG.FieldTypes.find((ft) => ft.ui_string === field.ui_string)?.field_type;
-  if (fieldType?.includes('ip_address')) return 'IP';
-
-  if (field.ui_string.toLowerCase() === 'url') return 'URL';
-  if (field.ui_string.toLowerCase() === 'domain' || field.ui_string.toLowerCase() === 'host') return 'DOMAIN';
-
-  if (fieldType?.includes('email')) return 'EMAIL';
+  const type = fieldType(field);
+  if (type === 'ip_address') return 'IP';
+  if (type === 'uri') return 'URL';
+  if (type === 'host') return 'DOMAIN';
+  if (type === 'email') return 'EMAIL';
   return undefined;
 }
 

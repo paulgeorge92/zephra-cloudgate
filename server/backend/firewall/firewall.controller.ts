@@ -1,6 +1,6 @@
 import { Controller, Get, Post, Delete, Body, Param } from '@nestjs/common';
 import { FirewallService } from './firewall.service';
-import { FirewallPolicy, RequestResponse, FirewallContentCategory, FirewallAppType } from '../shared/types';
+import { CreateFirewallPolicyData, FirewallPolicy, RequestResponse, FirewallContentCategory, FirewallAppType, FirewallVirtualNetwork } from '../shared/types';
 
 @Controller('firewall/policies')
 export class FirewallController {
@@ -21,6 +21,11 @@ export class FirewallController {
     return this.firewallService.getCategories();
   }
 
+  @Get('virtual_networks')
+  async getVirtualNetworks(): Promise<RequestResponse<FirewallVirtualNetwork[]>> {
+    return this.firewallService.getVirtualNetworks();
+  }
+
   @Get('ui_options')
   async getUiOptions(): Promise<RequestResponse<any>> {
     return this.firewallService.getUiOptions();
@@ -37,7 +42,7 @@ export class FirewallController {
   }
 
   @Post()
-  async createPolicy(@Body() data: Partial<FirewallPolicy>): Promise<RequestResponse<FirewallPolicy>> {
+  async createPolicy(@Body() data: CreateFirewallPolicyData): Promise<RequestResponse<FirewallPolicy>> {
     return this.firewallService.createFirewallPolicy(data);
   }
 

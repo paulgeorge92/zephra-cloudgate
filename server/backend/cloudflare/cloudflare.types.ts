@@ -433,6 +433,12 @@ export interface CloudflareHostnameRoute {
   deleted_at?: string | null;
 }
 
+export interface CloudflareVirtualNetwork {
+  id: string;
+  name: string;
+  deleted_at?: string | null;
+}
+
 export interface CloudflareNetworkRoute {
   id: string;
   comment?: string;

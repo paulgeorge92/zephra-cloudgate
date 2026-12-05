@@ -2,11 +2,12 @@
 
 import { useEffect, useState, useMemo, useRef } from 'react';
 import { useRouter } from 'next/navigation';
-import { requireActionSuccess, toast } from '@/lib/toast';
+import { toast } from '@/lib/toast';
 import AppLayout from '@/components/layout/AppLayout';
 import { getFirewallCategories, getGatewayLists, createFirewallPolicy, getGatewayUiOptions, getDlpFileTypes } from '@/lib/api';
-import { FirewallPolicy, FirewallContentCategory, ReusableList } from '@shared/types';
-import { getSelectors, getOperatorsForField, getActionsForLayer, getListTypeForField, stringifyWirefilter, WirefilterBlock, FirewallField, OPERATORS } from '@/lib/wirefilter.util';
+import type { CreateFirewallPolicyData, FirewallPolicy, FirewallContentCategory, ReusableList } from '@shared/types';
+import { getSelectors, getOperatorsForField, getActionsForLayer, getListTypeForField, stringifyWirefilter, OPERATORS } from '@/lib/wirefilter.util';
+import type { WirefilterBlock, WirefilterCondition, FirewallField } from '@/lib/wirefilter.util';
 import { ChevronLeft, Shield, Activity, Globe, Plus, Trash2, Info, Lock, ArrowRight, AlertTriangle, X, Users, ChevronDown, CheckSquare, Square } from 'lucide-react';
 import { Select, SelectTrigger, SelectContent, SelectItem, SelectPortal, } from '@/components/ui/select';
 
@@ -389,7 +390,8 @@ function GroupedFilePicker({
 function ValueInput({
   fieldDef,
   operator,
-  value,
+  value: currentValue,
+  label,
   onChange,
   onToggle,
   lists,
@@ -399,7 +401,8 @@ function ValueInput({
 }: {
   fieldDef: FirewallField;
   operator: string;
-  value: string;
+  value: WirefilterCondition['value'];
+  label: string;
   onChange: (val: string) => void;
   onToggle: (val: string) => void;
   lists: ReusableList[];
@@ -409,13 +412,14 @@ function ValueInput({
 }) {
   const isMulti = operator === 'in' || operator === 'not in';
   const isListOp = operator === 'in list' || operator === 'not in list';
-  const selectedIds = value.split(/[, ]+/).filter(Boolean);
+  const value = typeof currentValue === 'string' ? currentValue : '';
+  const selectedIds = Array.isArray(currentValue) ? currentValue : [];
 
   // ── List-based operators ──────────────────────────────────────────────────
   if (isListOp) {
     return (
       <Select value={value} onValueChange={(val: string | null) => onChange(val ?? '')}>
-        <SelectTrigger className="w-full h-11 bg-black/40 border-white/5 text-blue-400">
+        <SelectTrigger aria-label={label} className="w-full h-11 bg-black/40 border-white/5 text-blue-400">
           {lists.find(l => l.id === value)?.name || value || 'Select list...'}
         </SelectTrigger>
         <SelectPortal>
@@ -476,7 +480,7 @@ function ValueInput({
       const selectedLabel = httpResponses.find(r => r.value === value)?.label;
       return (
         <Select value={value} onValueChange={(val: string | null) => onChange(val ?? '')}>
-          <SelectTrigger className="w-full h-11 bg-black/40 border-white/5 text-slate-200">
+          <SelectTrigger aria-label={label} className="w-full h-11 bg-black/40 border-white/5 text-slate-200">
             {selectedLabel || value || 'Select HTTP response...'}
           </SelectTrigger>
           <SelectPortal>
@@ -507,7 +511,7 @@ function ValueInput({
       const optionsArray = Object.entries(dlpFileTypes).map(([ext, d]) => ({ ext, ...d }));
       return (
         <Select value={value} onValueChange={(val: string | null) => onChange(val ?? '')}>
-          <SelectTrigger className="w-full h-11 bg-black/40 border-white/5 text-slate-200">
+          <SelectTrigger aria-label={label} className="w-full h-11 bg-black/40 border-white/5 text-slate-200">
             {optionsArray.find(o => o.ext === value)?.name || value || 'Select file type...'}
           </SelectTrigger>
           <SelectPortal>
@@ -537,7 +541,7 @@ function ValueInput({
     // Single / dropdown
     return (
       <Select value={value} onValueChange={(val: string | null) => onChange(val ?? '')}>
-        <SelectTrigger className="w-full h-11 bg-black/40 border-white/5 text-slate-200">
+        <SelectTrigger aria-label={label} className="w-full h-11 bg-black/40 border-white/5 text-slate-200">
           {value || `Select ${fieldDef.ui_string.toLowerCase()}...`}
         </SelectTrigger>
         <SelectPortal>
@@ -555,6 +559,7 @@ function ValueInput({
   return (
     <input
       type="text"
+      aria-label={label}
       value={value}
       onChange={(e) => onChange(e.target.value)}
       className="input-glass w-full h-11"
@@ -566,6 +571,153 @@ function ValueInput({
 // ─────────────────────────────────────────────────────────────────────────────
 // Main Page Component
 // ─────────────────────────────────────────────────────────────────────────────
+type ExpressionDraft = { advanced: boolean; raw?: string; edited?: boolean };
+type ExpressionSection = 'traffic' | 'identity';
+type SelectorMetadata = Pick<Parameters<typeof ValueInput>[0], 'lists' | 'categories' | 'httpResponses' | 'dlpFileTypes'>;
+
+function ExpressionSectionEditor({ section, fields, blocks, draft, metadata, onBlocksChange, onDraftChange }: {
+  section: ExpressionSection;
+  fields: FirewallField[];
+  blocks: WirefilterBlock[];
+  draft: ExpressionDraft;
+  metadata: SelectorMetadata;
+  onBlocksChange: (blocks: WirefilterBlock[]) => void;
+  onDraftChange: (draft: ExpressionDraft) => void;
+}) {
+  const name = section === 'traffic' ? 'Traffic' : 'Identity';
+
+  function newCondition(field = fields[0]?.wf_string ?? ''): WirefilterCondition {
+    return { field, operator: getOperatorsForField(field)[0]?.ui_string ?? '', value: '' };
+  }
+
+  function update(blockIndex: number, rowIndex: number, next: WirefilterCondition) {
+    onBlocksChange(blocks.map((block, index) => index === blockIndex
+      ? { conditions: block.conditions.map((condition, row) => row === rowIndex ? next : condition) } : block));
+  }
+
+  function remove(blockIndex: number, rowIndex: number) {
+    onBlocksChange(blocks.flatMap((block, index) => {
+      if (index !== blockIndex) return [block];
+      const conditions = block.conditions.filter((_, row) => row !== rowIndex);
+      return conditions.length ? [{ conditions }] : [];
+    }));
+  }
+
+  function toggleEditor() {
+    if (draft.advanced || draft.edited) {
+      onDraftChange({ ...draft, advanced: !draft.advanced });
+      return;
+    }
+    let raw: string;
+    try { raw = stringifyWirefilter(blocks); } catch { raw = ''; }
+    onDraftChange({ advanced: true, raw });
+  }
+
+  return (
+    <section className="space-y-4" aria-label={name + ' conditions'}>
+      <div className="flex flex-wrap items-center justify-between gap-2 px-2">
+        <h4 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-300">
+          {section === 'identity' && <Users className="size-4 text-blue-400" />}
+          {name} matches
+        </h4>
+        <button type="button" className="btn-ghost text-xs" aria-label={draft.advanced ? 'Use visual ' + section + ' builder' : 'Use advanced ' + section + ' Wirefilter'}
+          onClick={toggleEditor}>{draft.advanced ? 'Use visual builder' : 'Advanced Wirefilter'}</button>
+      </div>
+      {draft.advanced ? (
+        <label className="glass-panel block space-y-2 p-5 text-sm text-slate-300">
+          {name} Wirefilter expression
+          <textarea aria-label={name + ' Wirefilter expression'} className="input-glass block min-h-28 w-full resize-y font-mono text-sm" rows={4} spellCheck={false}
+            value={draft.raw ?? ''} onChange={event => onDraftChange({ advanced: true, raw: event.target.value, edited: true })} />
+        </label>
+      ) : (
+        <>
+          {blocks.map((block, blockIndex) => (
+            <div key={blockIndex} className="space-y-4">
+              {blockIndex > 0 && <div className="text-center text-xs font-semibold text-blue-400">OR</div>}
+              <div className="glass-panel space-y-4 border-white/10 p-5 md:p-6">
+                {block.conditions.map((condition, rowIndex) => {
+                  const field = fields.find(option => option.wf_string === condition.field);
+                  const label = [name, 'group', blockIndex + 1, 'condition', rowIndex + 1].join(' ');
+                  return (
+                    <div key={rowIndex} className="space-y-2">
+                      {rowIndex > 0 && <p className="text-xs font-semibold text-blue-400">AND</p>}
+                      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_44px] items-end gap-3 md:grid-cols-[minmax(0,1.2fr)_minmax(0,0.9fr)_minmax(0,1.4fr)_44px]">
+                        <div className="min-w-0">
+                          <p className="mb-2 text-[10px] font-bold uppercase text-slate-500">Selector</p>
+                          <Select value={condition.field} onValueChange={value => {
+                            if (value && value !== condition.field) update(blockIndex, rowIndex, newCondition(value));
+                          }}>
+                            <SelectTrigger aria-label={label + ' selector'} className="h-11 w-full">
+                              {field?.ui_string ?? 'Select a field'}
+                            </SelectTrigger>
+                            <SelectPortal><SelectContent>{fields.map(option => (
+                              <SelectItem key={option.wf_string} value={option.wf_string}>{option.ui_string}</SelectItem>
+                            ))}</SelectContent></SelectPortal>
+                          </Select>
+                        </div>
+                        <div className="min-w-0">
+                          <p className="mb-2 text-[10px] font-bold uppercase text-slate-500">Operator</p>
+                          <Select value={condition.operator} onValueChange={value => {
+                            if (value && value !== condition.operator) update(blockIndex, rowIndex, { ...condition, operator: value, value: '' });
+                          }}>
+                            <SelectTrigger aria-label={label + ' operator'} className="h-11 w-full">
+                              {OPERATORS.find(operator => operator.id === condition.operator)?.label ?? 'Select an operator'}
+                            </SelectTrigger>
+                            <SelectPortal><SelectContent>{getOperatorsForField(condition.field).map(operator => (
+                              <SelectItem key={operator.ui_string} value={operator.ui_string}>
+                                {OPERATORS.find(option => option.id === operator.ui_string)?.label ?? operator.ui_string}
+                              </SelectItem>
+                            ))}</SelectContent></SelectPortal>
+                          </Select>
+                        </div>
+                        <div className="col-span-3 row-start-2 min-w-0 md:col-span-1 md:row-start-auto">
+                          <p className="mb-2 text-[10px] font-bold uppercase text-slate-500">Value</p>
+                          {field && <ValueInput {...metadata} fieldDef={field} operator={condition.operator} value={condition.value}
+                            label={label + ' value'} onChange={value => update(blockIndex, rowIndex, { ...condition, value })}
+                            onToggle={option => {
+                              const selected = Array.isArray(condition.value) ? condition.value : [];
+                              const value = selected.includes(option) ? selected.filter(item => item !== option) : [...selected, option];
+                              update(blockIndex, rowIndex, { ...condition, value });
+                            }} />}
+                        </div>
+                        <button type="button" onClick={() => remove(blockIndex, rowIndex)} aria-label={'Remove ' + label.toLowerCase()}
+                          className="flex size-11 items-center justify-center rounded-xl border border-white/5 bg-white/5 text-slate-500 hover:bg-red-500/10 hover:text-red-500">
+                          <Trash2 className="size-4" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+                <button type="button" className="flex items-center gap-2 text-xs font-semibold text-blue-400 hover:text-blue-300"
+                  onClick={() => onBlocksChange(blocks.map((group, index) => index === blockIndex
+                    ? { conditions: [...group.conditions, newCondition()] } : group))}>
+                  <Plus className="size-4" /> And Condition
+                </button>
+              </div>
+            </div>
+          ))}
+          <button type="button" disabled={!fields.length} aria-label={'Add ' + section + ' condition group'}
+            onClick={() => onBlocksChange([...blocks, { conditions: [newCondition()] }])}
+            className="flex w-full items-center justify-center gap-2 rounded-3xl border-2 border-dashed border-white/5 p-4 text-xs font-bold text-slate-400 transition-colors hover:border-[#f38020]/30 hover:text-[#f38020] disabled:opacity-50">
+            <Plus className="size-4" /> {blocks.length ? 'Add OR Block' : 'Add Condition'}
+          </button>
+        </>
+      )}
+    </section>
+  );
+}
+
+function submittedExpression(name: string, blocks: WirefilterBlock[], draft: ExpressionDraft) {
+  if (draft.advanced) {
+    if (!draft.raw?.trim()) throw new Error('Enter the ' + name.toLowerCase() + ' Wirefilter expression.');
+    return draft.raw;
+  }
+  try { return stringifyWirefilter(blocks); } catch (error) {
+    throw new Error(name + '. ' + (error instanceof Error ? error.message : 'Complete the expression.'));
+  }
+}
+
+
 export default function CreateFirewallPolicyPage() {
   const router = useRouter();
   const [categories, setCategories] = useState<FirewallContentCategory[]>([]);
@@ -578,15 +730,17 @@ export default function CreateFirewallPolicyPage() {
   // Form State
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
-  const [type, setType] = useState<'DNS' | 'NETWORK' | 'HTTP'>('DNS');
+  const [type, setType] = useState<FirewallPolicy['type']>('DNS');
   const [action, setAction] = useState('BLOCK');
 
   // Logical Building State
   const [trafficBlocks, setTrafficBlocks] = useState<WirefilterBlock[]>([]);
   const [identityBlocks, setIdentityBlocks] = useState<WirefilterBlock[]>([]);
+  const [trafficDraft, setTrafficDraft] = useState<ExpressionDraft>({ advanced: false });
+  const [identityDraft, setIdentityDraft] = useState<ExpressionDraft>({ advanced: false });
 
   // Traffic type change warning state
-  const [pendingType, setPendingType] = useState<'DNS' | 'NETWORK' | 'HTTP' | null>(null);
+  const [pendingType, setPendingType] = useState<FirewallPolicy['type'] | null>(null);
 
   // Derived filtered data
   const trafficSelectors = useMemo(() => getSelectors(type, 'traffic'), [type]);
@@ -599,39 +753,33 @@ export default function CreateFirewallPolicyPage() {
   const [notificationsEnabled, setNotificationsEnabled] = useState(false);
 
   useEffect(() => {
-    async function fetchData() {
-      try {
-        const [catsRes, listsRes, uiOptionsRes, fileTypesRes] = await Promise.all([
-          getFirewallCategories(),
-          getGatewayLists(),
-          getGatewayUiOptions(),
-          getDlpFileTypes()
-        ]);
-        setCategories(catsRes.data?.result || []);
-        setLists(listsRes.data?.result || []);
-        setHttpResponses(uiOptionsRes.data?.result?.http_responses || []);
-        setDlpFileTypes(fileTypesRes.data?.result?.filetypes || {});
-      } catch (err) {
-        console.error('Failed to fetch builder data', err);
-      } finally {
-        setLoading(false);
-      }
-    }
-    fetchData();
+    let active = true;
+    Promise.allSettled([getFirewallCategories(), getGatewayLists(), getGatewayUiOptions(), getDlpFileTypes()]).then(([categories, lists, ui, files]) => {
+      if (!active) return;
+      if (categories.status === 'fulfilled' && categories.value.data.success) setCategories(categories.value.data.result ?? []);
+      if (lists.status === 'fulfilled' && lists.value.data.success) setLists(lists.value.data.result ?? []);
+      if (ui.status === 'fulfilled' && ui.value.data.success) setHttpResponses(ui.value.data.result?.http_responses ?? []);
+      if (files.status === 'fulfilled' && files.value.data.success) setDlpFileTypes(files.value.data.result?.filetypes ?? {});
+      setLoading(false);
+    });
+    return () => { active = false; };
   }, []);
 
   // Apply pending traffic type change — clears all blocks
-  const applyTypeChange = (newType: 'DNS' | 'NETWORK' | 'HTTP') => {
+  const applyTypeChange = (newType: FirewallPolicy['type']) => {
     setType(newType);
     setTrafficBlocks([]);
     setIdentityBlocks([]);
+    setTrafficDraft({ advanced: false });
+    setIdentityDraft({ advanced: false });
+    if (!getActionsForLayer(newType).some(option => option.wf_string.toUpperCase() === action.toUpperCase())) setAction('BLOCK');
     setPendingType(null);
   };
 
   // Request type change — shows warning if conditions exist
-  const requestTypeChange = (newType: 'DNS' | 'NETWORK' | 'HTTP') => {
+  const requestTypeChange = (newType: FirewallPolicy['type']) => {
     if (newType === type) return;
-    const hasConditions = trafficBlocks.length > 0 || identityBlocks.length > 0;
+    const hasConditions = trafficBlocks.length > 0 || identityBlocks.length > 0 || !!trafficDraft.raw || !!identityDraft.raw;
     if (hasConditions) {
       setPendingType(newType);
     } else {
@@ -639,112 +787,34 @@ export default function CreateFirewallPolicyPage() {
     }
   };
 
-  const addCondition = (blockIdx: number) => {
-    const newBlocks = [...trafficBlocks];
-    const selectors = getSelectors(type, 'traffic');
-    const defaultField = selectors[0]?.wf_string || '';
-    const operators = getOperatorsForField(defaultField);
-    const defaultOp = operators[0]?.ui_string || '==';
-    newBlocks[blockIdx].conditions.push({ field: defaultField, operator: defaultOp, value: '' });
-    setTrafficBlocks(newBlocks);
-  };
-
-  const removeCondition = (blockIdx: number, condIdx: number) => {
-    const newBlocks = [...trafficBlocks];
-    newBlocks[blockIdx].conditions.splice(condIdx, 1);
-    if (newBlocks[blockIdx].conditions.length === 0) {
-      newBlocks.splice(blockIdx, 1);
-    }
-    setTrafficBlocks(newBlocks);
-  };
-
-  const addBlock = () => {
-    const selectors = getSelectors(type, 'traffic');
-    const defaultField = selectors[0]?.wf_string || '';
-    const operators = getOperatorsForField(defaultField);
-    const defaultOp = operators[0]?.ui_string || '==';
-    setTrafficBlocks([...trafficBlocks, { logic: 'OR', conditions: [{ field: defaultField, operator: defaultOp, value: '' }] }]);
-  };
-
-  // Identity condition helpers
-  const addIdentityCondition = () => {
-    const idSelectors = getSelectors(type, 'identity');
-    const defaultField = idSelectors[0]?.wf_string || '';
-    const operators = getOperatorsForField(defaultField);
-    const defaultOp = operators[0]?.ui_string || '==';
-    if (identityBlocks.length === 0) {
-      setIdentityBlocks([{ logic: 'OR', conditions: [{ field: defaultField, operator: defaultOp, value: '' }] }]);
-    } else {
-      const newBlocks = [...identityBlocks];
-      newBlocks[0].conditions.push({ field: defaultField, operator: defaultOp, value: '' });
-      setIdentityBlocks(newBlocks);
-    }
-  };
-
-  const removeIdentityCondition = (condIdx: number) => {
-    const newBlocks = [...identityBlocks];
-    newBlocks[0].conditions.splice(condIdx, 1);
-    if (newBlocks[0].conditions.length === 0) {
-      setIdentityBlocks([]);
-    } else {
-      setIdentityBlocks(newBlocks);
-    }
-  };
-
-  const updateCondition = (blockIdx: number, condIdx: number, updates: any) => {
-    const newBlocks = [...trafficBlocks];
-    const current = newBlocks[blockIdx].conditions[condIdx];
-    const merged = { ...current, ...updates };
-
-    // Side effect: if field changed, ensure operator is valid
-    if (updates.field) {
-      const allowedOps = getOperatorsForField(updates.field);
-      if (!allowedOps.find(op => op.ui_string === merged.operator)) {
-        merged.operator = allowedOps[0]?.ui_string || '==';
-      }
-      merged.value = '';
-    }
-
-    // Side effect: if operator changed, reset value
-    if (updates.operator && updates.operator !== current.operator) {
-      merged.value = '';
-    }
-
-    newBlocks[blockIdx].conditions[condIdx] = merged;
-    setTrafficBlocks(newBlocks);
-  };
-
   const handleSubmit = async () => {
-    if (!name) {
+    if (!name.trim()) {
       toast.error('Enter a Gateway rule name.');
       return;
     }
 
+    let payload: CreateFirewallPolicyData;
+    try {
+      payload = {
+        name: name.trim(), description, type, action, enabled: true,
+        traffic: submittedExpression('Traffic', trafficBlocks, trafficDraft),
+        identity: submittedExpression('Identity', identityBlocks, identityDraft),
+        ...(blockPageEnabled || notificationsEnabled ? { rule_settings: {
+          ...(blockPageEnabled && { block_page_enabled: true, block_page: { target_uri: blockPageURI } }),
+          ...(notificationsEnabled && { notification_settings: { enabled: true } }),
+        } } : {}),
+      };
+    } catch (error) {
+      toast.failure(error, 'Complete every Gateway condition before saving.');
+      return;
+    }
+
     setSubmitting(true);
-
-    const trafficExpr = stringifyWirefilter(trafficBlocks);
-    const identityExpr = stringifyWirefilter(identityBlocks.filter(b => b.conditions.some(c => c.value)));
-
-    const payload: Partial<FirewallPolicy> = {
-      name,
-      description,
-      type,
-      action,
-      traffic: trafficExpr,
-      identity: identityExpr,
-      enabled: true,
-      rule_settings: {
-        block_page_enabled: blockPageEnabled,
-        block_page: blockPageEnabled ? { target_uri: blockPageURI } : undefined,
-        notification_settings: { enabled: notificationsEnabled }
-      }
-    };
-
     try {
       const { data } = await createFirewallPolicy(payload);
-      requireActionSuccess(data, 'Could not create the Gateway rule.');
+      if (!data.success || !data.result?.id) throw new Error(data.message || 'Could not create the Gateway rule.');
       toast.success('Gateway rule created.');
-      router.push('/firewall');
+      router.push('/firewall/' + encodeURIComponent(data.result.id));
     } catch (error) {
       toast.failure(error, 'Could not create the Gateway rule.');
     } finally {
@@ -752,14 +822,6 @@ export default function CreateFirewallPolicyPage() {
     }
   };
 
-  const toggleCategory = (blockIdx: number, condIdx: number, catId: string) => {
-    const cond = trafficBlocks[blockIdx].conditions[condIdx];
-    const currentIds = cond.value.split(/[, ]+/).filter(Boolean);
-    const newIds = currentIds.includes(catId)
-      ? currentIds.filter(id => id !== catId)
-      : [...currentIds, catId];
-    updateCondition(blockIdx, condIdx, { value: newIds.join(' ') });
-  };
 
   if (loading) return (
     <AppLayout>
@@ -840,14 +902,14 @@ export default function CreateFirewallPolicyPage() {
             <div className="glass-panel p-8 border-white/10">
               <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest block mb-4">If traffic type is...</label>
               <div className="grid grid-cols-3 gap-4">
-                {[
+                {([
                   { id: 'DNS', icon: Globe, label: 'DNS', color: 'text-blue-400' },
                   { id: 'NETWORK', icon: Activity, label: 'Network', color: 'text-orange-400' },
                   { id: 'HTTP', icon: Shield, label: 'HTTP', color: 'text-purple-400' }
-                ].map((item) => (
+                ] as const).map((item) => (
                   <button
                     key={item.id}
-                    onClick={() => requestTypeChange(item.id as any)}
+                    onClick={() => requestTypeChange(item.id)}
                     className={`flex items-center justify-center gap-3 p-4 rounded-2xl border-2 transition-all group ${type === item.id
                         ? 'bg-white/10 border-[#f38020] shadow-[0_0_20px_rgba(243,128,32,0.1)]'
                         : 'bg-white/5 border-white/5 hover:bg-white/10'
@@ -890,280 +952,11 @@ export default function CreateFirewallPolicyPage() {
               )}
             </div>
 
-            {/* Traffic Logic Blocks */}
-            <div className="space-y-6 relative z-30">
-              <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest block pl-2">And traffic matches...</label>
+            <ExpressionSectionEditor section="traffic" fields={trafficSelectors} blocks={trafficBlocks} draft={trafficDraft}
+              metadata={{ lists, categories, httpResponses, dlpFileTypes }} onBlocksChange={setTrafficBlocks} onDraftChange={setTrafficDraft} />
+            <ExpressionSectionEditor section="identity" fields={identitySelectors} blocks={identityBlocks} draft={identityDraft}
+              metadata={{ lists, categories, httpResponses, dlpFileTypes }} onBlocksChange={setIdentityBlocks} onDraftChange={setIdentityDraft} />
 
-              {trafficBlocks.map((block, bIdx) => (
-                <div key={bIdx} className="relative">
-                  {bIdx > 0 && (
-                    <div className="flex items-center justify-center py-4 relative group">
-                      <div className="absolute left-0 right-0 h-px bg-white/5" />
-                      <div className="relative z-10 px-4 py-1 rounded-lg bg-blue-600 border border-blue-400 shadow-xl text-[10px] font-black text-white uppercase tracking-widest">
-                        OR
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="glass-panel p-6 border-white/10 space-y-4">
-                    {block.conditions.map((cond, cIdx) => {
-                      const fieldDef = trafficSelectors.find(f => f.wf_string === cond.field);
-                      return (
-                        <div key={cIdx} className="flex gap-4 items-end">
-                          {/* Selector */}
-                          <div className="w-1/3">
-                            {cIdx === 0 && <label className="block mb-2 text-[9px] font-black text-slate-500 uppercase tracking-widest">Selector</label>}
-                            <Select value={cond.field} onValueChange={(val) => updateCondition(bIdx, cIdx, { field: val })}
-                            >
-                              <SelectTrigger className="w-full h-11 bg-black/40 border-white/5 hover:border-white/10">
-                                <span className="text-sm text-slate-200">
-                                  {trafficSelectors.find(f => f.wf_string === cond.field)?.ui_string || cond.field}
-                                </span>
-                              </SelectTrigger>
-                              <SelectPortal>
-                                <SelectContent>
-                                  {trafficSelectors.map(f => (
-                                    <SelectItem key={f.wf_string} value={f.wf_string}>{f.ui_string}</SelectItem>
-                                  ))}
-                                </SelectContent>
-                              </SelectPortal>
-                            </Select>
-                          </div>
-
-                          {/* Operator */}
-                          <div className="w-40">
-                            {cIdx === 0 && <label className="block mb-2 text-[9px] font-black text-slate-500 uppercase tracking-widest">Operator</label>}
-                            <Select
-                              value={cond.operator}
-                              onValueChange={(val) => updateCondition(bIdx, cIdx, { operator: val })}
-                            >
-                              <SelectTrigger className="w-full h-11 bg-black/40 border-white/5 hover:border-white/10">
-                                <span className="text-sm text-emerald-400 font-mono">
-                                  {OPERATORS.find(op => op.id === cond.operator)?.label || cond.operator}
-                                </span>
-                              </SelectTrigger>
-                              <SelectPortal>
-                                <SelectContent>
-                                  {getOperatorsForField(cond.field).map(op => (
-                                    <SelectItem key={op.ui_string} value={op.ui_string}>
-                                      {OPERATORS.find(o => o.id === op.ui_string)?.label || op.ui_string}
-                                    </SelectItem>
-                                  ))}
-                                </SelectContent>
-                              </SelectPortal>
-                            </Select>
-                          </div>
-
-                          {/* Value */}
-                          <div className="flex-1">
-                            {cIdx === 0 && <label className="block mb-2 text-[9px] font-black text-slate-500 uppercase tracking-widest">Value</label>}
-                            {fieldDef ? (
-                              <ValueInput
-                                fieldDef={fieldDef}
-                                operator={cond.operator}
-                                value={cond.value}
-                                onChange={(val) => updateCondition(bIdx, cIdx, { value: val })}
-                                onToggle={(catId) => toggleCategory(bIdx, cIdx, catId)}
-                                lists={lists}
-                                categories={categories}
-                                httpResponses={httpResponses}
-                                dlpFileTypes={dlpFileTypes}
-                              />
-                            ) : (
-                              <input
-                                type="text"
-                                value={cond.value}
-                                onChange={(e) => updateCondition(bIdx, cIdx, { value: e.target.value })}
-                                className="input-glass w-full h-11"
-                                placeholder="Enter value..."
-                              />
-                            )}
-                          </div>
-
-                          <button
-                            onClick={() => removeCondition(bIdx, cIdx)}
-                            className="w-11 h-11 rounded-xl shrink-0 bg-white/5 border border-white/5 flex items-center justify-center hover:bg-red-500/10 hover:border-red-500/30 text-slate-500 hover:text-red-500 transition-all"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      );
-                    })}
-
-                    <button
-                      onClick={() => addCondition(bIdx)}
-                      className="flex items-center gap-2 text-[10px] font-black text-blue-400 hover:text-blue-300 uppercase tracking-widest pl-2 pt-2 transition-colors"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      And Condition
-                    </button>
-                  </div>
-                </div>
-              ))}
-
-              <button
-                onClick={addBlock}
-                className="w-full p-4 rounded-3xl border-2 border-dashed border-white/5 hover:border-[#f38020]/30 hover:bg-[#f38020]/5 transition-all group"
-              >
-                <div className="flex items-center justify-center gap-2 text-slate-500 group-hover:text-[#f38020] transition-colors">
-                  <Plus className="w-4 h-4" />
-                  <span className="text-xs font-black uppercase tracking-widest">Add OR Block</span>
-                </div>
-              </button>
-            </div>
-
-            {/* Identity Scope — optional */}
-            <div className="space-y-4 relative z-20">
-              <div className="flex items-center justify-between pl-2">
-                <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest">
-                  And identity matches...
-                  <span className="ml-2 normal-case font-normal text-slate-600">(optional)</span>
-                </label>
-                {identityBlocks.length === 0 && identitySelectors.length > 0 && (
-                  <button
-                    onClick={addIdentityCondition}
-                    className="flex items-center gap-1.5 text-[10px] font-black text-blue-400 hover:text-blue-300 uppercase tracking-widest transition-colors"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    Add Condition
-                  </button>
-                )}
-              </div>
-
-              {identityBlocks.length === 0 ? (
-                identitySelectors.length > 0 ? (
-                  <div
-                    onClick={addIdentityCondition}
-                    className="glass-panel p-6 border-dashed border-blue-500/10 cursor-pointer hover:border-blue-500/20 hover:bg-white/[0.02] transition-all group"
-                  >
-                    <div className="flex flex-col items-center justify-center gap-2 py-2 text-center">
-                      <Users className="w-7 h-7 text-slate-700 group-hover:text-blue-500/40 transition-colors" />
-                      <p className="text-xs text-slate-600 group-hover:text-slate-500 transition-colors">
-                        No identity conditions — click to add one
-                      </p>
-                    </div>
-                  </div>
-                ) : null
-              ) : (
-                <div className="glass-panel p-6 border-blue-500/10 relative overflow-hidden group">
-                  <div className="absolute top-0 right-0 p-4 opacity-10 group-focus-within:opacity-20 transition-opacity pointer-events-none">
-                    <Users className="w-16 h-16 text-blue-400" />
-                  </div>
-
-                  <div className="space-y-4 relative z-10">
-                    {identityBlocks[0].conditions.map((cond, cIdx) => {
-                      const fieldDef = identitySelectors.find(f => f.wf_string === cond.field);
-
-                      const updateIdCondition = (val: string) => {
-                        const newBlocks = [...identityBlocks];
-                        newBlocks[0].conditions[cIdx].value = val;
-                        setIdentityBlocks(newBlocks);
-                      };
-
-                      const toggleIdCondition = (val: string) => {
-                        const currentIds = cond.value.split(/[, ]+/).filter(Boolean);
-                        const newIds = currentIds.includes(val) ? currentIds.filter(v => v !== val) : [...currentIds, val];
-                        updateIdCondition(newIds.join(' '));
-                      };
-
-                      return (
-                        <div key={cIdx} className="flex gap-3 items-end">
-                          <div className="w-1/3">
-                            <Select
-                              value={cond.field}
-                              onValueChange={(val) => {
-                                const newBlocks = [...identityBlocks];
-                                newBlocks[0].conditions[cIdx].field = val || '';
-                                newBlocks[0].conditions[cIdx].value = '';
-                                const operators = getOperatorsForField(val || '');
-                                newBlocks[0].conditions[cIdx].operator = operators[0]?.ui_string || '==';
-                                setIdentityBlocks(newBlocks);
-                              }}
-                            >
-                              <SelectTrigger className="w-full h-11 bg-black/40 border-white/5">
-                                <span className="text-sm text-slate-200">
-                                  {identitySelectors.find(f => f.wf_string === cond.field)?.ui_string || cond.field}
-                                </span>
-                              </SelectTrigger>
-                              <SelectPortal>
-                                <SelectContent>
-                                  {identitySelectors.map(f => (
-                                    <SelectItem key={f.wf_string} value={f.wf_string}>{f.ui_string}</SelectItem>
-                                  ))}
-                                </SelectContent>
-                              </SelectPortal>
-                            </Select>
-                          </div>
-                          <div className="w-32">
-                            <Select
-                              value={cond.operator}
-                              onValueChange={(val) => {
-                                const newBlocks = [...identityBlocks];
-                                newBlocks[0].conditions[cIdx].operator = val || '';
-                                newBlocks[0].conditions[cIdx].value = '';
-                                setIdentityBlocks(newBlocks);
-                              }}
-                            >
-                              <SelectTrigger className="w-full h-11 bg-black/40 border-white/5">
-                                <span className="text-sm text-blue-400">
-                                  {OPERATORS.find((op) => op.id === cond.operator)?.label || cond.operator}
-                                </span>
-                              </SelectTrigger>
-                              <SelectPortal>
-                                <SelectContent>
-                                  {getOperatorsForField(cond.field).map(op => (
-                                    <SelectItem key={op.ui_string} value={op.ui_string}>
-                                      {OPERATORS.find(o => o.id === op.ui_string)?.label || op.ui_string}
-                                    </SelectItem>
-                                  ))}
-                                </SelectContent>
-                              </SelectPortal>
-                            </Select>
-                          </div>
-                          <div className="flex-1">
-                            {fieldDef ? (
-                              <ValueInput
-                                fieldDef={fieldDef}
-                                operator={cond.operator}
-                                value={cond.value}
-                                onChange={updateIdCondition}
-                                onToggle={toggleIdCondition}
-                                lists={lists}
-                                categories={categories}
-                                httpResponses={httpResponses}
-                                dlpFileTypes={dlpFileTypes}
-                              />
-                            ) : (
-                              <input
-                                type="text"
-                                value={cond.value}
-                                onChange={(e) => updateIdCondition(e.target.value)}
-                                className="input-glass w-full h-11"
-                                placeholder="e.g. admin@org.com"
-                              />
-                            )}
-                          </div>
-                          <button
-                            onClick={() => removeIdentityCondition(cIdx)}
-                            className="w-11 h-11 rounded-xl shrink-0 bg-white/5 border border-white/5 flex items-center justify-center hover:bg-red-500/10 hover:border-red-500/30 text-slate-500 hover:text-red-500 transition-all"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  <button
-                    onClick={addIdentityCondition}
-                    className="flex items-center gap-2 text-[10px] font-black text-blue-400 hover:text-blue-300 uppercase tracking-widest pt-4 transition-colors"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    And Condition
-                  </button>
-                </div>
-              )}
-            </div>
           </section>
         </div>
 

@@ -6,6 +6,9 @@ This is the durable feature/change ledger requested for the memory bank. Dates r
 
 ### Fixed
 
+- Preserve traffic and identity conditions through Gateway rule creation and readback. Add advanced Wirefilter and validate incomplete visual conditions (`GW-02`).
+- Resolve saved Gateway rules with scalar IP matches, excluded port sets, nested logic, and array quantifiers in the visual breakdown. Preserve unfamiliar clauses and the original Cloudflare text (`GW-02`).
+- Resolve Virtual Network UUIDs to live Cloudflare names in saved Network and HTTP rules (`GW-02`).
 - Preview live dependencies and block deletion of reusable Access policies or Zero Trust lists until their references are resolved (`POL-05`).
 - Expand the reusable and app-only Access policy editors to cover Cloudflare selectors. Preserve provider-created rules and reject incomplete conditions (`POL-04`).
 - Show live application DNS ownership and use the application save workflow for DNS changes, including verified record replacement when a hostname moves zones (`DNS-02`).

@@ -1,11 +1,13 @@
 'use client';
 
 import { useEffect, useState, use, useMemo } from 'react';
+import type { ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import AppLayout from '@/components/layout/AppLayout';
-import { getFirewallPolicy, getFirewallCategories, getGatewayLists, getFirewallAppTypes } from '@/lib/api';
+import { getFirewallPolicy, getFirewallCategories, getGatewayLists, getFirewallAppTypes, getFirewallVirtualNetworks } from '@/lib/api';
 import { FirewallPolicy, FirewallContentCategory, ReusableList, FirewallAppType } from '@shared/types';
-import { parseWirefilter, FIELD_LABELS, getActionConfig, OPERATORS } from '@/lib/wirefilter.util';
+import { FIELD_LABELS, getActionConfig, OPERATORS } from '@/lib/wirefilter.util';
+import { parseWirefilter, type ParsedCondition, type WirefilterExpression } from '@/lib/wirefilter-syntax';
 import { ChevronLeft, Shield, Activity, Globe, Clock, Info, Code, CheckCircle2, XCircle, AlertTriangle, Settings2, ListFilter, Users, ExternalLink, MessageSquare, Lock, ArrowRight } from 'lucide-react';
 import Link from 'next/link';
 
@@ -15,51 +17,113 @@ const TYPE_COLORS: Record<string, string> = {
   HTTP: 'text-purple-400 bg-purple-500/10 border-purple-500/30',
 };
 
+function RawWirefilter({ label, expression }: { label: string; expression: string }) {
+  return <pre aria-label={label} className="whitespace-pre-wrap break-all rounded-xl border border-white/5 bg-black/30 p-4 text-xs leading-relaxed text-slate-300">{expression}</pre>;
+}
+
+function fieldLabel(field: string) {
+  const base = field.replace(/\[\*?\]/g, '');
+  if (Object.hasOwn(FIELD_LABELS, field)) return FIELD_LABELS[field];
+  return Object.hasOwn(FIELD_LABELS, base) ? FIELD_LABELS[base] : field;
+}
+
+function isVirtualNetworkCondition({ field, operator, isList }: ParsedCondition) {
+  return !isList && (field === 'net.vnet_id' || field === 'http.conn.vnet_id') &&
+    ['==', '!=', 'in', 'not in'].includes(operator);
+}
+
+function usesVirtualNetworks(expression: WirefilterExpression | null): boolean {
+  switch (expression?.kind) {
+    case 'condition': return isVirtualNetworkCondition(expression);
+    case 'group': return expression.clauses.some(usesVirtualNetworks);
+    case 'modifier': return usesVirtualNetworks(expression.clause);
+    default: return false;
+  }
+}
+
+function ConditionTree({ expression, renderValue }: { expression: WirefilterExpression; renderValue: (condition: ParsedCondition) => ReactNode }) {
+  if (expression.kind === 'raw') return <RawWirefilter label="Wirefilter clause" expression={expression.text} />;
+  if (expression.kind === 'group') {
+    const operator = expression.operator.toUpperCase();
+    return (
+      <div role="group" aria-label={operator + ' group'} className="space-y-3 rounded-xl border border-white/10 p-3 sm:p-4">
+        {expression.clauses.map((clause, index) => (
+          <div key={index} className="space-y-3">
+            {index > 0 && <p className="w-fit rounded-md bg-blue-500/15 px-2 py-1 text-xs font-semibold text-blue-300">{operator}</p>}
+            <ConditionTree expression={clause} renderValue={renderValue} />
+          </div>
+        ))}
+      </div>
+    );
+  }
+  if (expression.kind === 'modifier') {
+    const label = { not: 'NOT', any: 'ANY element matches', all: 'ALL elements match' }[expression.operator];
+    return (
+      <div role="group" aria-label={label} className="space-y-2 rounded-xl border border-blue-500/20 p-3">
+        <p className="text-xs font-semibold text-blue-300">{label}</p>
+        <ConditionTree expression={expression.clause} renderValue={renderValue} />
+      </div>
+    );
+  }
+  const operator = OPERATORS.find(option => option.id === expression.operator)?.label ?? expression.operator;
+  const hasValue = expression.operator !== 'is present' && expression.operator !== 'is not present';
+  return (
+    <div className="grid min-w-0 gap-2 rounded-xl border border-white/5 bg-black/30 p-3 text-sm md:grid-cols-[minmax(0,1fr)_minmax(0,0.65fr)_minmax(0,1.2fr)]">
+      <span className="break-all font-semibold text-slate-200" title={expression.field}>{fieldLabel(expression.field)}</span>
+      <span className="break-words font-medium text-emerald-400">{operator}</span>
+      {hasValue && <div className="min-w-0 break-words">{renderValue(expression)}</div>}
+    </div>
+  );
+}
+
 export default function FirewallDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const router = useRouter();
-  const [policy, setPolicy] = useState<FirewallPolicy | null>(null);
+  const [record, setRecord] = useState<{ id: string; policy?: FirewallPolicy; error?: string }>();
+  const current = record?.id === id ? record : undefined;
+  const policy = current?.policy;
+  const error = current?.error;
   const [categories, setCategories] = useState<FirewallContentCategory[]>([]);
   const [appTypes, setAppTypes] = useState<FirewallAppType[]>([]);
   const [lists, setLists] = useState<ReusableList[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
+  const [virtualNetworks, setVirtualNetworks] = useState<{ policyId: string; names: Map<string, string> }>();
   useEffect(() => {
-    const fetchData = async () => {
-      setLoading(true);
-      try {
-        const [policyRes, categoriesRes, listsRes, appTypesRes] = await Promise.all([
-          getFirewallPolicy(id),
-          getFirewallCategories(),
-          getGatewayLists(),
-          getFirewallAppTypes(),
-        ]);
-
-        if (policyRes.data.success) {
-          setPolicy(policyRes.data.result || null);
-        } else {
-          setError(policyRes.data.message || 'Failed to load policy');
-        }
-
-        setCategories(categoriesRes.data.result || []);
-        // gateway lists handles result differently in some implementations, but usually res.result
-        setLists(listsRes.data.result || []);
-
-        // app types handles result differently in some implementations, but usually res.result
-        setAppTypes(appTypesRes.data.result || []);
-      } catch (err: any) {
-        setError(err?.response?.data?.message || 'Failed to fetch policy details');
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    fetchData();
+    let active = true;
+    getFirewallPolicy(id).then(({ data }) => {
+      if (!data.success || data.result?.id !== id) throw new Error(data.message || 'Could not load the Gateway rule.');
+      if (active) setRecord({ id, policy: data.result });
+    }).catch(error => {
+      if (active) setRecord({ id, error: error instanceof Error ? error.message : 'Could not load the Gateway rule.' });
+    });
+    Promise.allSettled([getFirewallCategories(), getGatewayLists(), getFirewallAppTypes()]).then(([categories, lists, types]) => {
+      if (!active) return;
+      setCategories(categories.status === 'fulfilled' && categories.value.data.success ? categories.value.data.result ?? [] : []);
+      setLists(lists.status === 'fulfilled' && lists.value.data.success ? lists.value.data.result ?? [] : []);
+      setAppTypes(types.status === 'fulfilled' && types.value.data.success ? types.value.data.result ?? [] : []);
+    });
+    return () => { active = false; };
   }, [id]);
 
   const parsedTraffic = useMemo(() => parseWirefilter(policy?.traffic || ''), [policy?.traffic]);
   const parsedIdentity = useMemo(() => parseWirefilter(policy?.identity || ''), [policy?.identity]);
+  const needsVirtualNetworks = usesVirtualNetworks(parsedTraffic) || usesVirtualNetworks(parsedIdentity);
+  useEffect(() => {
+    if (!needsVirtualNetworks) return;
+    const abort = new AbortController();
+    getFirewallVirtualNetworks(abort.signal).then(({ data }) => {
+      if (!abort.signal.aborted && data.success && Array.isArray(data.result)) {
+        const names = new Map(data.result.map(({ id, name }) => [id.toLowerCase(), name]));
+        setVirtualNetworks({ policyId: id, names });
+      }
+    }).catch(() => {
+      // Keep the saved IDs visible when the optional lookup fails.
+    });
+    return () => abort.abort();
+  }, [id, needsVirtualNetworks]);
+
+  const virtualNetworkNames = virtualNetworks?.policyId === id ? virtualNetworks.names : undefined;
+  const showRawTraffic = !!parsedTraffic && parsedTraffic.kind !== 'raw';
+  const showRawIdentity = !!parsedIdentity && parsedIdentity.kind !== 'raw';
   const policyAction = policy ? getActionConfig(policy.action) : undefined;
 
   const findCategoryById = (id: string, cats: FirewallContentCategory[]): FirewallContentCategory | undefined => {
@@ -73,7 +137,8 @@ export default function FirewallDetailPage({ params }: { params: Promise<{ id: s
     return undefined;
   };
 
-  const resolveValue = (field: string, value: string, isList: boolean) => {
+  const resolveValue = (condition: ParsedCondition) => {
+    const { field, value, values = [value], isList } = condition;
     if (isList) {
       const list = lists.find(l => l.id === value);
       return list ? (
@@ -86,17 +151,17 @@ export default function FirewallDetailPage({ params }: { params: Promise<{ id: s
       ) : `$${value}`;
     }
 
-    switch (FIELD_LABELS[field] || field) {
+    const networkNames = isVirtualNetworkCondition(condition) ? virtualNetworkNames : undefined;
+    switch (fieldLabel(field)) {
       case 'Content Categories':
       case 'Security Categories':
-        const ids = value.split(',').map(v => v.trim());
         return (
           <div className="flex flex-wrap gap-2">
-            {ids.map(idStr => {
+            {values.map((idStr, index) => {
               const cat = findCategoryById(idStr, categories);
               return (
                 <span
-                  key={idStr}
+                  key={index}
                   title={cat?.description || undefined}
                   className="px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-[13px] text-slate-300 flex items-center gap-1"
                 >
@@ -108,14 +173,13 @@ export default function FirewallDetailPage({ params }: { params: Promise<{ id: s
           </div>
         );
       case 'Application':
-        const appIds = value.split(',').map(v => v.trim());
         return (
           <div className="flex flex-wrap gap-2">
-            {appIds.map(idStr => {
+            {values.map((idStr, index) => {
               const appType = appTypes.find(a => a.id.toString() === idStr);
               return (
                 <span
-                  key={idStr}
+                  key={index}
                   title={appType?.description || undefined}
                   className="px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-[13px] text-slate-300 flex items-center gap-1"
                 >
@@ -127,28 +191,28 @@ export default function FirewallDetailPage({ params }: { params: Promise<{ id: s
           </div>
         );
 
-      default:
-        const values = value.split(',').map(v => v.trim());
-        if (Array.isArray(values) && values.length > 1) {
+      default: {
+        if (values.length > 1) {
           return (
             <div className="flex flex-wrap gap-2">
-              {values.map((val, idx) => (
-                <span key={idx} className="px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-[13px] text-slate-300">
-                  {val.trim()}
-                </span>
-              ))}
+              {values.map((val, idx) => {
+                const name = networkNames?.get(val.toLowerCase());
+                return (
+                  <span key={idx} title={name ? val : undefined} className="px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-[13px] text-slate-300">
+                    {name ?? val}
+                  </span>
+                );
+              })}
             </div>
           );
         }
-        return <span className="text-slate-200">{value}</span>;
+        const name = networkNames?.get(value.toLowerCase());
+        return <span title={name ? value : undefined} className="text-slate-200">{name ?? value}</span>;
+      }
     }
   };
 
-  const resolveOperator = (operator: string) => {
-    return OPERATORS.find(op => op.id === operator)?.label || operator;
-  }
-
-  if (loading) return (
+  if (!current) return (
     <AppLayout>
       <div className="flex flex-col items-center justify-center h-[70vh] space-y-4">
         <div className="w-12 h-12 rounded-full border-4 border-[#f38020] border-t-transparent animate-spin" />
@@ -240,108 +304,37 @@ export default function FirewallDetailPage({ params }: { params: Promise<{ id: s
                 </div>
 
                 <div className="space-y-4">
-                  {parsedTraffic.length > 0 ? parsedTraffic.map((cond, idx) => (
-                    <div key={idx} className="relative">
-                      {idx > 0 && (
-                        <div className="flex justify-center my-2 relative z-10">
-                          <span className="px-3 py-0.5 rounded-md bg-blue-600 text-[10px] font-black uppercase tracking-widest shadow-lg shadow-blue-900/40">
-                            {cond.logic || 'AND'}
-                          </span>
-                        </div>
-                      )}
-                      <div className="bg-black/30 border border-white/5 rounded-2xl p-5 flex flex-col md:flex-row md:items-center gap-6 hover:bg-black/40 transition-colors">
-                        <div className="w-48 shrink-0">
-                          <span className="text-[10px] font-bold text-slate-500 uppercase block mb-1">Field API Selector</span>
-                          <span className="text-slate-300 font-bold">{FIELD_LABELS[cond.field] || cond.field}</span>
-                        </div>
-                        <div className="md:w-32 shrink-0">
-                          <span className="text-[10px] font-bold text-slate-500 uppercase block mb-1">Operator</span>
-                          <span className="text-emerald-400 font-mono font-bold tracking-widest">{resolveOperator(cond.operator)}</span>
-                        </div>
-                        <div className="flex-1">
-                          <span className="text-[10px] font-bold text-slate-500 uppercase block mb-1">Criteria Value</span>
-                          <div className="text-sm">
-                            {resolveValue(cond.field, cond.value, cond.isList)}
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  )) : (
-                    <div className="text-center py-8 text-slate-500 italic text-sm">
-                      No traffic conditions defined. Access is restricted by default.
-                    </div>
-                  )}
+                  {parsedTraffic?.kind === 'raw' ? <RawWirefilter label="Saved traffic Wirefilter expression" expression={policy.traffic} /> :
+                    parsedTraffic ? <ConditionTree expression={parsedTraffic} renderValue={resolveValue} /> :
+                      <p className="py-5 text-sm text-slate-400">No traffic conditions defined.</p>}
                 </div>
               </div>
 
-              {/* Identity Condition Block */}
-              {parsedIdentity.length > 0 && (
-                <div className="glass-panel p-6 border-blue-500/10 relative overflow-hidden group">
-                  <div className="absolute top-0 right-0 p-3 opacity-10 group-hover:opacity-20 transition-opacity text-blue-400">
-                    <Users className="w-12 h-12" />
-                  </div>
-
-                  <div className="flex items-center gap-2 text-[10px] font-black text-slate-500 uppercase tracking-[0.2em] mb-6">
-                    <Users className="w-3.5 h-3.5 text-blue-500" />
-                    Identity Matches
-                  </div>
-
-                  <div className="space-y-4">
-                    {parsedIdentity.map((cond, idx) => (
-                      <div key={idx} className="relative">
-                        {idx > 0 && (
-                          <div className="flex justify-center my-2 relative z-10">
-                            <span className="px-3 py-0.5 rounded-md bg-blue-600 text-[10px] font-black uppercase tracking-widest">
-                              {cond.logic || 'AND'}
-                            </span>
-                          </div>
-                        )}
-                        <div className="bg-black/30 border border-white/5 rounded-2xl p-5 flex flex-col md:flex-row md:items-center gap-6">
-                          <div className="w-48 shrink-0">
-                            <span className="text-[10px] font-bold text-slate-500 uppercase block mb-1">Identity field</span>
-                            <span className="text-slate-300 font-bold">{FIELD_LABELS[cond.field] || cond.field}</span>
-                          </div>
-                          <div className="md:w-32 shrink-0">
-                            <span className="text-[10px] font-bold text-slate-500 uppercase block mb-1">Operator</span>
-                            <span className="text-blue-400 font-mono font-bold tracking-widest">{resolveOperator(cond.operator)}</span>
-                          </div>
-                          <div className="flex-1">
-                            <span className="text-[10px] font-bold text-slate-500 uppercase block mb-1">Authenticated Value</span>
-                            <div className="text-sm">
-                              {resolveValue(cond.field, cond.value, cond.isList)}
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
+              {parsedIdentity && (
+                <div className="glass-panel p-6 border-blue-500/10">
+                  <h4 className="mb-4 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
+                    <Users className="size-4 text-blue-400" /> Identity Matches
+                  </h4>
+                  {parsedIdentity.kind === 'raw' ? <RawWirefilter label="Saved identity Wirefilter expression" expression={policy.identity ?? ''} />
+                    : <ConditionTree expression={parsedIdentity} renderValue={resolveValue} />}
                 </div>
               )}
             </div>
           </section>
 
           {/* Raw Code Block */}
-          <section className="animate-in fade-in duration-1000 delay-300">
+          {(showRawTraffic || showRawIdentity) && <section className="animate-in fade-in duration-1000 delay-300">
             <div className="flex items-center gap-3 mb-6">
               <div className="w-8 h-8 rounded-lg bg-white/5 flex items-center justify-center border border-white/10">
                 <Code className="w-4 h-4 text-slate-400" />
               </div>
               <h3 className="text-lg font-bold text-white tracking-tight">Wirefilter (Raw Expression)</h3>
             </div>
-            <div className="bg-black/40 border border-white/5 rounded-3xl p-6 font-mono relative group">
-              <div className="absolute top-4 right-4 text-[10px] font-bold text-slate-600 uppercase tracking-widest opacity-0 group-hover:opacity-100 transition-opacity">
-                Cloudflare Read Only Source
-              </div>
-              <p className="text-blue-200/50 text-xs leading-relaxed break-all">
-                {policy.traffic}
-              </p>
-              {policy.identity && (
-                <p className="mt-4 pt-4 border-t border-white/5 text-purple-200/50 text-xs leading-relaxed break-all">
-                  {policy.identity}
-                </p>
-              )}
+            <div className="space-y-3">
+              {showRawTraffic && <RawWirefilter label="Saved traffic Wirefilter expression" expression={policy.traffic} />}
+              {showRawIdentity && <RawWirefilter label="Saved identity Wirefilter expression" expression={policy.identity!} />}
             </div>
-          </section>
+          </section>}
         </div>
 
         {/* Right Column: Actions & Settings */}

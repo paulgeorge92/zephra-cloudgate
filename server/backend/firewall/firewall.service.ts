@@ -1,10 +1,12 @@
-import { Injectable } from '@nestjs/common';
-import { CloudflareService } from '../cloudflare/cloudflare.service';
+import { BadGatewayException, BadRequestException, Injectable } from '@nestjs/common';
+import { CloudflareRequestError, CloudflareService } from '../cloudflare/cloudflare.service';
 import { 
   FirewallPolicy, 
+  CreateFirewallPolicyData,
   RequestResponse, 
   FirewallContentCategory, 
-  FirewallAppType
+  FirewallAppType,
+  FirewallVirtualNetwork,
 } from '../shared/types';
 import { CloudflareGatewayRule } from '../cloudflare/cloudflare.types';
 
@@ -50,30 +52,39 @@ export class FirewallService {
     }
   }
 
-  async createFirewallPolicy(data: Partial<FirewallPolicy>): Promise<RequestResponse<FirewallPolicy>> {
-    try {
-      const payload: Partial<CloudflareGatewayRule> = {
-        name: data.name,
-        description: data.description,
-        action: data.action?.toLowerCase(),
-        enabled: data.enabled ?? true,
-        precedence: data.precedence,
-        traffic: data.traffic,
-        filters: this.mapTypeToFilters(data.type),
-        rule_settings: data.rule_settings,
-      };
-
-      const response = await this.cloudflareService.createGatewayRule(payload);
-      return {
-        success: response.success,
-        result: this.mapToFirewallPolicy(response.result),
-      };
-    } catch (error) {
-      return {
-        success: false,
-        message: (error as Error).message,
-      };
+  async createFirewallPolicy(data: CreateFirewallPolicyData): Promise<RequestResponse<FirewallPolicy>> {
+    if (typeof data?.name !== 'string' || !data.name.trim() || typeof data.action !== 'string' || !data.action.trim()) {
+      throw new BadRequestException('Enter a Gateway rule name and action.');
     }
+    const type = typeof data.type === 'string' ? data.type.toUpperCase() : data.type;
+    if (type !== 'DNS' && type !== 'NETWORK' && type !== 'HTTP') throw new BadRequestException('Select a DNS, Network, or HTTP rule.');
+    if ((data.traffic !== undefined && typeof data.traffic !== 'string') || (data.identity !== undefined && typeof data.identity !== 'string')) {
+      throw new BadRequestException('Enter the traffic and identity conditions as Wirefilter expressions.');
+    }
+    const response = await this.cloudflareService.createGatewayRule({
+      name: data.name.trim(),
+      description: data.description,
+      action: data.action.trim().toLowerCase(),
+      enabled: data.enabled ?? true,
+      precedence: data.precedence,
+      traffic: data.traffic ?? '',
+      identity: data.identity,
+      filters: this.mapTypeToFilters(type),
+      rule_settings: data.rule_settings,
+    }).catch((error: unknown) => {
+      const detail = error instanceof CloudflareRequestError && error.detail;
+      const message = detail ? `Cloudflare rejected the Gateway rule. ${detail}` : 'Cloudflare could not create the Gateway rule.';
+      if (error instanceof CloudflareRequestError && (error.status === 400 || error.status === 422)) throw new BadRequestException(message);
+      throw new BadGatewayException(message);
+    });
+    const rule = response.result;
+    if (!response.success || !rule?.id || typeof rule.action !== 'string') {
+      throw new BadGatewayException('Cloudflare did not confirm creation of the Gateway rule.');
+    }
+    if ((data.traffic?.trim() && !rule.traffic?.trim()) || (data.identity?.trim() && !rule.identity?.trim())) {
+      throw new BadGatewayException('Cloudflare created a rule but did not return all submitted conditions. Check the saved rule before retrying.');
+    }
+    return { success: true, result: this.mapToFirewallPolicy(rule) };
   }
 
   async deleteFirewallPolicy(id: string): Promise<RequestResponse<null>> {
@@ -115,6 +126,17 @@ export class FirewallService {
         success: false,
         message: (error as Error).message,
       };
+    }
+  }
+
+  async getVirtualNetworks(): Promise<RequestResponse<FirewallVirtualNetwork[]>> {
+    try {
+      const networks = await this.cloudflareService.getAllVirtualNetworks();
+      const result = networks.filter(network => !network.deleted_at && typeof network.name === 'string' && network.name.trim())
+        .map(({ id, name }) => ({ id, name }));
+      return { success: true, result };
+    } catch {
+      return { success: false, message: 'Cloudflare could not load the virtual network names.' };
     }
   }
 

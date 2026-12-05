@@ -416,6 +416,11 @@ export interface DevicePostureRule {
   input?: any;
 }
 
+export interface FirewallVirtualNetwork {
+  id: string;
+  name: string;
+}
+
 export interface FirewallAppType {
   id: number;
   name: string;
@@ -443,12 +448,15 @@ export interface FirewallPolicy {
   precedence: number;
   enabled: boolean;
   traffic: string;
-  identity?: string; // New field
+  identity?: string;
   rule_settings?: FirewallRuleSettings;
   filters?: string[];
   created_at?: string;
   updated_at?: string;
 }
+
+export type CreateFirewallPolicyData = Pick<FirewallPolicy, 'name' | 'type' | 'action'> &
+  Partial<Pick<FirewallPolicy, 'description' | 'precedence' | 'enabled' | 'traffic' | 'identity' | 'rule_settings'>>;
 
 export interface FirewallRuleSettings {
   dns_resolvers?: string[];

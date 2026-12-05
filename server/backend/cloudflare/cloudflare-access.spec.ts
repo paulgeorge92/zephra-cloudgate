@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import axios, { AxiosError } from 'axios';
 import { BadGatewayException } from '@nestjs/common';
 import type { PrismaService } from '../prisma.service';
-import { CloudflareService } from './cloudflare.service';
+import { CloudflareRequestError, CloudflareService } from './cloudflare.service';
 
 const apiKey = 'test-global-key';
 const email = 'admin@example.test';
@@ -129,4 +129,44 @@ test('scopes dependency checks to the configured Cloudflare account and its sele
     `delete /client/v4/accounts/${accountId}/access/policies/policy-id`,
     `delete /client/v4/accounts/${accountId}/gateway/lists/list-id`,
   ]);
+});
+
+test('virtual network metadata uses the configured account and follows all pages', async t => {
+  const original = axios.defaults.adapter;
+  t.after(() => { axios.defaults.adapter = original; });
+  const pages: number[] = [];
+  const networks = [{ id: 'first', name: 'Earlier network' }, { id: 'second', name: 'Later network' }];
+  axios.defaults.adapter = async config => {
+    assert.equal(config.method, 'get');
+    assert.equal(new URL(config.url!).pathname, `/client/v4/accounts/${accountId}/teamnet/virtual_networks`);
+    const { page } = config.params;
+    pages.push(page);
+    return { config, status: 200, statusText: 'OK', headers: {}, data: {
+      success: true, result: [networks[page - 1]], result_info: { page, per_page: 1, total_count: 2 },
+    } };
+  };
+  assert.deepEqual(await new CloudflareService(prisma).getAllVirtualNetworks(), networks);
+  assert.deepEqual(pages, [1, 2]);
+});
+
+test('Gateway creation submits both expressions and redacts Cloudflare validation errors', async t => {
+  const original = axios.defaults.adapter;
+  t.after(() => { axios.defaults.adapter = original; });
+  const payload = { name: 'Test Gateway rule', action: 'block', filters: ['dns'],
+    traffic: 'dns.fqdn == "example.test"', identity: 'identity.email in $staff-list' };
+  axios.defaults.adapter = async config => {
+    assert.equal(config.method, 'post');
+    assert.equal(new URL(config.url!).pathname, `/client/v4/accounts/${accountId}/gateway/rules`);
+    assert.deepEqual(JSON.parse(config.data), payload);
+    return { config, status: 200, statusText: 'OK', headers: {}, data: {
+      success: false, errors: [{ code: 1000, message: `Invalid identity expression for ${email}; key=${apiKey}` }],
+    } };
+  };
+  await assert.rejects(new CloudflareService(prisma).createGatewayRule(payload), (error: unknown) => {
+    assert.ok(error instanceof CloudflareRequestError);
+    assert.match(error.detail!, /Invalid identity expression/);
+    assert.ok(!error.detail!.includes(email));
+    assert.ok(!error.detail!.includes(apiKey));
+    return true;
+  });
 });
