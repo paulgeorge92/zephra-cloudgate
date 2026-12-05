@@ -112,10 +112,10 @@ Retain completed items and record validation or link to the relevant change befo
 
 ## Devices and posture
 
-[Devices UI](../src/app/devices/page.tsx), [device service](../server/backend/devices/devices.service.ts), [device API](../server/backend/devices/devices.controller.ts).
+[Device inventory](../src/app/devices/page.tsx), [device details](../src/app/devices/%5Bid%5D/page.tsx), [device service](../server/backend/devices/devices.service.ts), [device API](../server/backend/devices/devices.controller.ts).
 
 - [x] **DEV-01** Display device name, OS, model, assigned user, and last-seen information. Retrieve posture metadata for policy selection.
-- [ ] **DEV-02** **Partial.** Connect device search and distinguish recently seen, stale, and unknown status. The current UI labels a fixed last-seen window as online.
+- [x] **DEV-02** Search and page through physical devices with active registrations. Show one inventory card per Cloudflare device ID and report inventory recency separately from WARP connectivity. Open a device detail page with hardware, tags, the last observed profile, registrations, live telemetry, connection history, and available synthetic test results. Verified through [provider response tests](../server/backend/devices/devices.service.spec.ts), [authenticated API coverage](../server/backend/auth/admin-account.spec.ts), and desktop and mobile Chromium using mocked Cloudflare data.
 - [ ] **DEV-03** Add posture editing, profile assignment, registration revocation, and device grouping as later work.
 
 ## R2 storage

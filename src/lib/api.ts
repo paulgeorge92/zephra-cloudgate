@@ -9,7 +9,8 @@ import type { ApplicationDnsChange, ApplicationDnsLookup, CreateApplicationDns, 
 import type { ConfirmResourceDeletion, ReferencedResourceKind, ResourceDeletionPreview } from '@shared/types';
 import type { ChangeFirewallPolicy, CreateFirewallPolicyData, FirewallPolicyOrderPreview, FirewallVirtualNetwork, MoveFirewallPolicy } from '@shared/types';
 import type { ConfirmTunnelHostnameChange, TunnelHostnameChange, TunnelHostnamePreview } from '@shared/types';
-import { User, Application, DashboardSummary, SystemStats, WeatherStats, Tunnel, TunnelDetail, Device, FirewallPolicy, SetupStatus, ServerProfile, SetupAdminData, CloudflareConfigData, SmtpConfigData, CreateApplicationData, CreateUserData, UpdateUserData, IngressRule, AuthResponse, RequestResponse, AccessApp, DevicePostureRule, FirewallContentCategory, ReusableList, DiskStats, SetupVerificationResult, R2Object, R2Bucket, R2BucketURL } from '@shared/types';
+import type { DeviceDetail, DeviceHistory, DeviceInventoryResponse, DeviceRegistration, DeviceSyntheticTest, DeviceTelemetry } from '@shared/types';
+import { User, Application, DashboardSummary, SystemStats, WeatherStats, Tunnel, TunnelDetail, FirewallPolicy, SetupStatus, ServerProfile, SetupAdminData, CloudflareConfigData, SmtpConfigData, CreateApplicationData, CreateUserData, UpdateUserData, IngressRule, AuthResponse, RequestResponse, AccessApp, DevicePostureRule, FirewallContentCategory, ReusableList, DiskStats, SetupVerificationResult, R2Object, R2Bucket, R2BucketURL } from '@shared/types';
 import type { CloudflareAccessApplication, CloudflareResponse } from '@cloudflare';
 import type { ApplicationAccessOption, ApplicationPolicyOption, ConfirmUserDeletion, ServerLogoUploadResult, UpdateAdminProfileData, UpdateAdminProfileResult, UpdateApplicationData, UserDeletionPreview } from '@shared/types';
 const api = axios.create({
@@ -154,7 +155,14 @@ export const deleteUser = (id: string, data: ConfirmUserDeletion) => api.delete<
 //#endregion
 
 //#region Devices & Profiles API requests
-export const getDevices = () => api.get<RequestResponse<Device[]>>('/api/v1/devices');
+export const getDevices = (params?: { search?: string; cursor?: string }, signal?: AbortSignal) =>
+  api.get<DeviceInventoryResponse>('/api/v1/devices', { params, signal });
+const devicePath = (id: string) => `/api/v1/devices/${encodeURIComponent(id)}`;
+export const getDevice = (id: string, signal?: AbortSignal) => api.get<RequestResponse<DeviceDetail>>(devicePath(id), { signal });
+export const getDeviceTelemetry = (id: string, signal?: AbortSignal) => api.get<RequestResponse<DeviceTelemetry>>(`${devicePath(id)}/telemetry`, { signal });
+export const getDeviceRegistrations = (id: string, signal?: AbortSignal) => api.get<RequestResponse<DeviceRegistration[]>>(`${devicePath(id)}/registrations`, { signal });
+export const getDeviceHistory = (id: string, signal?: AbortSignal) => api.get<RequestResponse<DeviceHistory>>(`${devicePath(id)}/history`, { signal });
+export const getDeviceSyntheticTests = (id: string, signal?: AbortSignal) => api.get<RequestResponse<DeviceSyntheticTest[]>>(`${devicePath(id)}/synthetic-tests`, { signal });
 export const getDevicePostureRules = () => api.get<RequestResponse<DevicePostureRule[]>>('/api/v1/devices/posture');
 /* export const getDeviceProfiles = () => api.get<RequestResponse<DeviceProfile[]>>('/api/v1/device_profiles');
 export const createDeviceProfile = (name: string) => api.post<RequestResponse<DeviceProfile>>('/api/v1/device_profiles', { name });

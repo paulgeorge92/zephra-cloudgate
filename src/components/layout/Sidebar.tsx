@@ -19,9 +19,11 @@ const navItems = [
   { href: '/logs', icon: Activity, label: 'Logs', order: 10 },
 ];
 
-export default function Sidebar({ serverName, logoUrl }: { serverName?: string; logoUrl?: string }) {
+export default function Sidebar({ serverName, logoUrl, compact = false }: { serverName?: string; logoUrl?: string; compact?: boolean }) {
   const pathname = usePathname();
   const router = useRouter();
+  const compactLink = compact ? 'max-md:justify-center max-md:px-0' : '';
+  const compactLabel = compact ? 'max-md:sr-only' : undefined;
 
   function logout() {
     localStorage.removeItem('auth_token');
@@ -30,13 +32,13 @@ export default function Sidebar({ serverName, logoUrl }: { serverName?: string; 
   }
 
   return (
-    <aside className="w-64 glass-panel m-4 flex flex-col justify-between shrink-0">
-      <div className="p-6">
+    <aside className={`w-64 glass-panel m-4 flex flex-col justify-between shrink-0 ${compact ? 'max-md:m-1.5 max-md:mt-3 max-md:max-h-[calc(100dvh-1.25rem)] max-md:w-12 max-md:self-start max-md:overflow-y-auto' : ''}`}>
+      <div className={`p-6 ${compact ? 'max-md:p-1.5' : ''}`}>
         {/* Logo */}
-        <div className="flex items-center gap-3 mb-10">
+        <div className={`flex items-center gap-3 mb-10 ${compact ? 'max-md:mb-3 max-md:justify-center' : ''}`}>
           <ServerLogo key={logoUrl} src={logoUrl} className="h-10 w-10 rounded-xl" iconClassName="h-6 w-6"
             fallbackClassName="bg-[#f38020] shadow-[0_0_15px_rgba(243,128,32,0.4)]" />
-          <div className="min-w-0">
+          <div className={`min-w-0 ${compact ? 'max-md:sr-only' : ''}`}>
             <span className="font-bold text-base text-white block leading-tight truncate">{serverName || 'CloudGate'}</span>
             <span className="text-[10px] text-slate-500">Zero Trust Panel</span>
           </div>
@@ -47,26 +49,26 @@ export default function Sidebar({ serverName, logoUrl }: { serverName?: string; 
           {navItems.sort((a, b) => a.order - b.order).map(({ href, icon: Icon, label }) => {
             const active = pathname === href || pathname.startsWith(href + '/');
             return (
-              <Link key={href} href={href}
-                className={`flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition-all duration-200 ${
+              <Link key={href} href={href} title={compact ? label : undefined} aria-current={active ? 'page' : undefined}
+                className={`flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition-all duration-200 ${compactLink} ${
                   active
                     ? 'bg-[#f38020]/10 text-[#f38020] border border-[#f38020]/20 shadow-sm'
                     : 'text-slate-400 hover:text-white hover:bg-white/5'
                 }`}>
-                <Icon className="w-4 h-4" />
-                {label}
+                <Icon aria-hidden className="w-4 h-4 shrink-0" />
+                <span className={compactLabel}>{label}</span>
               </Link>
             );
           })}
         </nav>
       </div>
 
-      <div className="p-6 space-y-1">
-        <Link href="/settings" className="flex items-center gap-3 px-4 py-3 rounded-xl text-sm text-slate-400 hover:text-white hover:bg-white/5 transition-all">
-          <Settings className="w-4 h-4" /> Settings
+      <div className={`p-6 space-y-1 ${compact ? 'max-md:p-1.5' : ''}`}>
+        <Link href="/settings" title={compact ? 'Settings' : undefined} className={`flex items-center gap-3 px-4 py-3 rounded-xl text-sm text-slate-400 hover:text-white hover:bg-white/5 transition-all ${compactLink}`}>
+          <Settings aria-hidden className="w-4 h-4 shrink-0" /> <span className={compactLabel}>Settings</span>
         </Link>
-        <button onClick={logout} className="flex items-center gap-3 px-4 py-3 rounded-xl text-sm text-slate-400 hover:text-red-400 hover:bg-red-500/5 transition-all w-full text-left">
-          <LogOut className="w-4 h-4" /> Logout
+        <button onClick={logout} title={compact ? 'Logout' : undefined} className={`flex items-center gap-3 px-4 py-3 rounded-xl text-sm text-slate-400 hover:text-red-400 hover:bg-red-500/5 transition-all w-full text-left ${compactLink}`}>
+          <LogOut aria-hidden className="w-4 h-4 shrink-0" /> <span className={compactLabel}>Logout</span>
         </button>
       </div>
     </aside>

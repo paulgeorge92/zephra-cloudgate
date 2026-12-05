@@ -365,3 +365,14 @@ This is an append-only operational record for meaningful repository work. It com
 - Committed UX-05 as `73a8e6e` before LST-02. Added shared entry validation and duplicate detection on list creation and append. CloudGate reads all pages of a list before checking an edit and keeps metadata updates limited to name and description.
 - Reused the POL-05 scan for list change previews, including Access policies and apps, nested groups, Gateway rules, posture checks, and organization Access MFA for AAGUID lists. The server rechecks list and dependency snapshots before writing, requires acknowledgment for referenced lists, and reads back the applied changes. The dialog warns when a removal will leave the list empty.
 - The production build, lint for changed code, 136 backend and launcher tests, and 12 frontend utility tests passed. Chromium verified valid and invalid creation inputs, duplicate rejection, linked and unlinked entry changes, the empty-list warning, and a stale confirmation using mocked APIs. Repository-wide lint reports six existing errors.
+
+## 2026-12-05 — Search devices and inspect Cloudflare device details
+
+- Committed LST-02 as `ba2ed21` before DEV-02. The inventory uses Cloudflare search and cursor pagination and preserves unknown last-seen timestamps. The detail page shows hardware, identity, tags, the last observed device profile, and actual active or revoked registrations with their profiles and tunnel addresses.
+- Added Cloudflare DEX reads for the latest WARP telemetry, hourly connection history, and device-scoped HTTP and traceroute summaries. The page distinguishes a successful empty telemetry response from explicit provider denial. Inventory, WARP telemetry, registrations, and diagnostics use read-only authenticated APIs.
+- The production build, lint for changed files, 141 backend and launcher tests, and 12 frontend utility tests passed. Chromium verified desktop and mobile layouts, keyboard tabs, inventory pagination, empty and denied WARP responses, registration details, diagnostics retry, and missing device handling with mocked APIs. Live account coverage remains unverified. Repository-wide lint reports six existing errors. The separate legacy Nest controller spec requires `@nestjs/testing`, which is absent from the current dependencies.
+
+## 2026-12-05 — Fix repeated devices in inventory
+
+- Restored Cloudflare's filter for devices with active registrations and sorted inventory by enrollment time so a new last-seen timestamp cannot move a device across page boundaries. Deduplicated the response by Cloudflare device ID and exposed that ID on each card. A regression test covers repeated IDs, inactive and deleted entries, and distinct active devices with identical names.
+- The production build, lint for changed code, five device tests, and desktop and mobile Chromium checks with mocked data passed. Repository-wide lint still reports six existing errors.

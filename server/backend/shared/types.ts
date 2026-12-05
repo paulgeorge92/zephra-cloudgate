@@ -313,7 +313,7 @@ export interface DashboardSummary {
 export interface Device {
   id: string;
   active_registrations: number;
-  last_seen_at: string;
+  last_seen_at?: string | null;
   name: string;
   client_version?: string;
   deleted_at?: string | null;
@@ -330,6 +330,114 @@ export interface Device {
   os_version?: string;
   os_version_extra?: string;
   public_ip?: string;
+  profile?: DeviceProfileSummary;
+}
+
+export interface DeviceProfileSummary {
+  id: string;
+  name: string;
+  default?: boolean;
+  deleted?: boolean;
+  updated_at?: string;
+}
+
+export interface DeviceDetail extends Device {
+  created_at?: string;
+  updated_at?: string;
+  serial_number?: string;
+  multiuser?: boolean;
+  tags: Record<string, string>;
+}
+
+export interface DeviceInventoryResponse extends RequestResponse<Device[]> {
+  nextCursor?: string;
+}
+
+export interface DeviceRegistration {
+  id: string;
+  status: 'active' | 'revoked' | 'deleted';
+  registration_type?: string;
+  profile?: DeviceProfileSummary;
+  user?: Device['user'];
+  created_at?: string;
+  last_seen_at?: string;
+  updated_at?: string;
+  revoked_at?: string;
+  deleted_at?: string;
+  client_version?: string;
+  tunnel_type?: string;
+  virtual_ipv4?: string;
+  virtual_ipv6?: string;
+}
+
+export interface DeviceNetworkAddress {
+  address: string;
+  organization?: string;
+  asn?: number;
+  location?: string;
+}
+
+export interface DeviceTelemetry {
+  timestamp: string;
+  status?: string;
+  mode?: string;
+  colo?: string;
+  tunnelType?: string;
+  version?: string;
+  registrationId?: string;
+  connectionType?: string;
+  networkSsid?: string;
+  wifiStrengthDbm?: number;
+  handshakeLatencyMs?: number;
+  estimatedLossPct?: number;
+  upstreamRttMs?: number;
+  downstreamRttMs?: number;
+  alwaysOn?: boolean;
+  switchLocked?: boolean;
+  firewallEnabled?: boolean;
+  cpuPct?: number;
+  ramUsedPct?: number;
+  ramAvailableKb?: number;
+  diskUsagePct?: number;
+  diskReadBps?: number;
+  diskWriteBps?: number;
+  batteryPct?: number;
+  batteryCharging?: boolean;
+  batteryCycles?: number;
+  networkRcvdBps?: number;
+  networkSentBps?: number;
+  deviceAddresses: DeviceNetworkAddress[];
+  gatewayAddresses: DeviceNetworkAddress[];
+  ispAddresses: DeviceNetworkAddress[];
+}
+
+export interface DeviceHistoryPoint {
+  timestamp: string;
+  status?: string;
+  mode?: string;
+  connectionType?: string;
+  tunnelType?: string;
+  wifiStrengthDbm?: number;
+  upstreamRttMs?: number;
+  downstreamRttMs?: number;
+}
+
+export interface DeviceHistory {
+  from: string;
+  to: string;
+  points: DeviceHistoryPoint[];
+}
+
+export interface DeviceSyntheticTest {
+  id: string;
+  name: string;
+  kind: 'http' | 'traceroute';
+  host?: string;
+  interval?: string;
+  enabled?: boolean;
+  averageMs?: number;
+  observedAt?: string;
+  latestMs?: number;
 }
 
 export interface DeviceProfile {

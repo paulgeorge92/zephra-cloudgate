@@ -1,4 +1,4 @@
-import type { AccessCondition } from '../shared/types';
+import type { AccessCondition, DeviceProfileSummary, DeviceTelemetry } from '../shared/types';
 
 export interface CloudflareDevicePostureMatch {
   platform?: 'windows' | 'mac' | 'linux' | 'android' | 'ios' | 'chromeos';
@@ -176,23 +176,15 @@ export interface CloudflareDevice {
   id: string;
   active_registrations: number;
   created_at: string;
-  last_seen: string;
+  last_seen_at?: string | null;
   name: string;
   updated_at: string;
   client_version?: string;
   deleted_at?: string | null;
   device_type?: string;
   hardware_id?: string;
-  last_seen_registration?: {
-    policy?: {
-      id: string;
-      default: boolean;
-      deleted: boolean;
-      name: string;
-      updated_at: string;
-    };
-  };
-  user?: {
+  last_seen_registration?: { policy?: DeviceProfileSummary | null } | null;
+  last_seen_user?: {
     id?: string;
     email?: string;
     name?: string;
@@ -204,6 +196,73 @@ export interface CloudflareDevice {
   os_version_extra?: string;
   serial_number?: string;
   public_ip?: string;
+  multiuser?: boolean;
+  tags?: Record<string, string> | null;
+}
+
+export interface CloudflareDeviceRegistration {
+  id: string;
+  device: { id: string; client_version?: string };
+  created_at?: string;
+  updated_at?: string;
+  last_seen_at?: string;
+  deleted_at?: string;
+  revoked_at?: string;
+  user?: CloudflareDevice['last_seen_user'];
+  policy?: DeviceProfileSummary | null;
+  registration_type?: string;
+  tunnel_type?: string;
+  virtual_ipv4?: string;
+  virtual_ipv6?: string;
+}
+
+export interface CloudflareDeviceAddress {
+  address?: string;
+  asn?: number;
+  aso?: string;
+  location?: { city?: string; state_iso?: string; country_iso?: string };
+}
+
+interface CloudflareDeviceRtt {
+  rttUs?: { upstream?: number; downstream?: number };
+}
+
+export type CloudflareDeviceTelemetry = Partial<Omit<DeviceTelemetry,
+  'upstreamRttMs' | 'downstreamRttMs' | 'deviceAddresses' | 'gatewayAddresses' | 'ispAddresses'>> & {
+  deviceId?: string;
+  deviceRegistration?: string;
+  rtt?: CloudflareDeviceRtt;
+} & Partial<Record<'deviceIpv4' | 'deviceIpv6' | 'gatewayIpv4' | 'gatewayIpv6' | 'ispIpv4' | 'ispIpv6', CloudflareDeviceAddress>>;
+
+type CloudflareHistorySlots<T> = { timestamp: string; value?: T | null }[];
+
+export interface CloudflareDeviceHistory {
+  over_time?: {
+    status?: CloudflareHistorySlots<string>;
+    mode?: CloudflareHistorySlots<string>;
+    connection_type?: CloudflareHistorySlots<string>;
+    tunnel_type?: CloudflareHistorySlots<string>;
+    wifi_strength_dbm?: CloudflareHistorySlots<number>;
+    rtt?: CloudflareHistorySlots<CloudflareDeviceRtt>;
+  } | null;
+}
+
+interface CloudflareSyntheticLatency {
+  avgMs?: number;
+  overTime?: { values?: { timestamp: string; avgMs?: number }[] };
+}
+
+export interface CloudflareSyntheticTests {
+  tests: {
+    id: string;
+    name: string;
+    kind: 'http' | 'traceroute';
+    host?: string;
+    interval?: string;
+    enabled?: boolean;
+    httpResults?: { resourceFetchTime?: CloudflareSyntheticLatency };
+    tracerouteResults?: { roundTripTime?: CloudflareSyntheticLatency };
+  }[];
 }
 
 export interface CloudflareDNSLog {
@@ -513,6 +572,7 @@ export interface CloudflareResponse<T> {
 }
 
 export interface CloudflareResponseResultInfo {
+  cursor?: string;
   page: number;
   per_page: number;
   total_pages: number;

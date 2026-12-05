@@ -17,6 +17,8 @@ import { TunnelsModule } from '../tunnels/tunnels.module';
 import { PoliciesModule } from '../policies/policies.module';
 import { ListsModule } from '../lists/lists.module';
 import { FirewallModule } from '../firewall/firewall.module';
+import { DevicesModule } from '../devices/devices.module';
+import type { DeviceDetail } from '../shared/types';
 import { CloudflareRequestError, CloudflareService } from '../cloudflare/cloudflare.service';
 import type { CloudflareAccessApplication, CloudflareAccessPolicy, CloudflareDNSRecord, CloudflareGatewayRule, CloudflareResponse, CloudflareTunnel, CloudflareTunnelConfig } from '../cloudflare/cloudflare.types';
 import { PrismaService } from '../prisma.service';
@@ -39,7 +41,7 @@ function requireResult<T>({ data }: { data: RequestResponse<T> }): T {
   return data.result;
 }
 
-@Module({ imports: [ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true }), ApiAccessModule, ApplicationsModule, DnsModule, UsersModule, TunnelsModule, PoliciesModule, ListsModule, FirewallModule] })
+@Module({ imports: [ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true }), ApiAccessModule, ApplicationsModule, DnsModule, UsersModule, TunnelsModule, PoliciesModule, ListsModule, FirewallModule, DevicesModule] })
 class AdminTestModule {}
 
 test('identity migration preserves legacy admin credentials and separates an imported membership', () => {
@@ -206,6 +208,21 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
     assert.deepEqual(requireResult(await request('GET', '/cloudflare/account', undefined, token)), { accountId: 'a'.repeat(32) });
     assert.equal((await request('GET', '/setup/smtp', undefined, token)).status, 200);
     assert.equal((await request('GET', '/users')).status, 401);
+  });
+
+  await t.test('device details require management access and validate the physical device identifier', async deviceTest => {
+    const id = '12345678-1234-7123-8123-123456789012';
+    const cloudflare = app.get(CloudflareService);
+    const physicalDevice = deviceTest.mock.method(cloudflare, 'getPhysicalDevice', async () => ({
+      success: true, result: { id, name: 'Example client', active_registrations: 0 }, errors: [], messages: [],
+    }));
+    for (const section of ['', '/telemetry', '/registrations', '/history', '/synthetic-tests']) {
+      assert.equal((await request('GET', `/devices/${id}${section}`)).status, 401);
+      assert.equal((await request('GET', `/devices/not-an-id${section}`, undefined, token)).status, 400);
+    }
+    assert.equal(physicalDevice.mock.callCount(), 0);
+    assert.equal(requireResult(await request<DeviceDetail>('GET', `/devices/${id}`, undefined, token)).name, 'Example client');
+    assert.equal(physicalDevice.mock.callCount(), 1);
   });
 
   await t.test('local applications save independently and retain optional Access links across imports', async (appTest) => {

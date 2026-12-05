@@ -6,6 +6,7 @@ This is the durable feature/change ledger requested for the memory bank. Dates r
 
 ### Fixed
 
+- Restore the active-registration filter and deduplicate Devices inventory cards by Cloudflare device ID (`DEV-02`).
 - Preserve traffic and identity conditions through Gateway rule creation and readback. Add advanced Wirefilter and validate incomplete visual conditions (`GW-02`).
 - Resolve saved Gateway rules with scalar IP matches, excluded port sets, nested logic, and array quantifiers in the visual breakdown. Preserve unfamiliar clauses and the original Cloudflare text (`GW-02`).
 - Resolve Virtual Network UUIDs to live Cloudflare names in saved Network and HTTP rules (`GW-02`).
@@ -38,6 +39,7 @@ This is the durable feature/change ledger requested for the memory bank. Dates r
 
 ### Added
 
+- Search Cloudflare physical devices and view their inventory, registration profiles, live WARP telemetry, and available diagnostics on a dedicated detail page (`DEV-02`).
 - Send email for new individual Cloudflare Access grants and offer SMTP testing, delivery history, and retries in Settings (`APP-13`).
 - Track and retry interrupted application rollbacks from Applications while preserving existing SQLite records and required Access protection (`APP-12`).
 - Preview and resume application cleanup for verified Cloudflare resources while preserving shared and externally managed resources (`APP-11`).

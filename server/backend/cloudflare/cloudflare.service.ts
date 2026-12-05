@@ -10,6 +10,7 @@ import { ApplicationExposureTypeEnum, FirewallAppType, ReusableList, ReusableLis
 import { findPublishedTunnelHostnames, findTunnelRoutes, projectApplications, reconcileApplications } from './application-import';
 import type { CloudflareAccessApplicationWrite, CloudflareAccessGroup, CloudflareHostnameRoute, CloudflareVirtualNetwork } from './cloudflare.types';
 import type { CreateReusableList, ReferencedResourceKind, ReusableListChange, ReusableListMetadata } from '../shared/types';
+import type { CloudflareDeviceHistory, CloudflareDeviceRegistration, CloudflareDeviceTelemetry, CloudflareSyntheticTests } from './cloudflare.types';
 
 const CONFIG_KEYS = {
   CF_ACCOUNT_ID: 'cf_account_id',
@@ -140,7 +141,7 @@ export class CloudflareService {
     if (legacyConfig.cf_api_token) await this.setConfigValue(CONFIG_KEYS.CF_API_TOKEN, legacyConfig.cf_api_token);
   }
 
-  private async apiRequest<T>(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, data?: unknown, params?: unknown, client?: Awaited<ReturnType<CloudflareService['getClient']>>): Promise<CloudflareResponse<T>> {
+  private async apiRequest<T>(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, data?: unknown, params?: unknown, client?: Awaited<ReturnType<CloudflareService['getClient']>>, acceptsUnwrappedResult = false): Promise<CloudflareResponse<T>> {
     const { headers } = client ?? await this.getClient();
     const url = `${this.BASE_URL}${path}`;
 
@@ -148,6 +149,11 @@ export class CloudflareService {
       const response: AxiosResponse<any> = await axios({ method, url, data, params, headers, timeout: client ? 15_000 : undefined });
 
       const cfData = response.data;
+      // The DEX live endpoint documents a bare result and can also send the v4 envelope.
+      if (acceptsUnwrappedResult && (cfData == null || response.status === 204 ||
+        (typeof cfData === 'object' && !Array.isArray(cfData) && !('success' in cfData) && !('result' in cfData) && !('errors' in cfData)))) {
+        return { result: (response.status === 204 ? null : cfData) as T, success: true, errors: [], messages: [] };
+      }
       return {
         result: cfData.result as T,
         success: cfData.success,
@@ -704,19 +710,50 @@ export class CloudflareService {
   //#endregion
 
   //#region Device API Requests
-  async getDevices(): Promise<CloudflareResponse<CloudflareDevice[]>> {
-    const { accountId } = await this.getClient();
-    try {
-      return await this.apiRequest<CloudflareDevice[]>('GET', `/accounts/${accountId}/devices`);
-    } catch (e: unknown) {
-      this.handleError('getDevices', e as Error);
-      return {
-        result: [],
-        success: false,
-        errors: [{ code: 500, message: (e as Error).message }],
-        messages: [(e as Error).message || 'An error occurred while fetching devices']
-      };
-    }
+  private async readDeviceData<T>(path: string, params?: object, acceptsUnwrappedResult = false) {
+    const client = await this.getClient();
+    return this.apiRequest<T>('GET', `/accounts/${client.accountId}${path}`, undefined, params, client, acceptsUnwrappedResult);
+  }
+
+  getDevices(query?: { search?: string; cursor?: string }) {
+    return this.readDeviceData<CloudflareDevice[]>('/devices/physical-devices', query && {
+      ...query,
+      per_page: 30,
+      sort_by: 'created_at',
+      sort_order: 'desc',
+      active_registrations: 'only',
+      include: 'last_seen_registration.policy'
+    });
+  }
+
+  getPhysicalDevice(id: string) {
+    return this.readDeviceData<CloudflareDevice>(`/devices/physical-devices/${encodeURIComponent(id)}`, {
+      include: 'last_seen_registration.policy'
+    });
+  }
+
+  getDeviceRegistrations(id: string, cursor?: string) {
+    return this.readDeviceData<CloudflareDeviceRegistration[]>('/devices/registrations', {
+      'device.id': id,
+      status: 'all',
+      include: 'policy',
+      sort_by: 'last_seen_at',
+      sort_order: 'desc',
+      per_page: 100,
+      cursor
+    });
+  }
+
+  getDeviceTelemetry(id: string) {
+    return this.readDeviceData<CloudflareDeviceTelemetry | null>(`/dex/devices/${encodeURIComponent(id)}/fleet-status/live`, { since_minutes: 60 }, true);
+  }
+
+  getDeviceHistory(id: string, from: string, to: string) {
+    return this.readDeviceData<CloudflareDeviceHistory | null>(`/dex/devices/${encodeURIComponent(id)}/fleet-status/over-time`, { from, to, interval: 'hour' });
+  }
+
+  getDeviceSyntheticTests(id: string, page: number) {
+    return this.readDeviceData<CloudflareSyntheticTests>('/dex/tests/overview', { deviceId: id, page, per_page: 25 });
   }
 
   async getDevicePostureRules(): Promise<CloudflareResponse<CloudflareDevicePostureRule[]>> {

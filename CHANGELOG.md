@@ -6,6 +6,7 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Added
 
+- Search and page through Cloudflare devices and open a detail screen with hardware, tags, profiles, and registrations. View the latest WARP status, connection history, and synthetic test results when Cloudflare provides them.
 - Create DNS, Network, and HTTP Gateway rules with both traffic and identity expressions. The wizard supports visual conditions and advanced Wirefilter. Rule details show the saved Cloudflare expressions.
 - Show scalar and array conditions, nested logic, and port exclusions in the visual breakdown of saved Gateway rules. Preserve the full Cloudflare expression and display unrecognized clauses inline.
 - Show Cloudflare virtual network names in saved Network and HTTP Gateway rules, with the UUID available for reference.
@@ -36,6 +37,7 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Fixed
 
+- Keep inactive and repeated Cloudflare device records out of the Devices inventory. Show each device ID so records with the same name can be distinguished.
 - Show Cloudflare health for each linked tunnel separately from origin health. Tunnel application counts use saved CloudGate application links.
 - Show save, import, and other action results as dismissible toasts that stay visible while scrolling and across navigation.
 - Use the current SMTP form values for test emails without saving them. Outgoing email uses the saved Instance Name as the sender display name.
