@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { getListTypeForField, getSelectors, stringifyWirefilter } from './wirefilter.util';
+import { getListTypeForField, getSelectors, loadWirefilterBlocks, stringifyWirefilter } from './wirefilter.util';
 import { parseWirefilter, type ParsedCondition, type WirefilterExpression } from './wirefilter-syntax';
 
 function conditions(node: WirefilterExpression | null): ParsedCondition[] {
@@ -58,6 +58,22 @@ test('rejects incomplete, incompatible and malformed visual rows', () => {
   assert.throws(() => stringifyWirefilter([{ conditions: [{ field: 'net.dst.port', operator: 'in', value: '8080..80' }] }]), /port or range/);
   assert.throws(() => stringifyWirefilter([{ conditions: [{ field: 'identity.email', operator: 'not in list', value: 'team or everyone' }] }]), /reusable list/);
   assert.equal(stringifyWirefilter([]), '');
+});
+
+test('loads saved editable visual expressions only when the form preserves their tokens', () => {
+  const network = getSelectors('NETWORK', 'traffic');
+  const ports = 'any(net.dst.ip[*] in {192.0.2.0/24 2001:db8::/32}) and not(net.dst.port in {443 8000..8080})';
+  const loaded = loadWirefilterBlocks(ports, network);
+  assert.ok(loaded);
+  assert.equal(stringifyWirefilter(loaded), `(${ports})`);
+  const identity = getSelectors('HTTP', 'identity');
+  assert.deepEqual(loadWirefilterBlocks('any(identity.groups[*].name in {"Site Operations" "Ops, Europe"})', identity), [
+    { conditions: [{ field: 'identity.groups.name', operator: 'in', value: ['Site Operations', 'Ops, Europe'] }] },
+  ]);
+  assert.equal(loadWirefilterBlocks('net.dst.ip == 192.0.2.1', network), undefined);
+  assert.equal(loadWirefilterBlocks('net.dst.port == "443"', network), undefined);
+  assert.equal(loadWirefilterBlocks('not(net.dst.port == 443)', network), undefined);
+  assert.equal(loadWirefilterBlocks('net.dst.port == 443 xor net.dst.port == 80', network), undefined);
 });
 
 test('offers the identity selectors on each Gateway layer', () => {

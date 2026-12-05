@@ -655,6 +655,8 @@ export interface CloudflareGatewayRule {
   traffic: string;
   identity?: string;
   device_posture?: string;
+  schedule?: Record<string, string>;
+  expiration?: { expires_at: string; duration?: number; expired?: boolean };
   rule_settings?: {
     dns_resolvers?: string[];
     check_subdomains?: boolean;

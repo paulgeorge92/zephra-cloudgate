@@ -63,6 +63,22 @@ function lex(expression: string) {
   return tokens;
 }
 
+export function sameWirefilterTokens(left: string, right: string) {
+  function tokensWithoutOuterGroup(expression: string) {
+    const tokens = lex(expression);
+    let start = 0;
+    let end = tokens.length;
+    while (tokens[start]?.text === '(' && tokens[start].closesAt === end - 1) {
+      start++;
+      end--;
+    }
+    return tokens.slice(start, end).map(token => token.text);
+  }
+  const a = tokensWithoutOuterGroup(left);
+  const b = tokensWithoutOuterGroup(right);
+  return a.length === b.length && a.every((token, i) => token === b[i]);
+}
+
 /** Read saved expressions for display. Cloudflare remains responsible for validating its field schema. */
 export function parseWirefilter(expression: string): WirefilterExpression | null {
   if (!expression.trim()) return null;

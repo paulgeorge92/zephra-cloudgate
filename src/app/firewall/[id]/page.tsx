@@ -10,6 +10,7 @@ import { FIELD_LABELS, getActionConfig, OPERATORS } from '@/lib/wirefilter.util'
 import { parseWirefilter, type ParsedCondition, type WirefilterExpression } from '@/lib/wirefilter-syntax';
 import { ChevronLeft, Shield, Activity, Globe, Clock, Info, Code, CheckCircle2, XCircle, AlertTriangle, Settings2, ListFilter, Users, ExternalLink, MessageSquare, Lock, ArrowRight } from 'lucide-react';
 import Link from 'next/link';
+import { GatewayRuleActions } from '@/components/firewall/GatewayRuleActions';
 
 const TYPE_COLORS: Record<string, string> = {
   NETWORK: 'text-orange-400 bg-orange-500/10 border-orange-500/30',
@@ -106,6 +107,7 @@ export default function FirewallDetailPage({ params }: { params: Promise<{ id: s
 
   const parsedTraffic = useMemo(() => parseWirefilter(policy?.traffic || ''), [policy?.traffic]);
   const parsedIdentity = useMemo(() => parseWirefilter(policy?.identity || ''), [policy?.identity]);
+  const parsedPosture = useMemo(() => parseWirefilter(policy?.device_posture || ''), [policy?.device_posture]);
   const needsVirtualNetworks = usesVirtualNetworks(parsedTraffic) || usesVirtualNetworks(parsedIdentity);
   useEffect(() => {
     if (!needsVirtualNetworks) return;
@@ -245,7 +247,7 @@ export default function FirewallDetailPage({ params }: { params: Promise<{ id: s
           Back to Policies
         </button>
 
-        <div className="flex justify-between items-end pb-8 border-b border-white/5">
+        <div className="flex flex-wrap items-end justify-between gap-4 border-b border-white/5 pb-8">
           <div className="flex items-center gap-6">
             <div className="w-16 h-16 rounded-[2rem] flex items-center justify-center bg-gradient-to-br from-white/10 to-transparent border border-white/10 shadow-xl relative group overflow-hidden">
               <div className="absolute inset-0 bg-gradient-to-tr from-[#f38020]/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500" />
@@ -276,6 +278,7 @@ export default function FirewallDetailPage({ params }: { params: Promise<{ id: s
               <p className="text-slate-400 text-lg font-medium">{policy.description || 'Secure Gateway Policy configuration for your organization.'}</p>
             </div>
           </div>
+          <GatewayRuleActions rule={policy} onUpdated={updated => setRecord({ id, policy: updated })} />
         </div>
       </div>
 
@@ -319,11 +322,20 @@ export default function FirewallDetailPage({ params }: { params: Promise<{ id: s
                     : <ConditionTree expression={parsedIdentity} renderValue={resolveValue} />}
                 </div>
               )}
+              {parsedPosture && (
+                <div className="glass-panel p-6 border-blue-500/10">
+                  <h4 className="mb-4 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
+                    <Shield className="size-4 text-blue-400" /> Device posture
+                  </h4>
+                  {parsedPosture.kind === 'raw' ? <RawWirefilter label="Saved device posture Wirefilter expression" expression={policy.device_posture ?? ''} />
+                    : <ConditionTree expression={parsedPosture} renderValue={resolveValue} />}
+                </div>
+              )}
             </div>
           </section>
 
           {/* Raw Code Block */}
-          {(showRawTraffic || showRawIdentity) && <section className="animate-in fade-in duration-1000 delay-300">
+          {(showRawTraffic || showRawIdentity || (parsedPosture && parsedPosture.kind !== 'raw')) && <section className="animate-in fade-in duration-1000 delay-300">
             <div className="flex items-center gap-3 mb-6">
               <div className="w-8 h-8 rounded-lg bg-white/5 flex items-center justify-center border border-white/10">
                 <Code className="w-4 h-4 text-slate-400" />
@@ -333,6 +345,7 @@ export default function FirewallDetailPage({ params }: { params: Promise<{ id: s
             <div className="space-y-3">
               {showRawTraffic && <RawWirefilter label="Saved traffic Wirefilter expression" expression={policy.traffic} />}
               {showRawIdentity && <RawWirefilter label="Saved identity Wirefilter expression" expression={policy.identity!} />}
+              {parsedPosture && parsedPosture.kind !== 'raw' && <RawWirefilter label="Saved device posture Wirefilter expression" expression={policy.device_posture ?? ''} />}
             </div>
           </section>}
         </div>
@@ -348,6 +361,15 @@ export default function FirewallDetailPage({ params }: { params: Promise<{ id: s
             </div>
 
             <div className="glass-panel p-8 border-emerald-500/10 space-y-8">
+              <div className="space-y-2 text-sm text-slate-300">
+                <p><strong className="text-white">Precedence</strong> {policy.precedence}</p>
+                {policy.expiration?.expires_at && <p><strong className="text-white">Expires</strong> {new Date(policy.expiration.expires_at).toLocaleString()}</p>}
+                {policy.schedule && <details><summary className="cursor-pointer font-semibold text-white">DNS schedule</summary>
+                  <dl className="mt-2 space-y-1">{Object.entries(policy.schedule).map(([day, hours]) => <div className="flex gap-2" key={day}>
+                    <dt className="capitalize text-slate-400">{day.replaceAll('_', ' ')}</dt><dd>{hours}</dd>
+                  </div>)}</dl>
+                </details>}
+              </div>
               {/* Action Selection Mock */}
               <div className="space-y-4">
                 <label className="text-[10px] font-black text-slate-500 uppercase tracking-[0.2em]">Enforced Logic</label>

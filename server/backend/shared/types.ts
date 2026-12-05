@@ -451,12 +451,38 @@ export interface FirewallPolicy {
   identity?: string;
   rule_settings?: FirewallRuleSettings;
   filters?: string[];
+  device_posture?: string;
+  schedule?: Record<string, string>;
+  expiration?: { expires_at: string; duration?: number; expired?: boolean };
+  revision?: string;
   created_at?: string;
   updated_at?: string;
 }
 
 export type CreateFirewallPolicyData = Pick<FirewallPolicy, 'name' | 'type' | 'action'> &
   Partial<Pick<FirewallPolicy, 'description' | 'precedence' | 'enabled' | 'traffic' | 'identity' | 'rule_settings'>>;
+
+export interface FirewallPolicyChanges extends Partial<Pick<FirewallPolicy, 'name' | 'description' | 'action' | 'enabled' | 'traffic' | 'identity'>> {
+  blockPage?: { enabled: boolean; url?: string };
+  notificationsEnabled?: boolean;
+}
+
+export interface ChangeFirewallPolicy {
+  revision: string;
+  changes: FirewallPolicyChanges;
+}
+
+export interface MoveFirewallPolicy {
+  id: string;
+  anchorId: string;
+  position: 'before' | 'after';
+}
+
+export interface FirewallPolicyOrderPreview {
+  confirmation: string;
+  order: { id: string; name: string; precedence: number }[];
+  changes: { id: string; name: string; from: number; to: number }[];
+}
 
 export interface FirewallRuleSettings {
   dns_resolvers?: string[];

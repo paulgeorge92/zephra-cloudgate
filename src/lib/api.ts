@@ -5,7 +5,7 @@ import type { AccessPolicy, AccessPolicyDefinition, AccessSelectorOption, Applic
 import type { ApplicationIdentityProvider, ApplicationLoginMethods } from '@shared/types';
 import type { ApplicationDnsChange, ApplicationDnsLookup, CreateApplicationDns, DeleteApplicationDns, UpdateApplicationDns } from '@shared/types';
 import type { ConfirmResourceDeletion, ReferencedResourceKind, ResourceDeletionPreview } from '@shared/types';
-import type { CreateFirewallPolicyData, FirewallVirtualNetwork } from '@shared/types';
+import type { ChangeFirewallPolicy, CreateFirewallPolicyData, FirewallPolicyOrderPreview, FirewallVirtualNetwork, MoveFirewallPolicy } from '@shared/types';
 import type { ConfirmTunnelHostnameChange, TunnelHostnameChange, TunnelHostnamePreview } from '@shared/types';
 import { User, Application, DashboardSummary, SystemStats, WeatherStats, Tunnel, TunnelDetail, Device, FirewallPolicy, SetupStatus, ServerProfile, SetupAdminData, CloudflareConfigData, SmtpConfigData, CreateApplicationData, CreateUserData, UpdateUserData, IngressRule, AuthResponse, RequestResponse, AccessApp, DevicePostureRule, FirewallContentCategory, ReusableList, DiskStats, SetupVerificationResult, R2Object, R2Bucket, R2BucketURL } from '@shared/types';
 import type { CloudflareAccessApplication, CloudflareResponse } from '@cloudflare';
@@ -161,6 +161,14 @@ export const setDeviceProfile = (deviceId: string, profileId: string) => api.pos
 export const getFirewallPolicies = () => api.get<RequestResponse<FirewallPolicy[]>>('/api/v1/firewall/policies');
 export const getFirewallPolicy = (id: string) => api.get<RequestResponse<FirewallPolicy>>(`/api/v1/firewall/policies/${encodeURIComponent(id)}`);
 export const createFirewallPolicy = (data: CreateFirewallPolicyData) => api.post<RequestResponse<FirewallPolicy>>('/api/v1/firewall/policies', data);
+export const updateFirewallPolicy = (id: string, data: ChangeFirewallPolicy) =>
+  api.patch<RequestResponse<FirewallPolicy>>(`/api/v1/firewall/policies/${encodeURIComponent(id)}`, data);
+export const cloneFirewallPolicy = (id: string, data: ChangeFirewallPolicy) =>
+  api.post<RequestResponse<FirewallPolicy>>(`/api/v1/firewall/policies/${encodeURIComponent(id)}/clone`, data);
+export const previewFirewallMove = (move: MoveFirewallPolicy) =>
+  api.post<RequestResponse<FirewallPolicyOrderPreview>>('/api/v1/firewall/policies/reorder/preview', move);
+export const moveFirewallPolicy = (move: MoveFirewallPolicy, confirmation: string) =>
+  api.post<RequestResponse<FirewallPolicy[]>>('/api/v1/firewall/policies/reorder', { move, confirmation });
 export const deleteFirewallPolicy = (id: string) => api.delete<RequestResponse<null>>(`/api/v1/firewall/policies/${id}`);
 export const getFirewallCategories = () => api.get<RequestResponse<FirewallContentCategory[]>>('/api/v1/firewall/policies/categories');
 export const getFirewallAppTypes = () => api.get<RequestResponse<any>>('/api/v1/firewall/policies/app_types');

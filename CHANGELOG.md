@@ -9,6 +9,7 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 - Create DNS, Network, and HTTP Gateway rules with both traffic and identity expressions. The wizard supports visual conditions and advanced Wirefilter. Rule details show the saved Cloudflare expressions.
 - Show scalar and array conditions, nested logic, and port exclusions in the visual breakdown of saved Gateway rules. Preserve the full Cloudflare expression and display unrecognized clauses inline.
 - Show Cloudflare virtual network names in saved Network and HTTP Gateway rules, with the UUID available for reference.
+- Edit, review, enable, disable, clone, and reorder DNS, Network, and HTTP Gateway rules. Clones start disabled and order changes show a preview before Cloudflare updates.
 - Preview linked Access applications, policies, groups, Gateway rules, and device posture checks before deleting a reusable Access policy or Zero Trust list. CloudGate blocks deletion while references remain or when it cannot complete the check.
 - Configure Cloudflare login methods, identity-provider claims and groups, device posture, service tokens, and other Access selectors in reusable and app-only policies. Policy details resolve available Cloudflare names.
 - Show live DNS ownership, tunnel targets, and shared app associations in Application Details.

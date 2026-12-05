@@ -1,4 +1,5 @@
 import firewallConfig from './firewall-config.json';
+import { parseWirefilter, sameWirefilterTokens, type WirefilterExpression } from './wirefilter-syntax';
 
 export interface FirewallField {
   ui_string: string;
@@ -170,6 +171,39 @@ export function stringifyWirefilter(blocks: WirefilterBlock[]): string {
     }).join(' and ');
     return block.conditions.length > 1 ? '(' + group + ')' : group;
   }).join(' or ');
+}
+
+export function loadWirefilterBlocks(expression: string, fields: FirewallField[]): WirefilterBlock[] | undefined {
+  const parsed = parseWirefilter(expression);
+  if (!parsed) return [];
+  function readCondition(node: WirefilterExpression): WirefilterCondition | undefined {
+    const negated = node.kind === 'modifier' && node.operator === 'not';
+    const term = negated ? node.clause : node;
+    const mapped = term.kind === 'modifier' && term.operator === 'any';
+    const match = mapped ? term.clause : term;
+    if (match.kind !== 'condition') return;
+    const field = fields.find(field => mapped === field.splat && match.field === (mapped ? arrayField(field) : field.wf_string));
+    if (!field) return;
+    const operator = PRESENCE_FIELDS.has(field.wf_string) ? '==' : negated ? 'not ' + match.operator : match.operator;
+    if (!getOperatorsForField(field.wf_string).some(item => item.ui_string === operator)) return;
+    return { field: field.wf_string, operator, value: match.values ?? match.value };
+  }
+
+  const groups = parsed.kind === 'group' && parsed.operator === 'or' ? parsed.clauses : [parsed];
+  const blocks: WirefilterBlock[] = [];
+  for (const group of groups) {
+    const nodes = group.kind === 'group' && group.operator === 'and' ? group.clauses : [group];
+    const conditions: WirefilterCondition[] = [];
+    for (const node of nodes) {
+      const condition = readCondition(node);
+      if (!condition) return;
+      conditions.push(condition);
+    }
+    blocks.push({ conditions });
+  }
+  // Identical tokens guarantee that typed operands, array scope and grouping survive a visual round trip.
+  try { return sameWirefilterTokens(expression, stringifyWirefilter(blocks)) ? blocks : undefined; }
+  catch { return undefined; }
 }
 
 

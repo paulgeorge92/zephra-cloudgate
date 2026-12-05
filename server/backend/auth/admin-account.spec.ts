@@ -22,7 +22,7 @@ import type { CloudflareAccessApplication, CloudflareAccessPolicy, CloudflareDNS
 import { PrismaService } from '../prisma.service';
 import { HttpExceptionFilter } from '../shared/filters/http-exception.filter';
 import { ApplicationExposureTypeEnum, type Application, type ApplicationAccessOption, type ApplicationPolicyOption, type AuthResponse, type RequestResponse, type SetupStatus, type UpdateAdminProfileResult, type User } from '../shared/types';
-import type { AccessGrantEmailHistory, ApplicationDnsLookup, ApplicationRecovery, FirewallPolicy, FirewallVirtualNetwork, ReferencedResourceKind, ResourceDeletionPreview, TunnelHostnamePreview } from '../shared/types';
+import type { AccessGrantEmailHistory, ApplicationDnsLookup, ApplicationRecovery, FirewallPolicy, FirewallPolicyOrderPreview, FirewallVirtualNetwork, ReferencedResourceKind, ResourceDeletionPreview, TunnelHostnamePreview } from '../shared/types';
 import { AccessGrantMailService } from '../mail/access-grant-mail.service';
 import { SmtpDeliveryError, SmtpService } from '../mail/smtp.service';
 
@@ -662,6 +662,106 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
     const incomplete = await request('POST', basePath, { name: 'Missing identity readback', type: 'DNS', action: 'BLOCK', identity }, token);
     assert.equal(incomplete.status, 502);
     assert.match(incomplete.data.message!, /did not return all submitted conditions/);
+  });
+
+  await t.test('edits, disables and clones a Gateway rule while preserving Cloudflare configuration', async ruleTest => {
+    const cloudflare = app.get(CloudflareService);
+    const path = '/firewall/policies/dns-original';
+    const reply = <T,>(result: T): CloudflareResponse<T> => ({ success: true, result, errors: [], messages: [] });
+    const initial: CloudflareGatewayRule = {
+      id: 'dns-original', name: 'DNS original', filters: ['dns'], enabled: true, action: 'block', precedence: 1000,
+      traffic: '  dns.fqdn == "example.test"  ', identity: 'identity.email in $staff',
+      device_posture: 'any(device_posture.checks.passed[*] in {"managed"})',
+      schedule: { mon: '08:00-12:00', time_zone: 'UTC' }, expiration: { expires_at: '2099-04-01T00:00:00Z', duration: 10, expired: false },
+      rule_settings: { block_page_enabled: true, block_page: { target_uri: 'https://old.test', include_context: true },
+        notification_settings: { enabled: true, msg: 'Keep this message' }, override_host: 'keep.example.test' },
+    };
+    let live = structuredClone(initial);
+    ruleTest.mock.method(cloudflare, 'getGatewayRule', async () => reply(structuredClone(live)));
+    const update = ruleTest.mock.method(cloudflare, 'updateGatewayRule', async (_id: string, body: Partial<CloudflareGatewayRule>) => {
+      live = { id: 'dns-original', ...body, updated_at: String(update.mock.callCount() + 1) } as CloudflareGatewayRule;
+      return reply(structuredClone(live));
+    });
+    const create = ruleTest.mock.method(cloudflare, 'createGatewayRule', async (body: Partial<CloudflareGatewayRule>) =>
+      reply({ ...body, id: 'dns-copy', precedence: 1100 } as CloudflareGatewayRule));
+    const loaded = requireResult(await request<FirewallPolicy>('GET', path, undefined, token));
+    assert.equal((await request('PATCH', path, { revision: loaded.revision, changes: {} })).status, 401);
+    assert.equal((await request('POST', `${path}/clone`, { revision: loaded.revision, changes: {} })).status, 401);
+    assert.equal((await request('PATCH', path, { revision: loaded.revision, changes: { traffic: '' } }, token)).status, 400);
+    assert.equal((await request('PATCH', path, { revision: loaded.revision, changes: { filters: ['l4'] } }, token)).status, 400);
+    const edited = requireResult(await request<FirewallPolicy>('PATCH', path, { revision: loaded.revision,
+      changes: { description: 'updated', blockPage: { enabled: true, url: 'https://new.test' }, notificationsEnabled: false },
+    }, token));
+    assert.equal(edited.description, 'updated');
+    const payload = update.mock.calls[0].arguments[1];
+    assert.equal(payload.traffic, initial.traffic);
+    assert.equal(payload.identity, initial.identity);
+    assert.equal(payload.device_posture, initial.device_posture);
+    assert.deepEqual(payload.schedule, initial.schedule);
+    assert.deepEqual(payload.expiration, initial.expiration);
+    assert.deepEqual(payload.rule_settings, { ...initial.rule_settings,
+      block_page: { target_uri: 'https://new.test', include_context: true }, notification_settings: { enabled: false, msg: 'Keep this message' } });
+    assert.equal(payload.id, undefined);
+
+    assert.equal((await request('PATCH', path, { revision: loaded.revision, changes: { enabled: false } }, token)).status, 409);
+    assert.equal(update.mock.callCount(), 1);
+    const disabled = requireResult(await request<FirewallPolicy>('PATCH', path, { revision: edited.revision, changes: { enabled: false } }, token));
+    assert.equal(disabled.enabled, false);
+    const enabled = requireResult(await request<FirewallPolicy>('PATCH', path, { revision: disabled.revision, changes: { enabled: true } }, token));
+    assert.equal(enabled.enabled, true);
+    const cloned = requireResult(await request<FirewallPolicy>('POST', `${path}/clone`, {
+      revision: enabled.revision, changes: { name: 'DNS copy', enabled: true },
+    }, token));
+    assert.equal(cloned.id, 'dns-copy');
+    assert.equal(cloned.enabled, false);
+    assert.equal(cloned.precedence, 1100);
+    assert.equal(live.enabled, true);
+    assert.equal(create.mock.calls[0].arguments[0].precedence, undefined);
+    assert.equal(create.mock.calls[0].arguments[0].traffic, initial.traffic);
+    assert.deepEqual(create.mock.calls[0].arguments[0].schedule, initial.schedule);
+  });
+
+  await t.test('previews and verifies Gateway order, rejects stale moves, and preserves unrelated relative order if a write fails', async orderTest => {
+    const cloudflare = app.get(CloudflareService);
+    const path = '/firewall/policies/reorder';
+    const reply = <T,>(result: T): CloudflareResponse<T> => ({ success: true, result, errors: [], messages: [] });
+    const rules = new Map<string, CloudflareGatewayRule>();
+    for (const [id, filter, precedence] of [['one', 'l4', 1], ['two', 'l4', 2], ['other', 'http', 3], ['three', 'l4', 10]] as const) {
+      rules.set(id, { id, name: id, filters: [filter], precedence, enabled: true, action: 'block', traffic: 'net.dst.port == 443' });
+    }
+    orderTest.mock.method(cloudflare, 'getGatewayRule', async (id: string) => reply(structuredClone(rules.get(id))));
+    orderTest.mock.method(cloudflare, 'getGatewayRules', async () => reply(structuredClone([...rules.values()])));
+    let reject: string | undefined;
+    const update = orderTest.mock.method(cloudflare, 'updateGatewayRule', async (id: string, body: Partial<CloudflareGatewayRule>) => {
+      if (id === reject) throw new CloudflareRequestError('Provider rejected rule', 422, 'Cloudflare rejected the rule.');
+      assert.ok(![...rules.values()].some(rule => rule.id !== id && rule.precedence === body.precedence));
+      const saved = { ...rules.get(id)!, ...body, updated_at: String(update.mock.callCount() + 1) };
+      rules.set(id, saved);
+      return reply(structuredClone(saved));
+    });
+    const move = { id: 'three', anchorId: 'two', position: 'before' };
+    const previewMove = async () => requireResult(await request<FirewallPolicyOrderPreview>('POST', `${path}/preview`, move, token));
+    assert.equal((await request('POST', `${path}/preview`, move)).status, 401);
+    assert.equal((await request('POST', path, { move })).status, 401);
+    assert.equal((await request('POST', `${path}/preview`, { ...move, anchorId: 'other' }, token)).status, 409);
+    const preview = await previewMove();
+    assert.deepEqual(preview.order.map(({ id, precedence }) => [id, precedence]), [['one', 1], ['three', 2], ['two', 3]]);
+    assert.deepEqual(preview.changes.map(({ id, from, to }) => [id, from, to]), [['other', 3, 4], ['two', 2, 3], ['three', 10, 2]]);
+    rules.get('one')!.description = 'Changed externally';
+    assert.equal((await request('POST', path, { move, confirmation: preview.confirmation }, token)).status, 409);
+    assert.equal(update.mock.callCount(), 0);
+    const confirmed = await previewMove();
+    reject = 'two';
+    const failed = await request('POST', path, { move, confirmation: confirmed.confirmation }, token);
+    assert.equal(failed.status, 409);
+    assert.match(failed.data.message!, /Review the current Cloudflare order/);
+    assert.deepEqual([...rules.values()].map(rule => rule.precedence), [1, 2, 4, 10]);
+    assert.equal((await request('POST', path, { move, confirmation: confirmed.confirmation }, token)).status, 409);
+    reject = undefined;
+    const retry = await previewMove();
+    const saved = requireResult(await request<FirewallPolicy[]>('POST', path, { move, confirmation: retry.confirmation }, token));
+    assert.deepEqual(saved.filter(rule => rule.type === 'NETWORK').sort((a, b) => a.precedence - b.precedence).map(rule => rule.id), ['one', 'three', 'two']);
+    assert.equal(rules.get('other')?.precedence, 4);
   });
 
   await t.test('virtual network name metadata requires authentication and omits removed or unnamed networks', async networkTest => {

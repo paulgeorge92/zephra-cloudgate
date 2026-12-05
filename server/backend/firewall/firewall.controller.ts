@@ -1,6 +1,7 @@
-import { Controller, Get, Post, Delete, Body, Param } from '@nestjs/common';
+import { Controller, Get, Patch, Post, Delete, Body, Param } from '@nestjs/common';
 import { FirewallService } from './firewall.service';
 import { CreateFirewallPolicyData, FirewallPolicy, RequestResponse, FirewallContentCategory, FirewallAppType, FirewallVirtualNetwork } from '../shared/types';
+import type { ChangeFirewallPolicy, MoveFirewallPolicy } from '../shared/types';
 
 @Controller('firewall/policies')
 export class FirewallController {
@@ -44,6 +45,26 @@ export class FirewallController {
   @Post()
   async createPolicy(@Body() data: CreateFirewallPolicyData): Promise<RequestResponse<FirewallPolicy>> {
     return this.firewallService.createFirewallPolicy(data);
+  }
+
+  @Patch(':id')
+  async updatePolicy(@Param('id') id: string, @Body() data: ChangeFirewallPolicy) {
+    return this.firewallService.updateFirewallPolicy(id, data);
+  }
+
+  @Post(':id/clone')
+  async clonePolicy(@Param('id') id: string, @Body() data: ChangeFirewallPolicy) {
+    return this.firewallService.cloneFirewallPolicy(id, data);
+  }
+
+  @Post('reorder/preview')
+  async previewMove(@Body() move: MoveFirewallPolicy) {
+    return this.firewallService.previewFirewallMove(move);
+  }
+
+  @Post('reorder')
+  async movePolicy(@Body() data: { move: MoveFirewallPolicy; confirmation: string }) {
+    return this.firewallService.moveFirewallPolicy(data?.move, data?.confirmation);
   }
 
   @Delete(':id')

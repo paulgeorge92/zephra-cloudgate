@@ -337,3 +337,9 @@ This is an append-only operational record for meaningful repository work. It com
 
 - Added an authenticated virtual network lookup to the GW-02 detail view. It reads the configured Cloudflare account and resolves `net.vnet_id` and `http.conn.vnet_id` conditions to current names. The saved UUID remains in the original expression and appears in the visual breakdown if the network is missing or the lookup fails.
 - The production build, lint for changed files, nine Wirefilter tests, and 129 backend and launcher tests passed. Chromium verified both selectors, grouped conditions, mixed known and missing IDs, and lookup failures using mocked Cloudflare data. Repository-wide lint reports six existing errors.
+
+## 2026-12-05 — Manage existing Gateway rules
+
+- Committed GW-02 as `44fb9db` before GW-04. The Gateway list and details now offer Edit, Clone, and Enable or Disable. Edit and Clone reuse the Gateway builder, with a visual round-trip check for saved expressions and an advanced editor for other expressions. Saving requires review. The server checks the live rule revision and preserves Cloudflare settings outside the submitted changes. Clones start disabled at Cloudflare-assigned precedence.
+- Added a move preview and confirmation for rules within the same Gateway layer. The server checks the account-wide precedence inventory, adjusts adjacent values when needed, verifies the provider result, and rejects a changed preview. The list refreshes after an interrupted or conflicting move.
+- The production build, lint for changed code, 10 Wirefilter tests, and 131 backend and launcher tests passed. Chromium verified editing, review, enable and disable, cloning, moving, and stale-order refresh with mocked Cloudflare responses. Repository-wide lint reports six existing errors.

@@ -777,13 +777,13 @@ export class CloudflareService {
   //#region Firewall Rules API Requests
 
   async getGatewayRules(): Promise<CloudflareResponse<CloudflareGatewayRule[]>> {
-    const { accountId } = await this.getClient();
-    return this.apiRequest<CloudflareGatewayRule[]>('GET', `/accounts/${accountId}/gateway/rules`);
+    const client = await this.getClient();
+    return this.apiRequest<CloudflareGatewayRule[]>('GET', `/accounts/${client.accountId}/gateway/rules`, undefined, undefined, client);
   }
 
   async getGatewayRule(ruleId: string): Promise<CloudflareResponse<CloudflareGatewayRule>> {
-    const { accountId } = await this.getClient();
-    return this.apiRequest<CloudflareGatewayRule>('GET', `/accounts/${accountId}/gateway/rules/${ruleId}`);
+    const client = await this.getClient();
+    return this.apiRequest<CloudflareGatewayRule>('GET', `/accounts/${client.accountId}/gateway/rules/${encodeURIComponent(ruleId)}`, undefined, undefined, client);
   }
 
   async createGatewayRule(payload: Partial<CloudflareGatewayRule>): Promise<CloudflareResponse<CloudflareGatewayRule>> {
@@ -797,13 +797,18 @@ export class CloudflareService {
   }
 
   async updateGatewayRule(ruleId: string, payload: Partial<CloudflareGatewayRule>): Promise<CloudflareResponse<CloudflareGatewayRule>> {
-    const { accountId } = await this.getClient();
-    return this.apiRequest<CloudflareGatewayRule>('PUT', `/accounts/${accountId}/gateway/rules/${ruleId}`, payload);
+    const client = await this.getClient();
+    const response = await this.apiRequest<CloudflareGatewayRule>('PUT', `/accounts/${client.accountId}/gateway/rules/${encodeURIComponent(ruleId)}`, payload, undefined, client);
+    if (!response.success) {
+      const detail = this.providerErrorDetail(response, [client.headers['X-Auth-Key'], client.email]);
+      throw new CloudflareRequestError('Cloudflare rejected the Gateway rule update.', undefined, detail);
+    }
+    return response;
   }
 
   async deleteGatewayRule(ruleId: string): Promise<CloudflareResponse<{ id: string }>> {
     const { accountId } = await this.getClient();
-    return this.apiRequest('DELETE', `/accounts/${accountId}/gateway/rules/${ruleId}`);
+    return this.apiRequest('DELETE', `/accounts/${accountId}/gateway/rules/${encodeURIComponent(ruleId)}`);
   }
 
   async getContentCategories(): Promise<CloudflareResponse<CloudflareContentCategory[]>> {
