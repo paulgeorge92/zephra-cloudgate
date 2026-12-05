@@ -5,7 +5,9 @@ import { requireActionSuccess, toast } from '@/lib/toast';
 import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import AppLayout from '@/components/layout/AppLayout';
-import { getGatewayList, updateGatewayList, updateGatewayListDetails } from '@/lib/api';
+import { getGatewayList, previewGatewayListChange, updateGatewayList, updateGatewayListDetails } from '@/lib/api';
+import { checkReusableListEntry, reusableListEntryKey } from '@shared/reusable-list-entry';
+import type { ReusableList, ReusableListChange, ReusableListChangePreview } from '@shared/types';
 import {
   Database,
   ChevronLeft,
@@ -17,7 +19,6 @@ import {
   Search,
   X,
   Check,
-  Save,
   Info,
   Mail,
   Globe,
@@ -27,14 +28,15 @@ import {
 } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
 import ResourceDeletionModal from '@/components/cloudflare/ResourceDeletionModal';
+import ReusableListChangeModal from '@/components/cloudflare/ReusableListChangeModal';
 import ManageInCloudflare, { useCloudflareAccountId } from '@/components/cloudflare/ManageInCloudflare';
 
 export default function ListDetailPage() {
-  const { id } = useParams();
+  const { id } = useParams<{ id: string }>();
   const accountId = useCloudflareAccountId();
   const router = useRouter();
 
-  const [list, setList] = useState<any>(null);
+  const [list, setList] = useState<ReusableList | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -50,18 +52,18 @@ export default function ListDetailPage() {
   const [newItemValue, setNewItemValue] = useState('');
   const [newItemDesc, setNewItemDesc] = useState('');
   const [isAddingItem, setIsAddingItem] = useState(false);
+  const [entryError, setEntryError] = useState('');
+  const [reviewChange, setReviewChange] = useState<{ change: ReusableListChange; preview?: ReusableListChangePreview }>();
 
   // Deletion state
-  const [deletingItemId, setDeletingItemId] = useState<string | null>(null);
-  const [isDeletingItem, setIsDeletingItem] = useState(false);
   const [showDeleteListModal, setShowDeleteListModal] = useState(false);
 
   const fetchData = async () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await getGatewayList(id as string);
-      if (res.data?.success === false) {
+      const res = await getGatewayList(id);
+      if (!res.data.success || res.data.result?.id !== id) {
         throw new Error(res.data.message || 'Failed to fetch list details');
       }
       const data = res.data.result;
@@ -83,13 +85,16 @@ export default function ListDetailPage() {
   const handleSaveMetadata = async () => {
     setIsSavingMetadata(true);
     try {
-      const { data } = await updateGatewayListDetails(id as string, {
+      const { data } = await updateGatewayListDetails(id, {
         name: editName,
         description: editDesc,
       });
       requireActionSuccess(data, 'Could not save Gateway list details.');
+      if (data.result?.id !== id) throw new Error('Cloudflare did not confirm the saved list details.');
       toast.success('Gateway list details saved.');
-      setList({ ...list, name: editName, description: editDesc });
+      setList(data.result);
+      setEditName(data.result.name);
+      setEditDesc(data.result.description ?? '');
       setIsEditingMetadata(false);
     } catch (error) {
       toast.failure(error, 'Could not update list details.');
@@ -99,19 +104,26 @@ export default function ListDetailPage() {
   };
 
   const handleAddItem = async () => {
-    if (!newItemValue) return;
+    if (!list || isAddingItem) return;
+    const checked = checkReusableListEntry(list.type, newItemValue);
+    if ('error' in checked) { setEntryError(checked.error); return; }
+    if (list.items?.some(item => reusableListEntryKey(list.type, item.value) === checked.key)) {
+      setEntryError('This value is already in the list.');
+      return;
+    }
     setIsAddingItem(true);
+    const change = { append: [{ value: checked.value, description: newItemDesc.trim() }] };
     try {
-      const { data } = await updateGatewayList(id as string, {
-        append: [{ value: newItemValue, description: newItemDesc }]
-      });
-      requireActionSuccess(data, 'Could not add the list item.');
-      toast.success('List item added.');
-      // Refresh to see the new item (Cloudflare processing might take a moment, but typically reflected quickly in UI)
-      await fetchData();
-      setShowAddModal(false);
-      setNewItemValue('');
-      setNewItemDesc('');
+      const { data } = await previewGatewayListChange(id, change);
+      if (!data.success || !data.result?.confirmation) throw new Error(data.message || 'CloudGate could not check the list change.');
+      if (data.result.references.length) {
+        setShowAddModal(false);
+        setReviewChange({ change, preview: data.result });
+        return;
+      }
+      const saved = await updateGatewayList(id, { ...change, confirmation: data.result.confirmation });
+      if (!saved.data.success || saved.data.result?.id !== id) throw new Error(saved.data.message || 'Cloudflare could not confirm the list change.');
+      completeEntryChange(saved.data.result, false);
     } catch (error) {
       toast.failure(error, 'Could not add item.');
     } finally {
@@ -119,26 +131,17 @@ export default function ListDetailPage() {
     }
   };
 
-  const handleDeleteItem = async (value: string) => {
-    setIsDeletingItem(true);
-    try {
-      const { data } = await updateGatewayList(id as string, {
-        remove: [value]
-      });
-      requireActionSuccess(data, 'Could not remove the list item.');
-      toast.success('List item removed.');
-      setList({
-        ...list,
-        items: list.items.filter((i: any) => i.value !== value),
-        count: list.count - 1
-      });
-    } catch (error) {
-      toast.failure(error, 'Could not remove item.');
-    } finally {
-      setIsDeletingItem(false);
-      setDeletingItemId(null);
+  function completeEntryChange(saved: ReusableList, removal: boolean) {
+    setList(saved);
+    setReviewChange(undefined);
+    setShowAddModal(false);
+    if (!removal) {
+      setNewItemValue('');
+      setNewItemDesc('');
+      setEntryError('');
     }
-  };
+    toast.success(removal ? 'List item removed.' : 'List item added.');
+  }
 
   const formatType = (type: string) => {
     if (!type) return 'Unknown';
@@ -168,7 +171,7 @@ export default function ListDetailPage() {
     return configs[type?.toLowerCase()] || { icon: Database, color: 'text-slate-500', bg: 'bg-slate-500/10 border-slate-500/20' };
   };
 
-  if (loading) {
+  if (loading || (list && list.id !== id && !error)) {
     return (
       <AppLayout>
         <div className="flex flex-col items-center justify-center py-40">
@@ -194,7 +197,7 @@ export default function ListDetailPage() {
     );
   }
 
-  const filteredItems = (list.items || []).filter((item: any) =>
+  const filteredItems = (list.items || []).filter(item =>
     item.value.toLowerCase().includes(searchQuery.toLowerCase()) ||
     (item.description || '').toLowerCase().includes(searchQuery.toLowerCase())
   );
@@ -319,7 +322,7 @@ export default function ListDetailPage() {
             </div>
             <p className="text-[10px] text-slate-500 mt-3 flex items-center gap-1.5">
               <Info className="w-3 h-3" />
-              This list is used in Access and Gateway policies.
+              Reusable lists can be used in Access and Gateway policies.
             </p>
           </div>
         </div>
@@ -354,8 +357,8 @@ export default function ListDetailPage() {
               </thead>
               <tbody className="divide-y divide-white/5">
                 {filteredItems.length > 0 ? (
-                  filteredItems.map((item: any, idx: number) => (
-                    <tr key={idx} className="group hover:bg-white/[0.02] transition-colors">
+                  filteredItems.map(item => (
+                    <tr key={item.value} className="group hover:bg-white/[0.02] transition-colors">
                       <td className="px-6 py-4">
                         <span className="inline-flex items-center px-3 py-1.5 rounded-lg bg-blue-500/10 border border-blue-500/20 text-sm font-medium text-blue-400">
                           {item.value}
@@ -371,7 +374,8 @@ export default function ListDetailPage() {
                       </td>
                       <td className="px-6 py-4 text-right">
                         <button
-                          onClick={() => setDeletingItemId(item.value)}
+                          aria-label={'Remove ' + item.value}
+                          onClick={() => setReviewChange({ change: { remove: [item.value] } })}
                           className="p-2 rounded-lg text-slate-600 hover:text-red-500 hover:bg-red-500/10 transition-all opacity-0 group-hover:opacity-100"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -393,14 +397,14 @@ export default function ListDetailPage() {
       </div>
 
       {/* Add Item Modal */}
-      <Modal
-        isOpen={showAddModal}
-        onClose={() => setShowAddModal(false)}
+      {showAddModal && <Modal
+        isOpen
+        onClose={() => { if (!isAddingItem) setShowAddModal(false); }}
         title={`Add Entry to ${list.name}`}
         maxWidth="sm"
         footer={
           <div className="flex justify-end gap-3 w-full">
-            <button onClick={() => setShowAddModal(false)} className="btn-ghost">Cancel</button>
+            <button onClick={() => setShowAddModal(false)} disabled={isAddingItem} className="btn-ghost">Cancel</button>
             <button
               onClick={handleAddItem}
               disabled={isAddingItem || !newItemValue}
@@ -414,14 +418,18 @@ export default function ListDetailPage() {
       >
         <div className="space-y-4">
           <div>
-            <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1.5 ml-1">Value (IP, Email, Hostname, etc.)</label>
+            <label htmlFor="gateway-list-entry-value" className="block text-[10px] font-bold text-slate-500 uppercase mb-1.5 ml-1">{formatType(list.type)} value</label>
             <input
+              id="gateway-list-entry-value"
               type="text"
               className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-2.5 text-white focus:outline-none focus:border-blue-500/50"
               value={newItemValue}
-              onChange={(e) => setNewItemValue(e.target.value)}
-              placeholder="e.g. user@example.com"
+              onChange={(e) => { setNewItemValue(e.target.value); setEntryError(''); }}
+              disabled={isAddingItem}
+              aria-invalid={!!entryError}
+              aria-describedby={entryError ? 'gateway-list-entry-error' : undefined}
             />
+            {entryError && <p id="gateway-list-entry-error" role="alert" className="mt-2 text-sm text-amber-300">{entryError}</p>}
           </div>
           <div>
             <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1.5 ml-1">Entry Description (Optional)</label>
@@ -430,6 +438,7 @@ export default function ListDetailPage() {
               className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-2.5 text-white focus:outline-none focus:border-blue-500/50"
               value={newItemDesc}
               onChange={(e) => setNewItemDesc(e.target.value)}
+              disabled={isAddingItem}
               placeholder="e.g. Sales team member"
             />
           </div>
@@ -440,36 +449,10 @@ export default function ListDetailPage() {
             </p>
           </div>
         </div>
-      </Modal>
+      </Modal>}
 
-      {/* Delete Item Confirmation */}
-      <Modal
-        isOpen={!!deletingItemId}
-        onClose={() => setDeletingItemId(null)}
-        title="Remove Item"
-        maxWidth="sm"
-        footer={
-          <div className="flex justify-end gap-3 w-full">
-            <button onClick={() => setDeletingItemId(null)} className="btn-ghost">Cancel</button>
-            <button
-              onClick={() => deletingItemId && handleDeleteItem(deletingItemId)}
-              disabled={isDeletingItem}
-              className="px-4 py-2 rounded-xl bg-red-500 text-white font-bold hover:bg-red-600 transition-colors flex items-center gap-2 shadow-lg shadow-red-500/20"
-            >
-              {isDeletingItem ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
-              Remove Item
-            </button>
-          </div>
-        }
-      >
-        <div className="text-center">
-          <div className="w-16 h-16 rounded-full bg-red-500/10 border border-red-500/20 flex items-center justify-center mx-auto mb-4">
-            <Trash2 className="w-8 h-8 text-red-500" />
-          </div>
-          <p className="text-slate-300 mb-2 font-medium">Remove &quot;{deletingItemId}&quot;?</p>
-          <p className="text-sm text-slate-500">This will immediately remove this entry from the list. Policies using this list will be updated accordingly.</p>
-        </div>
-      </Modal>
+      {reviewChange && <ReusableListChangeModal id={id} change={reviewChange.change} initialPreview={reviewChange.preview}
+        onClose={() => setReviewChange(undefined)} onSaved={saved => completeEntryChange(saved, !!reviewChange.change.remove?.length)} />}
 
       {showDeleteListModal && (
         <ResourceDeletionModal key={id as string} kind="list" id={id as string}

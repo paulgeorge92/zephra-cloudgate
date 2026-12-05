@@ -9,7 +9,7 @@ import { CloudflareTunnelConfig, CloudflareAccessApplication, CloudflareMember, 
 import { ApplicationExposureTypeEnum, FirewallAppType, ReusableList, ReusableListEntry, SetupVerificationResult } from '../shared/types';
 import { findPublishedTunnelHostnames, findTunnelRoutes, projectApplications, reconcileApplications } from './application-import';
 import type { CloudflareAccessApplicationWrite, CloudflareAccessGroup, CloudflareHostnameRoute, CloudflareVirtualNetwork } from './cloudflare.types';
-import type { ReferencedResourceKind } from '../shared/types';
+import type { CreateReusableList, ReferencedResourceKind, ReusableListChange, ReusableListMetadata } from '../shared/types';
 
 const CONFIG_KEYS = {
   CF_ACCOUNT_ID: 'cf_account_id',
@@ -285,6 +285,7 @@ export class CloudflareService {
       ),
       groups: (zoneId?: string) => paged<CloudflareAccessGroup>(`${scope(zoneId)}/access/groups`, 'Access group'),
       postureRules: () => paged<CloudflareDevicePostureRule>(`${account}/devices/posture`, 'device posture rule'),
+      accessOrganization: () => get<{ name?: string; mfa_config?: { required_aaguids?: string | null } }>(`${account}/access/organizations`),
       gatewayRules: () => get<CloudflareGatewayRule[]>(`${account}/gateway/rules`),
       remove: (kind: ReferencedResourceKind, id: string) => this.apiRequest<unknown>('DELETE', resourcePath(kind, id), undefined, undefined, client),
     };
@@ -752,24 +753,52 @@ export class CloudflareService {
     }
   }
 
-  async getGatewayList(listId: string): Promise<CloudflareResponse<ReusableList>> {
-    const { accountId } = await this.getClient();
-    return this.apiRequest('GET', `/accounts/${accountId}/gateway/lists/${listId}`);
+  async createGatewayList(payload: CreateReusableList): Promise<CloudflareResponse<ReusableList>> {
+    const client = await this.getClient();
+    return this.gatewayListWrite('POST', `/accounts/${encodeURIComponent(client.accountId)}/gateway/lists`, payload, client);
   }
 
-  async createGatewayList(payload: any): Promise<CloudflareResponse<ReusableList>> {
-    const { accountId } = await this.getClient();
-    return this.apiRequest('POST', `/accounts/${accountId}/gateway/lists`, payload);
+  async createGatewayListClient() {
+    const client = await this.getClient();
+    const path = (id: string) => `/accounts/${encodeURIComponent(client.accountId)}/gateway/lists/${encodeURIComponent(id)}`;
+    const metadata = async (id: string) => {
+      const { success, result } = await this.apiRequest<ReusableList>('GET', path(id), undefined, undefined, client);
+      if (!success || result?.id !== id || typeof result.type !== 'string') throw new Error('Cloudflare returned invalid list details.');
+      return result;
+    };
+
+    return {
+      accountId: client.accountId,
+      snapshot: async (id: string): Promise<ReusableList> => {
+        const list = await metadata(id);
+        const records = await this.getAllRecords(async (page, per_page) => {
+          const response = await this.apiRequest<ReusableListEntry[]>('GET', path(id) + '/items', undefined, { page, per_page }, client);
+          return { ...response, result: response.result?.map(item => {
+            if (typeof item.value !== 'string') throw new Error('Cloudflare returned an invalid list item.');
+            return { ...item, id: item.value };
+          }) };
+        }, 'Gateway list item', 1000);
+        const after = await metadata(id);
+        const expected = list.item_count ?? list.count;
+        if ((expected !== undefined && expected !== records.length) || expected !== (after.item_count ?? after.count) ||
+            after.updated_at !== list.updated_at || after.name !== list.name || after.description !== list.description || after.type !== list.type) {
+          throw new ConflictException('The list changed or Cloudflare returned incomplete entries. Refresh the list and try again.');
+        }
+        const items = records.map(({ value, description, created_at }) => ({ value, description, created_at }));
+        return { ...after, items, count: items.length };
+      },
+      patch: (id: string, payload: ReusableListChange) => this.gatewayListWrite('PATCH', path(id), payload, client),
+      metadata: (id: string, payload: Partial<ReusableListMetadata>) => this.gatewayListWrite('PUT', path(id), payload, client),
+    };
   }
 
-  async updateGatewayList(listId: string, payload: any): Promise<CloudflareResponse<ReusableList>> {
-    const { accountId } = await this.getClient();
-    return this.apiRequest('PATCH', `/accounts/${accountId}/gateway/lists/${listId}`, payload);
-  }
-
-  async updateGatewayListDetails(listId: string, payload: any): Promise<CloudflareResponse<ReusableList>> {
-    const { accountId } = await this.getClient();
-    return this.apiRequest('PUT', `/accounts/${accountId}/gateway/lists/${listId}`, payload);
+  private async gatewayListWrite(method: 'POST' | 'PATCH' | 'PUT', path: string, payload: unknown, client: Awaited<ReturnType<CloudflareService['getClient']>>) {
+    const response = await this.apiRequest<ReusableList>(method, path, payload, undefined, client);
+    if (!response.success) {
+      const detail = this.providerErrorDetail(response, [client.headers['X-Auth-Key'], client.email]);
+      throw new CloudflareRequestError('Cloudflare rejected the list change.', undefined, detail);
+    }
+    return response;
   }
 
   //#endregion

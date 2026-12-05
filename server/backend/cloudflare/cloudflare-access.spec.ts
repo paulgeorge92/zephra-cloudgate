@@ -149,6 +149,38 @@ test('virtual network metadata uses the configured account and follows all pages
   assert.deepEqual(pages, [1, 2]);
 });
 
+test('reads all Gateway list item pages and detects an incomplete or changing inventory', async t => {
+  const original = axios.defaults.adapter;
+  t.after(() => { axios.defaults.adapter = original; });
+  const path = `/client/v4/accounts/${accountId}/gateway/lists/list-id`;
+  const pages: number[] = [];
+  let reads = 0;
+  let changing = false;
+  let missing = false;
+  axios.defaults.adapter = async config => {
+    const pathname = new URL(config.url!).pathname;
+    const data = pathname === path ? { success: true, result: { id: 'list-id', name: 'Destinations', type: 'DOMAIN',
+      count: missing ? 3 : 2, updated_at: changing ? String(++reads) : 'current' } } : (() => {
+      assert.equal(pathname, path + '/items');
+      const { page, per_page } = config.params;
+      assert.equal(per_page, 1000);
+      pages.push(page);
+      return { success: true, result: [{ value: `item-${page}.test`, description: `page ${page}` }],
+        result_info: { page, per_page: 1, total_count: 2 } };
+    })();
+    return { config, status: 200, statusText: 'OK', headers: {}, data };
+  };
+  const client = await new CloudflareService(prisma).createGatewayListClient();
+  assert.deepEqual((await client.snapshot('list-id')).items?.map(item => [item.value, item.description]),
+    [['item-1.test', 'page 1'], ['item-2.test', 'page 2']]);
+  assert.deepEqual(pages, [1, 2]);
+  missing = true;
+  await assert.rejects(client.snapshot('list-id'), /incomplete entries/);
+  missing = false;
+  changing = true;
+  await assert.rejects(client.snapshot('list-id'), /list changed/);
+});
+
 test('Gateway creation submits both expressions and redacts Cloudflare validation errors', async t => {
   const original = axios.defaults.adapter;
   t.after(() => { axios.defaults.adapter = original; });

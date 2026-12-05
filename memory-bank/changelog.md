@@ -13,6 +13,7 @@ This is the durable feature/change ledger requested for the memory bank. Dates r
 - Add Manage in Cloudflare shortcuts for Firewall rules, Tunnels, Devices, and Reusable Lists (`UX-05`).
 - Include the open Gateway rule’s Cloudflare ID in the Firewall shortcut (`UX-05`).
 - Reuse Manage in Cloudflare on Access Policy and R2 bucket details. Centralize the six dashboard routes in a switch keyed by resource type (`UX-05`).
+- Validate reusable-list values and duplicates, preview downstream references, and verify confirmed list changes against Cloudflare (`LST-02`).
 - Preview live dependencies and block deletion of reusable Access policies or Zero Trust lists until their references are resolved (`POL-05`).
 - Expand the reusable and app-only Access policy editors to cover Cloudflare selectors. Preserve provider-created rules and reject incomplete conditions (`POL-04`).
 - Show live application DNS ownership and use the application save workflow for DNS changes, including verified record replacement when a hostname moves zones (`DNS-02`).

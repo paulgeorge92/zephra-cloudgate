@@ -359,3 +359,9 @@ This is an append-only operational record for meaningful repository work. It com
 - Recorded the working-tree changes that adopt `ManageInCloudflare` on Access Policy and R2 bucket details and select all six Cloudflare dashboard paths with a switch in `cloudflare-dashboard.ts`.
 - Ran the two dashboard URL tests. Both still assert earlier route formats and fail against the current implementation. The backlog tracks updating these expectations and verifying the destinations in a signed-in Cloudflare session.
 - Updated the two dashboard URL tests to cover the six current routes. Signed-in dashboard verification remains pending.
+
+## 2026-12-05 — Validate and review reusable-list changes
+
+- Committed UX-05 as `73a8e6e` before LST-02. Added shared entry validation and duplicate detection on list creation and append. CloudGate reads all pages of a list before checking an edit and keeps metadata updates limited to name and description.
+- Reused the POL-05 scan for list change previews, including Access policies and apps, nested groups, Gateway rules, posture checks, and organization Access MFA for AAGUID lists. The server rechecks list and dependency snapshots before writing, requires acknowledgment for referenced lists, and reads back the applied changes. The dialog warns when a removal will leave the list empty.
+- The production build, lint for changed code, 136 backend and launcher tests, and 12 frontend utility tests passed. Chromium verified valid and invalid creation inputs, duplicate rejection, linked and unlinked entry changes, the empty-list warning, and a stale confirmation using mocked APIs. Repository-wide lint reports six existing errors.

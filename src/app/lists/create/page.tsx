@@ -7,6 +7,8 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import AppLayout from '@/components/layout/AppLayout';
 import { createGatewayList } from '@/lib/api';
+import type { ReusableListType } from '@shared/types';
+import { checkReusableListEntry, reusableListEntryKey } from '@shared/reusable-list-entry';
 import {
   ChevronLeft,
   Database,
@@ -30,25 +32,32 @@ const LIST_TYPES = [
   { value: 'EMAIL', label: 'User Emails', placeholder: 'e.g. user@example.com' },
   { value: 'IP', label: 'IP addresses', placeholder: 'e.g. 192.168.1.1' },
   { value: 'URL', label: 'URLs', placeholder: 'e.g. https://example.com/path' },
-  { value: 'DEVICE', label: 'Device IDs', placeholder: 'e.g. device-uuid' },
+  { value: 'DEVICE', label: 'Device IDs', placeholder: 'e.g. 123e4567-e89b-12d3-a456-426614174000' },
   { value: 'SERIAL', label: 'Serial numbers', placeholder: 'e.g. ABCD-1234' },
-];
+] satisfies { value: ReusableListType; label: string; placeholder: string }[];
 
 export default function CreateListPage() {
   const router = useRouter();
 
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
-  const [type, setType] = useState('DOMAIN');
+  const [type, setType] = useState<ReusableListType>('DOMAIN');
   const [entries, setEntries] = useState<{ value: string; description: string }[]>([]);
   const [newValue, setNewValue] = useState('');
   const [newDesc, setNewDesc] = useState('');
+  const [entryError, setEntryError] = useState('');
 
   const [isSaving, setIsSaving] = useState(false);
 
   const addEntry = () => {
-    if (!newValue.trim()) return;
-    setEntries([...entries, { value: newValue.trim(), description: newDesc.trim() }]);
+    const checked = checkReusableListEntry(type, newValue);
+    if ('error' in checked) { setEntryError(checked.error); return; }
+    if (entries.some(entry => reusableListEntryKey(type, entry.value) === checked.key)) {
+      setEntryError('This value is already in the list.');
+      return;
+    }
+    setEntries([...entries, { value: checked.value, description: newDesc.trim() }]);
+    setEntryError('');
     setNewValue('');
     setNewDesc('');
   };
@@ -151,7 +160,7 @@ export default function CreateListPage() {
                 <label className="block text-xs font-bold text-slate-500 uppercase mb-2 ml-1 tracking-wider">List Type</label>
                 <Select 
                   value={type} 
-                  onValueChange={(val) => { if (val) { setType(val); setEntries([]); } }}
+                  onValueChange={(val) => { if (val) { setType(val); setEntries([]); setEntryError(''); } }}
                   items={LIST_TYPES}
                 >
                   <SelectTrigger className="w-full" placeholder="Select type..." />
@@ -224,7 +233,9 @@ export default function CreateListPage() {
                   className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-blue-500/50"
                   placeholder={currentTypeConfig?.placeholder}
                   value={newValue}
-                  onChange={(e) => setNewValue(e.target.value)}
+                  onChange={(e) => { setNewValue(e.target.value); setEntryError(''); }}
+                  aria-invalid={!!entryError}
+                  aria-describedby={entryError ? 'list-entry-error' : undefined}
                   onKeyDown={(e) => e.key === 'Enter' && addEntry()}
                 />
               </div>
@@ -247,6 +258,7 @@ export default function CreateListPage() {
               </button>
             </div>
 
+            {entryError && <p id="list-entry-error" role="alert" className="text-sm text-amber-300">{entryError}</p>}
             <div className="max-h-60 overflow-y-auto space-y-2 pr-2 custom-scrollbar">
               {entries.length > 0 ? (
                 entries.map((entry, idx) => (

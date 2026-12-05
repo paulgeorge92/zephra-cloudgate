@@ -1,6 +1,7 @@
 import axios from 'axios';
 import type { AccessGrantEmailHistory } from '@shared/types';
 import type { CloudflareAccountContext } from '@shared/types';
+import type { ConfirmReusableListChange, CreateReusableList, ReusableListChange, ReusableListChangePreview, ReusableListMetadata } from '@shared/types';
 import type { ApplicationDeletionPreview, ApplicationRecovery, ConfirmApplicationDeletion } from '@shared/types';
 import type { AccessPolicy, AccessPolicyDefinition, AccessSelectorOption, ApplicationPolicySettings } from '@shared/types';
 import type { ApplicationIdentityProvider, ApplicationLoginMethods } from '@shared/types';
@@ -183,10 +184,14 @@ export const getDlpFileTypes = () => api.get<RequestResponse<any>>('/api/v1/fire
 
 //#region Zero Trust Gateway Lists API requests
 export const getGatewayLists = () => api.get<RequestResponse<ReusableList[]>>('/api/v1/lists');
-export const createGatewayList = (data: any) => api.post<RequestResponse<ReusableList>>('/api/v1/lists', data);
-export const getGatewayList = (id: string) => api.get<RequestResponse<ReusableList>>(`/api/v1/lists/${id}`);
-export const updateGatewayList = (id: string, data: any) => api.patch<RequestResponse<ReusableList>>(`/api/v1/lists/${id}`, data);
-export const updateGatewayListDetails = (id: string, data: any) => api.post<RequestResponse<ReusableList>>(`/api/v1/lists/${id}`, data);
+export const createGatewayList = (data: CreateReusableList) => api.post<RequestResponse<ReusableList>>('/api/v1/lists', data);
+export const getGatewayList = (id: string) => api.get<RequestResponse<ReusableList>>(`/api/v1/lists/${encodeURIComponent(id)}`);
+export const previewGatewayListChange = (id: string, data: ReusableListChange, signal?: AbortSignal) =>
+  api.post<RequestResponse<ReusableListChangePreview>>(`/api/v1/lists/${encodeURIComponent(id)}/change-preview`, data, { signal });
+export const updateGatewayList = (id: string, data: ConfirmReusableListChange) =>
+  api.patch<RequestResponse<ReusableList>>(`/api/v1/lists/${encodeURIComponent(id)}`, data);
+export const updateGatewayListDetails = (id: string, data: Partial<ReusableListMetadata>) =>
+  api.post<RequestResponse<ReusableList>>(`/api/v1/lists/${encodeURIComponent(id)}`, data);
 //#endregion
 
 //#region Policies API requests

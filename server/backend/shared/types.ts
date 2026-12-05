@@ -112,7 +112,7 @@ export type ReferencedResourceKind = 'policy' | 'list';
 export interface ResourceDeletionReference {
   id: string;
   name: string;
-  type: 'access-app' | 'access-policy' | 'access-group' | 'gateway-rule' | 'device-posture';
+  type: 'access-app' | 'access-policy' | 'access-group' | 'access-mfa' | 'gateway-rule' | 'device-posture';
   zoneId?: string;
   zoneName?: string;
   application?: string;
@@ -613,21 +613,48 @@ export interface RequestResponse<T> {
   };
 }
 
+export type ReusableListType = 'IP' | 'DOMAIN' | 'EMAIL' | 'URL' | 'SERIAL' | 'DEVICE' | 'CATEGORY' | 'LOCATION' | 'AAGUID';
+
 export interface ReusableList {
   id: string;
   name: string;
   description?: string;
-  type: 'IP' | 'DOMAIN' | 'EMAIL' | 'URL' | 'SERIAL' | 'DEVICE';
+  type: ReusableListType;
   items?: ReusableListEntry[];
   created_at: string;
   updated_at: string;
   count?: number;
+  item_count?: number;
 }
 
 export interface ReusableListEntry {
   value: string;
   description?: string;
   created_at: string;
+}
+
+export type ReusableListEntryInput = Pick<ReusableListEntry, 'value' | 'description'>;
+export type ReusableListMetadata = Pick<ReusableList, 'name' | 'description'>;
+
+export interface CreateReusableList extends ReusableListMetadata {
+  type: ReusableListType;
+  items?: ReusableListEntryInput[];
+}
+
+export interface ReusableListChange {
+  append?: ReusableListEntryInput[];
+  remove?: string[];
+}
+
+export interface ConfirmReusableListChange extends ReusableListChange {
+  confirmation: string;
+  acknowledgeReferences?: true;
+}
+
+export interface ReusableListChangePreview {
+  confirmation: string;
+  references: ResourceDeletionReference[];
+  remainingCount: number;
 }
 
 export interface UserDeletionList {

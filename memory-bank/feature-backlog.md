@@ -107,7 +107,7 @@ Retain completed items and record validation or link to the relevant change befo
 - [ ] **GW-03** Require explicit traffic and identity conditions. Offer All identities wherever Cloudflare supports it.
 - [x] **GW-04** Edit, reorder, enable or disable, clone, and review DNS, Network, and HTTP Gateway rules. Preserve existing conditions and provider settings, create disabled clones, and verify the current order before and after moving rules. Verified with [authenticated API coverage](../server/backend/auth/admin-account.spec.ts), [Wirefilter regression coverage](../src/lib/wirefilter.util.spec.ts), and Chromium with mocked Cloudflare responses.
 - [x] **LST-01** List, search, and filter reusable lists. Create typed lists, edit metadata, add or remove entries, and delete lists.
-- [ ] **LST-02** Validate list entries by type and protect downstream policy references during changes.
+- [x] **LST-02** Validate reusable-list entries by type in CloudGate and the API. Check duplicates across the live paginated list, preview linked policies and resources, require review for referenced lists, warn before emptying a list, and reject stale or incomplete checks before writing. Verified with [entry validation](../server/backend/shared/reusable-list-entry.spec.ts), [authenticated API coverage](../server/backend/auth/admin-account.spec.ts), and Chromium with mocked responses.
 - [ ] **LST-03** Add CSV-only bulk list import if prioritized later.
 
 ## Devices and posture

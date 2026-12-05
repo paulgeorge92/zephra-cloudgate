@@ -22,7 +22,7 @@ import type { CloudflareAccessApplication, CloudflareAccessPolicy, CloudflareDNS
 import { PrismaService } from '../prisma.service';
 import { HttpExceptionFilter } from '../shared/filters/http-exception.filter';
 import { ApplicationExposureTypeEnum, type Application, type ApplicationAccessOption, type ApplicationPolicyOption, type AuthResponse, type RequestResponse, type SetupStatus, type UpdateAdminProfileResult, type User } from '../shared/types';
-import type { AccessGrantEmailHistory, ApplicationDnsLookup, ApplicationRecovery, FirewallPolicy, FirewallPolicyOrderPreview, FirewallVirtualNetwork, ReferencedResourceKind, ResourceDeletionPreview, TunnelHostnamePreview } from '../shared/types';
+import type { AccessGrantEmailHistory, ApplicationDnsLookup, ApplicationRecovery, CreateReusableList, FirewallPolicy, FirewallPolicyOrderPreview, FirewallVirtualNetwork, ReferencedResourceKind, ResourceDeletionPreview, ReusableList, ReusableListChange, ReusableListChangePreview, TunnelHostnamePreview } from '../shared/types';
 import { AccessGrantMailService } from '../mail/access-grant-mail.service';
 import { SmtpDeliveryError, SmtpService } from '../mail/smtp.service';
 
@@ -620,6 +620,88 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
       });
     }
     assert.deepEqual(remove.mock.calls.map(call => call.arguments), [['policy', 'test-policy'], ['list', 'test-list']]);
+  });
+
+  await t.test('validates and reviews reusable-list changes against live Cloudflare entries and dependencies', async listTest => {
+    const cloudflare = app.get(CloudflareService);
+    const accountId = await cloudflare.getConfiguredAccountId();
+    const id = 'review-list';
+    const path = '/lists/' + id;
+    const original = { value: 'first@example.test', created_at: 'first' };
+    let live: ReusableList = { id, type: 'EMAIL', name: 'Staff', items: [original], created_at: 'initial', updated_at: 'initial', count: 1 };
+    let unavailable = false;
+    let referenced = true;
+    let changedDuringScan = false;
+    let simulateNoReadback = false;
+    const gatewayRule = { id: 'gateway-email', name: 'Require staff', traffic: '', identity: `identity.email in $${id}`, enabled: true, action: 'block' };
+    const reply = <T,>(result: T): CloudflareResponse<T> => ({ success: true, result, errors: [], messages: [] });
+    const patch = listTest.mock.fn(async (_id: string, data: ReusableListChange) => {
+      if (!simulateNoReadback) {
+        const items = [...live.items!.filter(item => !data.remove?.includes(item.value)),
+          ...(data.append ?? []).map(item => ({ ...item, created_at: 'now' }))];
+        live = { ...live, items, count: items.length, updated_at: String(patch.mock.callCount() + 1) };
+      }
+      return reply(structuredClone(live));
+    });
+    const metadata = listTest.mock.fn(async (_id: string, data: { name?: string; description?: string }) => {
+      live = { ...live, ...data };
+      return reply(structuredClone(live));
+    });
+    listTest.mock.method(cloudflare, 'createGatewayListClient', async () => ({ accountId, snapshot: async () => structuredClone(live), patch, metadata }));
+    listTest.mock.method(cloudflare, 'createReferenceDeletionClient', async () => ({
+      accountId, resource: async () => reply(structuredClone(live)), zones: async () => [], applications: async () => [],
+      applicationPolicies: async () => [], policies: async () => [], groups: async () => [],
+      gatewayRules: async () => {
+        if (unavailable) throw new Error('Provider unavailable');
+        if (changedDuringScan) live = { ...live, updated_at: 'external in flight' };
+        return reply(referenced ? [gatewayRule] : []);
+      },
+    }));
+    const create = listTest.mock.method(cloudflare, 'createGatewayList', async (data: CreateReusableList) => reply({ ...data, id: 'new-list' }));
+    const valid = { name: 'Allowed', type: 'DOMAIN', items: [{ value: ' Éxample.test ' }] };
+    assert.equal((await request('POST', '/lists', { ...valid, items: [{ value: '*.example.test' }] }, token)).status, 400);
+    assert.equal((await request('POST', '/lists', { ...valid, items: [...valid.items, { value: 'xn--xample-9ua.test' }] }, token)).status, 409);
+    assert.equal((await request('POST', '/lists', { ...valid, type: 'unsupported' }, token)).status, 400);
+    assert.equal(create.mock.callCount(), 0);
+    assert.equal((await request('POST', '/lists', valid, token)).status, 201);
+    assert.deepEqual(create.mock.calls[0].arguments[0].items, [{ value: 'Éxample.test' }]);
+    assert.deepEqual(requireResult(await request<ReusableList>('GET', path, undefined, token)).items, [original]);
+    assert.equal((await request('POST', path, { type: 'DOMAIN', items: [] }, token)).status, 400);
+    assert.equal(metadata.mock.callCount(), 0);
+    assert.equal(requireResult(await request<ReusableList>('POST', path, { name: 'Updated staff' }, token)).name, 'Updated staff');
+
+    const remove = { remove: ['first@example.test'] };
+    const add = { append: [{ value: 'next+ops@example.test', description: 'Ops' }] };
+    const preview = async (change: ReusableListChange) => requireResult(await request<ReusableListChangePreview>('POST', path + '/change-preview', change, token));
+    assert.equal((await request('POST', path + '/change-preview', remove)).status, 401);
+    assert.equal((await request('PATCH', path, remove, token)).status, 400);
+    assert.equal((await request('POST', path + '/change-preview', { append: [{ value: 'FIRST@example.test' }] }, token)).status, 409);
+    const removePreview = await preview(remove);
+    assert.equal(removePreview.remainingCount, 0);
+    assert.deepEqual(removePreview.references.map(item => [item.type, item.name]), [['gateway-rule', 'Require staff']]);
+    assert.equal((await request('PATCH', path, { ...remove, confirmation: removePreview.confirmation }, token)).status, 409);
+    referenced = false;
+    assert.equal((await request('PATCH', path, { ...remove, confirmation: removePreview.confirmation, acknowledgeReferences: true }, token)).status, 409);
+    const addPreview = await preview(add);
+    changedDuringScan = true;
+    assert.equal((await request('PATCH', path, { ...add, confirmation: addPreview.confirmation }, token)).status, 409);
+    changedDuringScan = false;
+    const freshPreview = await preview(add);
+    unavailable = true;
+    assert.equal((await request('PATCH', path, { ...add, confirmation: freshPreview.confirmation }, token)).status, 502);
+    assert.equal(patch.mock.callCount(), 0);
+    unavailable = false;
+    const added = requireResult(await request<ReusableList>('PATCH', path, { ...add, confirmation: freshPreview.confirmation }, token));
+    assert.deepEqual(added.items?.map(item => item.value), ['first@example.test', 'next+ops@example.test']);
+    assert.deepEqual(patch.mock.calls[0].arguments, [id, add]);
+    referenced = true;
+    const confirmedRemoval = await preview(remove);
+    simulateNoReadback = true;
+    assert.equal((await request('PATCH', path, { ...remove, confirmation: confirmedRemoval.confirmation, acknowledgeReferences: true }, token)).status, 502);
+    assert.equal(patch.mock.callCount(), 2);
+    simulateNoReadback = false;
+    const removed = requireResult(await request<ReusableList>('PATCH', path, { ...remove, confirmation: confirmedRemoval.confirmation, acknowledgeReferences: true }, token));
+    assert.deepEqual(removed.items?.map(item => item.value), ['next+ops@example.test']);
   });
 
   await t.test('creates and reads back DNS, Network, and HTTP rules with their identity conditions', async gatewayTest => {

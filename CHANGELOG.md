@@ -11,6 +11,7 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 - Show Cloudflare virtual network names in saved Network and HTTP Gateway rules, with the UUID available for reference.
 - Edit, review, enable, disable, clone, and reorder DNS, Network, and HTTP Gateway rules. Clones start disabled and order changes show a preview before Cloudflare updates.
 - Use a shared Manage in Cloudflare shortcut for Firewall rules, Tunnels, Devices, Reusable Lists, Access Policies, and R2 buckets. Each shortcut includes the selected resource ID or bucket name.
+- Validate reusable-list entries and show their impact on linked Cloudflare resources before changing list contents. Require confirmation for referenced lists and warn when a removal will empty the list.
 - Preview linked Access applications, policies, groups, Gateway rules, and device posture checks before deleting a reusable Access policy or Zero Trust list. CloudGate blocks deletion while references remain or when it cannot complete the check.
 - Configure Cloudflare login methods, identity-provider claims and groups, device posture, service tokens, and other Access selectors in reusable and app-only policies. Policy details resolve available Cloudflare names.
 - Show live DNS ownership, tunnel targets, and shared app associations in Application Details.

@@ -34,6 +34,8 @@ function fixture() {
     failScan: false,
     partialRules: false,
     rejectRemoval: false,
+    mfaListId: null as string | null,
+    failMfaRead: false,
   };
   const cloudflare = {
     getConfiguredAccountId: async () => state.account,
@@ -49,6 +51,10 @@ function fixture() {
       },
       groups: async (zoneId?: string) => state.groups.get(zoneId ?? 'account') ?? [],
       postureRules: async () => state.posture,
+      accessOrganization: async () => {
+        if (state.failMfaRead) throw new Error('Cloudflare read failed');
+        return success({ name: 'Test team', mfa_config: { required_aaguids: state.mfaListId } });
+      },
       gatewayRules: async () => ({ ...success(state.rules), ...(state.partialRules && { result_info: { total_count: 2 } }) }),
       remove: async (kind: ReferencedResourceKind, resourceId: string) => {
         state.removed.push([kind, resourceId]);
@@ -156,6 +162,20 @@ test('blocks serial number and device ID lists used through posture checks', asy
     assert.equal(preview.confirmation, undefined);
     await assert.rejects(service.delete('list', id, { confirmation: 'a'.repeat(64) }), status(409, /still in use/));
   }
+  assert.deepEqual(state.removed, []);
+});
+
+test('finds organization Access MFA references for authenticator lists and fails closed when the lookup fails', async () => {
+  const { state, service } = fixture();
+  state.list.type = 'AAGUID';
+  state.mfaListId = id.toUpperCase();
+  const preview = await service.preview('list', id, account);
+  assert.deepEqual(preview.references, [{ id: account, name: 'Test team Access MFA', type: 'access-mfa' }]);
+  assert.equal(preview.confirmation, undefined);
+  await assert.rejects(service.delete('list', id, { confirmation: 'a'.repeat(64) }), status(409, /still in use/));
+  await assert.rejects(service.preview('list', id, 'different-account'), status(409, /account changed/));
+  state.failMfaRead = true;
+  await assert.rejects(service.preview('list', id), status(502, /Access MFA settings/));
   assert.deepEqual(state.removed, []);
 });
 

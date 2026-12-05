@@ -13,8 +13,11 @@ type ApplicationPolicies = Scoped<CloudflareAccessApplication & { id: string }> 
 export class ReferenceDeletionService {
   constructor(private readonly cloudflare: CloudflareService) {}
 
-  async preview(kind: ReferencedResourceKind, id: string): Promise<ResourceDeletionPreview> {
+  async preview(kind: ReferencedResourceKind, id: string, expectedAccountId?: string): Promise<ResourceDeletionPreview> {
     const client = await this.client(id);
+    if (expectedAccountId !== undefined && client.accountId !== expectedAccountId) {
+      throw new ConflictException('The configured Cloudflare account changed. Refresh the list before trying again.');
+    }
     return this.scan(client, kind, id);
   }
 
@@ -104,7 +107,7 @@ export class ReferenceDeletionService {
 
   private async listReferences(client: Client, list: ReusableList, scopes: (Zone | undefined)[], applicationScan: Promise<ApplicationPolicies[]>) {
     const { id } = list;
-    const [apps, reusable, groups, rules, posture] = await Promise.all([
+    const [apps, reusable, groups, rules, posture, mfa] = await Promise.all([
       applicationScan,
       read('read reusable Access policies', () => client.policies()),
       batches(scopes, async zone => {
@@ -115,6 +118,14 @@ export class ReferenceDeletionService {
       list.type === 'SERIAL' || list.type === 'DEVICE'
         ? read('read device posture checks', async () => (await client.postureRules()).filter(rule => postureUsesList(rule, list)))
         : Promise.resolve<CloudflareDevicePostureRule[]>([]),
+      list.type === 'AAGUID' ? read('read the organization’s Access MFA settings', async () => {
+        const { success, result } = await client.accessOrganization();
+        if (!success || !result) throw new Error('Incomplete Access organization settings');
+        const listId = result.mfa_config?.required_aaguids;
+        if (listId != null && typeof listId !== 'string') throw new Error('Invalid Access MFA list reference');
+        return listId?.toLowerCase() === list.id.toLowerCase()
+          ? [reference('access-mfa', { id: client.accountId, name: result.name ? `${result.name} Access MFA` : 'Organization Access MFA' })] : [];
+      }) : [],
     ]);
     return read('verify where the list is used', async () => {
       const postureNames = new Map(posture.map(rule => [rule.id.toLowerCase(), rule.name || rule.id] as const));
@@ -128,6 +139,7 @@ export class ReferenceDeletionService {
       const byId = new Map(reusable.map(policy => [policy.id, policy]));
       const related = (item: CloudflareAccessPolicy | CloudflareAccessGroup) => [...relatedGroups(item, affectedNames), ...postureLinks(item)];
       const references = [
+        ...mfa,
         ...posture.map(check => reference('device-posture', check)),
         ...affected.map(({ item, zone }) => reference('access-group', item, zone, related(item))),
       ];
