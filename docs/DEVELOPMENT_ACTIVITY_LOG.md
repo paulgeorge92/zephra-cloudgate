@@ -343,3 +343,19 @@ This is an append-only operational record for meaningful repository work. It com
 - Committed GW-02 as `44fb9db` before GW-04. The Gateway list and details now offer Edit, Clone, and Enable or Disable. Edit and Clone reuse the Gateway builder, with a visual round-trip check for saved expressions and an advanced editor for other expressions. Saving requires review. The server checks the live rule revision and preserves Cloudflare settings outside the submitted changes. Clones start disabled at Cloudflare-assigned precedence.
 - Added a move preview and confirmation for rules within the same Gateway layer. The server checks the account-wide precedence inventory, adjusts adjacent values when needed, verifies the provider result, and rejects a changed preview. The list refreshes after an interrupted or conflicting move.
 - The production build, lint for changed code, 10 Wirefilter tests, and 131 backend and launcher tests passed. Chromium verified editing, review, enable and disable, cloning, moving, and stale-order refresh with mocked Cloudflare responses. Repository-wide lint reports six existing errors.
+
+## 2026-12-05 — Add Cloudflare dashboard shortcuts
+
+- Committed GW-04 as `cb2ae96` before UX-05. Added Manage in Cloudflare on Firewall rule details, Tunnel details, each device card, and Reusable List details. The authenticated account lookup returns only the ID needed to construct account-scoped dashboard URLs. Tunnel links use the Cloudflare tunnel ID. List links follow Cloudflare’s published Terraform example.
+- Firewall and Devices open their management sections. A signed-in dashboard was unavailable to verify individual rule and device URLs, so direct links to those records remain tracked in the backlog.
+- The production build, lint for changed files, two URL tests, and 19 admin API tests passed. Chromium verified link targets, new-tab attributes, and behavior without a configured account using mocked APIs. Repository-wide lint reports six existing errors.
+
+## 2026-12-05 — Include the Gateway rule ID in its Cloudflare shortcut
+
+- The Firewall detail page now builds its Cloudflare link from the loaded rule ID using `/traffic-policies/policies/{id}/edit`. Chromium verified that two separate rule pages generate different ID-specific links. The production build and URL tests passed. Repository-wide lint reports six existing errors. Signed-in Cloudflare navigation remains unverified.
+
+## 2026-12-05 — Record the shared Cloudflare routes for Policy and R2
+
+- Recorded the working-tree changes that adopt `ManageInCloudflare` on Access Policy and R2 bucket details and select all six Cloudflare dashboard paths with a switch in `cloudflare-dashboard.ts`.
+- Ran the two dashboard URL tests. Both still assert earlier route formats and fail against the current implementation. The backlog tracks updating these expectations and verifying the destinations in a signed-in Cloudflare session.
+- Updated the two dashboard URL tests to cover the six current routes. Signed-in dashboard verification remains pending.

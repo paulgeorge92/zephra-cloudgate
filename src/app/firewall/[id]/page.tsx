@@ -11,6 +11,7 @@ import { parseWirefilter, type ParsedCondition, type WirefilterExpression } from
 import { ChevronLeft, Shield, Activity, Globe, Clock, Info, Code, CheckCircle2, XCircle, AlertTriangle, Settings2, ListFilter, Users, ExternalLink, MessageSquare, Lock, ArrowRight } from 'lucide-react';
 import Link from 'next/link';
 import { GatewayRuleActions } from '@/components/firewall/GatewayRuleActions';
+import ManageInCloudflare, { useCloudflareAccountId } from '@/components/cloudflare/ManageInCloudflare';
 
 const TYPE_COLORS: Record<string, string> = {
   NETWORK: 'text-orange-400 bg-orange-500/10 border-orange-500/30',
@@ -79,6 +80,7 @@ function ConditionTree({ expression, renderValue }: { expression: WirefilterExpr
 
 export default function FirewallDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
+  const accountId = useCloudflareAccountId();
   const router = useRouter();
   const [record, setRecord] = useState<{ id: string; policy?: FirewallPolicy; error?: string }>();
   const current = record?.id === id ? record : undefined;
@@ -278,7 +280,10 @@ export default function FirewallDetailPage({ params }: { params: Promise<{ id: s
               <p className="text-slate-400 text-lg font-medium">{policy.description || 'Secure Gateway Policy configuration for your organization.'}</p>
             </div>
           </div>
-          <GatewayRuleActions rule={policy} onUpdated={updated => setRecord({ id, policy: updated })} />
+          <div className="flex flex-wrap items-center gap-3">
+            <GatewayRuleActions rule={policy} onUpdated={updated => setRecord({ id, policy: updated })} />
+            <ManageInCloudflare accountId={accountId} target={{ kind: 'firewall', id: policy.id }} />
+          </div>
         </div>
       </div>
 

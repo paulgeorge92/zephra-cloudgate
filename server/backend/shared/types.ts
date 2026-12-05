@@ -187,6 +187,10 @@ export interface UpdateAdminProfileResult {
   signInRequired: boolean;
 }
 
+export interface CloudflareAccountContext {
+  accountId: string;
+}
+
 export interface CloudflareConfigData {
   accountId: string;
   email: string;

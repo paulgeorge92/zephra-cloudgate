@@ -1,5 +1,6 @@
 import axios from 'axios';
 import type { AccessGrantEmailHistory } from '@shared/types';
+import type { CloudflareAccountContext } from '@shared/types';
 import type { ApplicationDeletionPreview, ApplicationRecovery, ConfirmApplicationDeletion } from '@shared/types';
 import type { AccessPolicy, AccessPolicyDefinition, AccessSelectorOption, ApplicationPolicySettings } from '@shared/types';
 import type { ApplicationIdentityProvider, ApplicationLoginMethods } from '@shared/types';
@@ -80,6 +81,8 @@ export const saveServerProfile = (data: Partial<ServerProfile>, file?: File | nu
 };
 export const verifySetup = () => api.post<RequestResponse<SetupVerificationResult>>('/api/v1/setup/verify');
 export const getCloudflareConfig = () => api.get<RequestResponse<CloudflareConfigData>>('/api/v1/setup/cloudflare');
+export const getCloudflareAccount = (signal?: AbortSignal) =>
+  api.get<RequestResponse<CloudflareAccountContext>>('/api/v1/cloudflare/account', { signal });
 export const getSmtpConfig = () => api.get<RequestResponse<SmtpConfigData>>('/api/v1/setup/smtp');
 export const getServerProfile = () => api.get<RequestResponse<ServerProfile>>('/api/v1/setup/server');
 export const completeSetup = () => api.post<RequestResponse<SetupVerificationResult>>('/api/v1/setup/complete');

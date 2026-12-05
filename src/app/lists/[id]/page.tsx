@@ -27,9 +27,11 @@ import {
 } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
 import ResourceDeletionModal from '@/components/cloudflare/ResourceDeletionModal';
+import ManageInCloudflare, { useCloudflareAccountId } from '@/components/cloudflare/ManageInCloudflare';
 
 export default function ListDetailPage() {
   const { id } = useParams();
+  const accountId = useCloudflareAccountId();
   const router = useRouter();
 
   const [list, setList] = useState<any>(null);
@@ -247,7 +249,8 @@ export default function ListDetailPage() {
             </div>
           </div>
         </div>
-        <div className="flex gap-3">
+        <div className="flex flex-wrap gap-3">
+          <ManageInCloudflare accountId={accountId} target={{ kind: 'list', id: list.id }} />
           <button
             onClick={() => setShowDeleteListModal(true)}
             className="px-4 py-2 rounded-xl border border-red-500/20 bg-red-500/5 text-red-500 font-bold hover:bg-red-500/10 transition-all flex items-center gap-2 cursor-pointer"

@@ -1,7 +1,7 @@
 import { Controller, Get, Post, Body, Param, Delete, Patch, Query } from '@nestjs/common';
 import { CloudflareService } from './cloudflare.service';
 import { PrismaService } from '../prisma.service';
-import { RequestResponse } from '../shared/types';
+import { CloudflareAccountContext, RequestResponse } from '../shared/types';
 import { CloudflareAccessApplication, CloudflareDNSLog, CloudflareHTTPLog, CloudflareNetworkLog } from './cloudflare.types';
 import { mergePolicyDefinition } from '../policies/access-policy-fields';
 
@@ -11,6 +11,11 @@ export class CloudflareController {
     private cloudflare: CloudflareService,
     private prisma: PrismaService,
   ) {}
+
+  @Get('account')
+  async getAccount(): Promise<RequestResponse<CloudflareAccountContext>> {
+    return { success: true, result: { accountId: await this.cloudflare.getConfiguredAccountId() } };
+  }
 
   @Get('access/groups')
   async getAccessGroups(): Promise<RequestResponse<any>> {

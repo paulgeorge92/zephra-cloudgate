@@ -160,6 +160,9 @@ Retain completed items and record validation or link to the relevant change befo
 - [ ] **UX-02** **Partial.** Standardize loading, empty, retry, and provider-error states. Replace misleading empty results and console-only errors with operator-facing messages.
 - [ ] **UX-03** Run browser acceptance with Firefox first, followed by Edge and Chrome. Verify keyboard access, dialogs, responsive layouts, and consistent labels.
 - [x] **UX-04** Show interactive action results in shared toasts across Settings and other screens. Verified scroll visibility, mouse and keyboard dismissal, route changes, and narrow screens in Chromium with mocked APIs. [Toast viewport](../src/components/ui/ActionToasts.tsx).
+- [x] **UX-05** Use the shared Manage in Cloudflare shortcut for Firewall rules, Tunnels, Devices, Reusable Lists, Access Policies, and R2 buckets. The shared switch builds account-scoped URLs from the resource ID or bucket name.
+  - [x] Update the [URL tests](../src/lib/cloudflare-dashboard.spec.ts) for all six current paths.
+  - [ ] Verify the destinations in a signed-in Cloudflare session.
 
 ## Persistence security and release readiness
 

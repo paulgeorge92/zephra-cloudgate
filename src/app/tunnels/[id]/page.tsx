@@ -13,6 +13,7 @@ import { Modal } from '@/components/ui/Modal';
 import { requireActionSuccess, toast } from '@/lib/toast';
 import TunnelHostnameModal from '@/components/tunnels/TunnelHostnameModal';
 import TunnelHealthBadge from '@/components/tunnels/TunnelHealthBadge';
+import ManageInCloudflare, { useCloudflareAccountId } from '@/components/cloudflare/ManageInCloudflare';
 import type { TunnelDetail, TunnelHostnameChange } from '@shared/types';
 
 const TABS = [
@@ -23,6 +24,7 @@ const TABS = [
 
 export default function TunnelDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
+  const accountId = useCloudflareAccountId();
   const router = useRouter();
   const [tunnel, setTunnel] = useState<TunnelDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -136,7 +138,7 @@ export default function TunnelDetailPage({ params }: { params: Promise<{ id: str
           <span className="text-slate-300">{tunnel.name}</span>
         </div>
 
-        <div className="flex justify-between items-center">
+        <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-4">
             <div className={`w-12 h-12 rounded-2xl flex items-center justify-center bg-gradient-to-br from-white/10 to-transparent border border-white/10 ${tunnel.status === 'CONNECTED' ? 'shadow-[0_0_20px_rgba(16,185,129,0.15)]' : ''}`}>
               <Server className={`w-6 h-6 ${tunnel.status === 'CONNECTED' ? 'text-emerald-400' : 'text-slate-400'}`} />
@@ -152,7 +154,10 @@ export default function TunnelDetailPage({ params }: { params: Promise<{ id: str
             </div>
           </div>
 
-          <TunnelHealthBadge health={tunnel.health} />
+          <div className="flex flex-wrap items-center gap-3">
+            <TunnelHealthBadge health={tunnel.health} />
+            <ManageInCloudflare accountId={accountId} target={{ kind: 'tunnel', id: tunnel.cfTunnelId }} />
+          </div>
         </div>
       </div>
 

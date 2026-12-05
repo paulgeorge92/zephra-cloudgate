@@ -6,8 +6,10 @@ import { getDevices } from '@/lib/api';
 import { Smartphone, Laptop, HardDrive, Search, ShieldCheck } from 'lucide-react';
 import { Pagination } from '@/components/ui/Pagination';
 import { Device } from '@shared/types';
+import ManageInCloudflare, { useCloudflareAccountId } from '@/components/cloudflare/ManageInCloudflare';
 
 export default function DevicesPage() {
+  const accountId = useCloudflareAccountId();
   const [devices, setDevices] = useState<Device[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -94,6 +96,9 @@ export default function DevicesPage() {
                     <span className="text-slate-300 transition-colors group-hover:text-white">{`${(d.device_type || '').charAt(0)?.toUpperCase() + (d.device_type || '')?.slice(1)} ${d.os_version || ''}`.trim()}</span>
                   </div>
                 </div>
+                {accountId && <div className="mt-5 border-t border-white/10 pt-4">
+                  <ManageInCloudflare accountId={accountId} target={{ kind: 'device', id: d.id }} />
+                </div>}
               </div>
             );
           })}

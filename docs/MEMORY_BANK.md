@@ -51,6 +51,19 @@ Styling is Tailwind CSS v4 with shared global styling in `src/app/globals.css`, 
 
 The root layout hosts Base UI action toasts. Client actions use `src/lib/toast.ts` for transient success and error feedback. The viewport is fixed and persists across route transitions. Forms and recovery screens render persistent validation, load failures, and confirmation details in place.
 
+Firewall rule, Tunnel, Reusable List, Access Policy, and R2 bucket details, plus device cards, share `ManageInCloudflare`. Each page gets the configured account ID through `useCloudflareAccountId` and the authenticated `GET /api/v1/cloudflare/account` endpoint. The shortcut opens a new tab for the supplied Cloudflare resource ID or bucket name. `src/lib/cloudflare-dashboard.ts` validates the account ID, encodes the resource identifier as a path segment, and selects the path with a switch on `target.kind`. Pages should use this component and route builder for new shortcuts.
+
+Dashboard paths under `https://dash.cloudflare.com/{accountId}`
+
+| Target kind | Path |
+| --- | --- |
+| `firewall` | `/one/traffic-policies/policies/{id}/details` |
+| `tunnel` | `/tunnels/{id}/overview` |
+| `device` | `/one/team-resources/devices/{id}` |
+| `list` | `/one/reusable-components/lists/{id}` |
+| `policy` | `/one/access-controls/policies/{id}` |
+| `bucket` | `/r2/default/buckets/{bucketName}` |
+
 ## Backend module map
 
 `ApiAccessModule` registers `JwtAuthGuard` globally. Management handlers require a valid local-admin JWT and the verified setup marker. `@ApiAccess('public')` permits anonymous requests to the API greeting, login, first-admin creation, setup status, and server profile. `@ApiAccess('setup')` permits the authenticated admin to read their session and complete wizard steps before setup is verified.

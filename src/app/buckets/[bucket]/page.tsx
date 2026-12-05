@@ -8,7 +8,7 @@ import { Modal } from '@/components/ui/Modal';
 import { createR2Object, deleteR2Object, getR2BucketObjects, getR2BucketDomain, previewR2Object, getR2Bucket, getCloudflareConfig } from '@/lib/api';
 import { R2Bucket, R2Object } from '@shared/types';
 import { ArrowLeft, Upload, Trash2, RefreshCw, File, AlertTriangle, HardDrive, Folder, ChevronRight, Eye, Download, Copy, FileImage, FileText, Archive, ExternalLink } from 'lucide-react';
-
+import ManageInCloudflare, { useCloudflareAccountId } from '@/components/cloudflare/ManageInCloudflare';
 interface TreeNode {
   name: string;
   key: string;
@@ -20,6 +20,7 @@ interface TreeNode {
 }
 
 export default function BucketDetailPage() {
+  const accountId = useCloudflareAccountId();
   const params = useParams();
   const router = useRouter();
   const bucketName = decodeURIComponent(params.bucket as string);
@@ -42,7 +43,6 @@ export default function BucketDetailPage() {
   const [previewContent, setPreviewContent] = useState<string | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [bucket, setBucket] = useState<R2Bucket>({} as R2Bucket);
-  const [accountId, setAccountId] = useState('');
   const fetchObjects = useCallback(async () => {
     setLoading(true);
     try {
@@ -84,11 +84,6 @@ export default function BucketDetailPage() {
     fetchBucket();
     fetchObjects();
     fetchDomain();
-    getCloudflareConfig().then(res => {
-      if (res.data.result) {
-        setAccountId(res.data.result.accountId);
-      }
-    })
   }, [bucketName, fetchObjects, fetchDomain, fetchBucket]);
 
   const tree = useMemo(() => {
@@ -383,9 +378,11 @@ export default function BucketDetailPage() {
           {
             accountId &&
             <div className="flex flex-col gap-2 md:items-end">
-              <a href={`https://dash.cloudflare.com/${accountId}/r2/default/buckets/${bucketName}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 text-sm text-[#f38020] hover:text-[#ff9a3c]">
+              <ManageInCloudflare accountId={accountId} target={{ kind: 'bucket', id: bucketName }} />
+
+              {/* <a href={`https://dash.cloudflare.com/${accountId}/r2/default/buckets/${bucketName}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 text-sm text-[#f38020] hover:text-[#ff9a3c]">
                 <HardDrive className="w-4 h-4" /> View more details <ExternalLink className="w-3.5 h-3.5" />
-              </a>
+              </a> */}
             </div>
           }
         </div>

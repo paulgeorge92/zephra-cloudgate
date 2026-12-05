@@ -10,8 +10,10 @@ import ResourceDeletionModal from '@/components/cloudflare/ResourceDeletionModal
 import type { AccessApp, AccessCondition, AccessPolicy } from '@shared/types';
 import PolicyConditionSummary from '@/components/policies/PolicyConditionSummary';
 import { usePolicySelectorOptions, type PolicySelectorOptions } from '@/components/policies/usePolicySelectorOptions';
+import ManageInCloudflare, { useCloudflareAccountId } from '@/components/cloudflare/ManageInCloudflare';
 
 export default function PolicyDetailPage() {
+  const accountId = useCloudflareAccountId();
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const [details, setDetails] = useState<{ id: string; policy?: AccessPolicy; apps?: AccessApp[]; error?: string }>();
@@ -271,7 +273,9 @@ export default function PolicyDetailPage() {
               <DetailRow label="Purpose Justification" value={policy.purpose_justification_required ? "Optional" : "Disabled"} />
 
               <div className="pt-4 border-t border-white/5">
-                <a
+                <ManageInCloudflare accountId={accountId} target={{ kind: 'policy', id: policy.id }} />
+
+                {/* <a
                   href={`https://dash.cloudflare.com/${policy.account_id || '0'}/one/access-controls/policies/${policy.id}/edit`}
                   target="_blank"
                   rel="noreferrer"
@@ -279,7 +283,7 @@ export default function PolicyDetailPage() {
                 >
                   Manage in Cloudflare
                   <ExternalLink className="w-4 h-4" />
-                </a>
+                </a> */}
               </div>
             </div>
           </div>
