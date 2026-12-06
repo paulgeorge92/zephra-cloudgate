@@ -10,6 +10,7 @@ import { TunnelsModule } from './tunnels/tunnels.module';
 import { UsersModule } from './users/users.module';
 import { CloudflareModule } from './cloudflare/cloudflare.module';
 import { DevicesModule } from './devices/devices.module';
+import { DeviceProfilesModule } from './device-profiles/device-profiles.module';
 import { PoliciesModule } from './policies/policies.module';
 import { ListsModule } from './lists/lists.module';
 import { DomainsModule } from './domains/domains.module';
@@ -34,6 +35,7 @@ import { NotificationsModule } from './notifications/notifications.module';
     UsersModule,
     CloudflareModule,
     DevicesModule,
+    DeviceProfilesModule,
     PoliciesModule,
     ListsModule,
     DomainsModule,

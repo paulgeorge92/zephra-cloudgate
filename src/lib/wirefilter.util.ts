@@ -127,9 +127,9 @@ function formatScalar(value: string, selector: FirewallField, operator: Firewall
   return JSON.stringify(value);
 }
 
-function buildCondition(condition: WirefilterCondition): string {
-  const selector = CONFIG.Fields.find(field => field.wf_string === condition.field && !field.deprecated);
-  const operator = getOperatorsForField(condition.field).find(operator => operator.ui_string === condition.operator);
+function buildCondition(condition: WirefilterCondition, fields: readonly FirewallField[]): string {
+  const selector = fields.find(field => field.wf_string === condition.field && !field.deprecated);
+  const operator = getOperatorsForField(condition.field, fields).find(operator => operator.ui_string === condition.operator);
   if (!selector || !operator) throw new Error('Select a field and a compatible operator.');
   const field = selector.wf_string;
   const text = typeof condition.value === 'string' ? condition.value.trim() : '';
@@ -160,11 +160,11 @@ function buildCondition(condition: WirefilterCondition): string {
   return operator.neg ? 'not(' + term + ')' : term;
 }
 
-export function stringifyWirefilter(blocks: WirefilterBlock[]): string {
+export function stringifyWirefilter(blocks: WirefilterBlock[], fields: readonly FirewallField[] = CONFIG.Fields): string {
   return blocks.map((block, blockIndex) => {
     if (!block.conditions.length) throw new Error('Add a condition to group ' + (blockIndex + 1) + '.');
     const group = block.conditions.map((condition, index) => {
-      try { return buildCondition(condition); } catch (error) {
+      try { return buildCondition(condition, fields); } catch (error) {
         const message = error instanceof Error ? error.message : 'Complete this condition.';
         throw new Error('Group ' + (blockIndex + 1) + ', condition ' + (index + 1) + '. ' + message);
       }
@@ -173,7 +173,7 @@ export function stringifyWirefilter(blocks: WirefilterBlock[]): string {
   }).join(' or ');
 }
 
-export function loadWirefilterBlocks(expression: string, fields: FirewallField[]): WirefilterBlock[] | undefined {
+export function loadWirefilterBlocks(expression: string, fields: readonly FirewallField[]): WirefilterBlock[] | undefined {
   const parsed = parseWirefilter(expression);
   if (!parsed) return [];
   function readCondition(node: WirefilterExpression): WirefilterCondition | undefined {
@@ -185,7 +185,7 @@ export function loadWirefilterBlocks(expression: string, fields: FirewallField[]
     const field = fields.find(field => mapped === field.splat && match.field === (mapped ? arrayField(field) : field.wf_string));
     if (!field) return;
     const operator = PRESENCE_FIELDS.has(field.wf_string) ? '==' : negated ? 'not ' + match.operator : match.operator;
-    if (!getOperatorsForField(field.wf_string).some(item => item.ui_string === operator)) return;
+    if (!getOperatorsForField(field.wf_string, fields).some(item => item.ui_string === operator)) return;
     return { field: field.wf_string, operator, value: match.values ?? match.value };
   }
 
@@ -202,7 +202,7 @@ export function loadWirefilterBlocks(expression: string, fields: FirewallField[]
     blocks.push({ conditions });
   }
   // Identical tokens guarantee that typed operands, array scope and grouping survive a visual round trip.
-  try { return sameWirefilterTokens(expression, stringifyWirefilter(blocks)) ? blocks : undefined; }
+  try { return sameWirefilterTokens(expression, stringifyWirefilter(blocks, fields)) ? blocks : undefined; }
   catch { return undefined; }
 }
 
@@ -215,8 +215,8 @@ export function getSelectors(layer: string, conditionType: 'traffic' | 'identity
   return CONFIG.Fields.filter((f) => !f.deprecated && f.filters.includes(layerKey) && f.condition_type === conditionType);
 }
 
-export function getOperatorsForField(fieldWf: string): FirewallOperator[] {
-  const field = CONFIG.Fields.find((f) => f.wf_string === fieldWf);
+export function getOperatorsForField(fieldWf: string, fields: readonly FirewallField[] = CONFIG.Fields): FirewallOperator[] {
+  const field = fields.find((f) => f.wf_string === fieldWf);
   if (!field) return [];
 
   return CONFIG.Operators.filter((op) => !op.deprecated && field.operators.includes(op.ui_string));

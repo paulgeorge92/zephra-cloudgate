@@ -18,6 +18,8 @@ import { PoliciesModule } from '../policies/policies.module';
 import { ListsModule } from '../lists/lists.module';
 import { FirewallModule } from '../firewall/firewall.module';
 import { DevicesModule } from '../devices/devices.module';
+import { DeviceProfilesModule } from '../device-profiles/device-profiles.module';
+import { DeviceProfilesService } from '../device-profiles/device-profiles.service';
 import type { DeviceDetail } from '../shared/types';
 import { CloudflareRequestError, CloudflareService } from '../cloudflare/cloudflare.service';
 import type { CloudflareAccessApplication, CloudflareAccessPolicy, CloudflareDNSRecord, CloudflareGatewayRule, CloudflareResponse, CloudflareTunnel, CloudflareTunnelConfig } from '../cloudflare/cloudflare.types';
@@ -41,7 +43,7 @@ function requireResult<T>({ data }: { data: RequestResponse<T> }): T {
   return data.result;
 }
 
-@Module({ imports: [ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true }), ApiAccessModule, ApplicationsModule, DnsModule, UsersModule, TunnelsModule, PoliciesModule, ListsModule, FirewallModule, DevicesModule] })
+@Module({ imports: [ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true }), ApiAccessModule, ApplicationsModule, DnsModule, UsersModule, TunnelsModule, PoliciesModule, ListsModule, FirewallModule, DevicesModule, DeviceProfilesModule] })
 class AdminTestModule {}
 
 test('identity migration preserves legacy admin credentials and separates an imported membership', () => {
@@ -223,6 +225,42 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
     assert.equal(physicalDevice.mock.callCount(), 0);
     assert.equal(requireResult(await request<DeviceDetail>('GET', `/devices/${id}`, undefined, token)).name, 'Example client');
     assert.equal(physicalDevice.mock.callCount(), 1);
+  });
+
+  await t.test('device profile settings and mutations are protected management routes', async profileTest => {
+    const path = '/device-profiles';
+    const id = '12345678-1234-4123-8123-123456789012';
+    const service = app.get(DeviceProfilesService);
+    const list = profileTest.mock.method(service, 'list', async () => ({ profiles: [], errors: [] }));
+    for (const [method, route] of [['GET', path], ['GET', `${path}/${id}/deletion-preview`], ['POST', path], ['PATCH', `${path}/${id}`],
+      ['PUT', `${path}/${id}/split-tunnels`], ['PUT', `${path}/${id}/fallback-domains`], ['DELETE', `${path}/${id}`]]) {
+      assert.equal((await request(method, route)).status, 401);
+    }
+    assert.equal(list.mock.callCount(), 0);
+    const inventory = await request('GET', path, undefined, token);
+    assert.equal(inventory.status, 200);
+    assert.deepEqual(requireResult(inventory), { profiles: [], errors: [] });
+    assert.equal((await request('DELETE', `${path}/${id}`, {}, token)).status, 400);
+  });
+
+  await t.test('device control and posture routes require a verified administrator', async () => {
+    const id = '12345678-1234-7123-8123-123456789012';
+    const registration = '12345678-1234-4123-8123-123456789011';
+    const path = `/devices/${id}`;
+    const posture = `/devices/posture/${id}`;
+    const revoke = `${path}/registrations/${registration}/revocation`;
+    for (const [method, route] of [['PATCH', `${path}/tags`], ['POST', `${path}/profile-assignment/review`],
+      ['PATCH', `${path}/profile-assignment`], ['GET', revoke], ['POST', revoke], ['GET', posture], ['POST', `${posture}/review`], ['PATCH', posture],
+      ['GET', `${path}/actions/revoke`], ['POST', `${path}/actions/revoke`], ['GET', `${path}/actions/delete`], ['POST', `${path}/actions/delete`]]) {
+      assert.equal((await request(method, route)).status, 401);
+    }
+    assert.equal((await request('GET', '/devices?tag=bad-filter', undefined, token)).status, 400);
+    assert.equal((await request('PATCH', `${path}/tags`, {}, token)).status, 400);
+    assert.equal((await request('PATCH', `${path}/profile-assignment`, {}, token)).status, 400);
+    assert.equal((await request('POST', revoke, {}, token)).status, 400);
+    assert.equal((await request('POST', `${path}/actions/delete`, {}, token)).status, 400);
+    assert.equal((await request('GET', `${path}/actions/invalid`, undefined, token)).status, 400);
+    assert.equal((await request('PATCH', posture, {}, token)).status, 400);
   });
 
   await t.test('local applications save independently and retain optional Access links across imports', async (appTest) => {

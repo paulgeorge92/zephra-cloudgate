@@ -10,6 +10,8 @@ import type { ConfirmResourceDeletion, ReferencedResourceKind, ResourceDeletionP
 import type { ChangeFirewallPolicy, CreateFirewallPolicyData, FirewallPolicyOrderPreview, FirewallVirtualNetwork, MoveFirewallPolicy } from '@shared/types';
 import type { ConfirmTunnelHostnameChange, TunnelHostnameChange, TunnelHostnamePreview } from '@shared/types';
 import type { DeviceDetail, DeviceHistory, DeviceInventoryResponse, DeviceRegistration, DeviceSyntheticTest, DeviceTelemetry } from '@shared/types';
+import type { DeviceAction, DeviceActionPreview, DeviceAssignmentPreview, DeviceAssignmentRequest, DevicePostureChanges, DevicePostureDraft, DevicePostureReview, DeviceRevocationPreview, DeviceTagChanges } from '@shared/types';
+import type { DeviceProfile, DeviceProfileDeletePreview, DeviceProfileFallbackChange, DeviceProfileInventory, DeviceProfileRegistration, DeviceProfileRouting, DeviceProfileRoutingChange, DeviceProfileSettings, DeviceProfileType } from '@shared/types';
 import { User, Application, DashboardSummary, SystemStats, WeatherStats, Tunnel, TunnelDetail, FirewallPolicy, SetupStatus, ServerProfile, SetupAdminData, CloudflareConfigData, SmtpConfigData, CreateApplicationData, CreateUserData, UpdateUserData, IngressRule, AuthResponse, RequestResponse, AccessApp, DevicePostureRule, FirewallContentCategory, ReusableList, DiskStats, SetupVerificationResult, R2Object, R2Bucket, R2BucketURL } from '@shared/types';
 import type { CloudflareAccessApplication, CloudflareResponse } from '@cloudflare';
 import type { ApplicationAccessOption, ApplicationPolicyOption, ConfirmUserDeletion, ServerLogoUploadResult, UpdateAdminProfileData, UpdateAdminProfileResult, UpdateApplicationData, UserDeletionPreview } from '@shared/types';
@@ -155,7 +157,7 @@ export const deleteUser = (id: string, data: ConfirmUserDeletion) => api.delete<
 //#endregion
 
 //#region Devices & Profiles API requests
-export const getDevices = (params?: { search?: string; cursor?: string }, signal?: AbortSignal) =>
+export const getDevices = (params?: { search?: string; cursor?: string; tag?: string }, signal?: AbortSignal) =>
   api.get<DeviceInventoryResponse>('/api/v1/devices', { params, signal });
 const devicePath = (id: string) => `/api/v1/devices/${encodeURIComponent(id)}`;
 export const getDevice = (id: string, signal?: AbortSignal) => api.get<RequestResponse<DeviceDetail>>(devicePath(id), { signal });
@@ -163,10 +165,42 @@ export const getDeviceTelemetry = (id: string, signal?: AbortSignal) => api.get<
 export const getDeviceRegistrations = (id: string, signal?: AbortSignal) => api.get<RequestResponse<DeviceRegistration[]>>(`${devicePath(id)}/registrations`, { signal });
 export const getDeviceHistory = (id: string, signal?: AbortSignal) => api.get<RequestResponse<DeviceHistory>>(`${devicePath(id)}/history`, { signal });
 export const getDeviceSyntheticTests = (id: string, signal?: AbortSignal) => api.get<RequestResponse<DeviceSyntheticTest[]>>(`${devicePath(id)}/synthetic-tests`, { signal });
-export const getDevicePostureRules = () => api.get<RequestResponse<DevicePostureRule[]>>('/api/v1/devices/posture');
-/* export const getDeviceProfiles = () => api.get<RequestResponse<DeviceProfile[]>>('/api/v1/device_profiles');
-export const createDeviceProfile = (name: string) => api.post<RequestResponse<DeviceProfile>>('/api/v1/device_profiles', { name });
-export const setDeviceProfile = (deviceId: string, profileId: string) => api.post<void>(`/api/v1/devices/${deviceId}/profile`, { profileId }); */
+export const getDevicePostureRules = (signal?: AbortSignal) => api.get<RequestResponse<DevicePostureRule[]>>('/api/v1/devices/posture', { signal });
+export const patchDeviceTags = (id: string, data: DeviceTagChanges) =>
+  api.patch<RequestResponse<{ tags: Record<string, string> }>>(`${devicePath(id)}/tags`, data);
+export const previewDeviceAssignment = (id: string, data: DeviceAssignmentRequest) =>
+  api.post<RequestResponse<DeviceAssignmentPreview>>(`${devicePath(id)}/profile-assignment/review`, data);
+export const changeDeviceAssignment = (id: string, data: DeviceAssignmentRequest & { confirmation: string }) =>
+  api.patch<RequestResponse<{ tags: Record<string, string> }>>(`${devicePath(id)}/profile-assignment`, data);
+const revocationPath = (id: string, registrationId: string) =>
+  `${devicePath(id)}/registrations/${encodeURIComponent(registrationId)}/revocation`;
+export const getRevocationReview = (id: string, registrationId: string, signal?: AbortSignal) =>
+  api.get<RequestResponse<DeviceRevocationPreview>>(revocationPath(id, registrationId), { signal });
+export const revokeDeviceRegistration = (id: string, registrationId: string, confirmation: string) =>
+  api.post<RequestResponse<{ revokedAt: string }>>(revocationPath(id, registrationId), { confirmation });
+const deviceActionPath = (id: string, action: DeviceAction) => `${devicePath(id)}/actions/${action}`;
+export const getDeviceActionReview = (id: string, action: DeviceAction, signal?: AbortSignal) =>
+  api.get<RequestResponse<DeviceActionPreview>>(deviceActionPath(id, action), { signal });
+export const applyDeviceAction = (id: string, action: DeviceAction, confirmation: string) =>
+  api.post<RequestResponse<{ id: string }>>(deviceActionPath(id, action), { confirmation });
+const posturePath = (id: string) => `/api/v1/devices/posture/${encodeURIComponent(id)}`;
+export const getDevicePosture = (id: string, signal?: AbortSignal) =>
+  api.get<RequestResponse<DevicePostureDraft>>(posturePath(id), { signal });
+export const reviewDevicePosture = (id: string, revision: string, changes: DevicePostureChanges) =>
+  api.post<RequestResponse<DevicePostureReview>>(`${posturePath(id)}/review`, { revision, changes });
+export const patchDevicePosture = (id: string, revision: string, changes: DevicePostureChanges, confirmation: string) =>
+  api.patch<RequestResponse<DevicePostureDraft>>(posturePath(id), { revision, changes, confirmation });
+const deviceProfilePath = (id: string) => `/api/v1/device-profiles/${encodeURIComponent(id)}`;
+export const getDeviceProfiles = (signal?: AbortSignal) => api.get<RequestResponse<DeviceProfileInventory>>('/api/v1/device-profiles', { signal });
+export const getDeviceProfile = (id: string, signal?: AbortSignal) => api.get<RequestResponse<DeviceProfile>>(deviceProfilePath(id), { signal });
+export const createDeviceProfile = (type: DeviceProfileType, settings: DeviceProfileSettings) => api.post<RequestResponse<DeviceProfile>>('/api/v1/device-profiles', { type, settings });
+export const updateDeviceProfile = (id: string, revision: string, settings: DeviceProfileSettings) => api.patch<RequestResponse<DeviceProfile>>(deviceProfilePath(id), { revision, settings });
+export const getProfileRegistrations = (id: string, signal?: AbortSignal) => api.get<RequestResponse<DeviceProfileRegistration[]>>(`${deviceProfilePath(id)}/registrations`, { signal });
+export const getProfileRouting = (id: string, signal?: AbortSignal) => api.get<RequestResponse<DeviceProfileRouting>>(`${deviceProfilePath(id)}/routing`, { signal });
+export const updateProfileSplitTunnels = (id: string, change: DeviceProfileRoutingChange) => api.put<RequestResponse<DeviceProfileRouting>>(`${deviceProfilePath(id)}/split-tunnels`, change);
+export const updateProfileFallback = (id: string, change: DeviceProfileFallbackChange) => api.put<RequestResponse<DeviceProfileRouting>>(`${deviceProfilePath(id)}/fallback-domains`, change);
+export const getProfileDeletionPreview = (id: string, signal?: AbortSignal) => api.get<RequestResponse<DeviceProfileDeletePreview>>(`${deviceProfilePath(id)}/deletion-preview`, { signal });
+export const deleteDeviceProfile = (id: string, confirmation: string) => api.delete<RequestResponse<{ id: string }>>(deviceProfilePath(id), { data: { confirmation, acknowledged: true } });
 //#endregion
 
 //#region Firewall API Requests

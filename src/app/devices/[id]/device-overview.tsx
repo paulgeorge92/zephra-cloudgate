@@ -1,13 +1,18 @@
 'use client';
 
 import { Activity, Cpu, Fingerprint, Globe, ShieldCheck, Tag, UserRound, Wifi } from 'lucide-react';
+import Link from 'next/link';
+import { useState } from 'react';
 import type { DeviceDetail, DeviceNetworkAddress, DeviceTelemetry } from '@shared/types';
 import { devicePlatform, formatDeviceDate, profileName, warpMode, warpStatus } from '../device-display';
 import { DetailFields, DetailPanel, flag, measure, SectionEmpty } from './device-detail-ui';
+import { DeviceAssignmentDialog, DeviceTagEditor, RequestedProfiles } from './device-control';
 
-export function DeviceOverview({ device }: { device: DeviceDetail }) {
+export function DeviceOverview({ device, reload }: { device: DeviceDetail; reload: () => void }) {
+  const [editor, setEditor] = useState<'assignment' | 'tags'>();
   const tags = Object.entries(device.tags).sort(([first], [second]) => first.localeCompare(second));
   const profile = device.profile;
+  const onSaved = () => { setEditor(undefined); reload(); };
 
   return (
     <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
@@ -36,13 +41,16 @@ export function DeviceOverview({ device }: { device: DeviceDetail }) {
             ]} optional />
           ) : <SectionEmpty>Cloudflare has no last-seen user for this device.</SectionEmpty>}
         </DetailPanel>
-        <DetailPanel title="Last observed device profile" icon={ShieldCheck}>
+        <DetailPanel title="Last observed device profile" icon={ShieldCheck}
+          action={!device.deleted_at && <button type="button" className="btn-ghost text-sm" onClick={() => setEditor('assignment')}>Assign profile</button>}>
           {profile ? <DetailFields fields={[
-            ['Profile', profileName(profile)], ['Profile ID', profile.id], ['Default profile', flag(profile.default, 'Yes', 'No')],
+            ['Profile', <Link key="profile-link" href={`/devices/profiles/${encodeURIComponent(profile.id)}`} className="text-orange-300 hover:underline">{profileName(profile)}</Link>], ['Profile ID', profile.id], ['Default profile', flag(profile.default, 'Yes', 'No')],
             ['Profile updated', formatDeviceDate(profile.updated_at)], ['Profile status', profile.deleted ? 'Deleted' : undefined],
           ]} optional /> : <SectionEmpty>No profile was returned with the last-seen registration.</SectionEmpty>}
+          <div className="mt-4 empty:hidden"><RequestedProfiles tags={device.tags} /></div>
         </DetailPanel>
-        <DetailPanel title="Device tags" icon={Tag}>
+        <DetailPanel title="Device tags" icon={Tag}
+          action={!device.deleted_at && <button type="button" className="btn-ghost text-sm" onClick={() => setEditor('tags')}>Edit tags</button>}>
           {tags.length ? <dl className="flex flex-wrap gap-2">
             {tags.map(([key, value]) => <div key={key} className="flex max-w-full flex-wrap items-center gap-x-2 rounded-lg border border-white/10 bg-white/4 px-3 py-2 text-xs">
               <dt className="wrap-break-word font-semibold text-slate-300">{key}</dt>
@@ -51,6 +59,8 @@ export function DeviceOverview({ device }: { device: DeviceDetail }) {
           </dl> : <SectionEmpty>No device tags.</SectionEmpty>}
         </DetailPanel>
       </div>
+      {editor === 'tags' && <DeviceTagEditor device={device} onClose={() => setEditor(undefined)} onSaved={onSaved} />}
+      {editor === 'assignment' && <DeviceAssignmentDialog device={device} onClose={() => setEditor(undefined)} onSaved={onSaved} />}
     </div>
   );
 }

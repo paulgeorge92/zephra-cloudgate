@@ -12,8 +12,8 @@ import type {
 export class DevicesService {
   constructor(private readonly cloudflare: CloudflareService) {}
 
-  async findAll(search?: string, cursor?: string): Promise<DeviceInventoryResponse> {
-    const response = await this.read(() => this.cloudflare.getDevices({ search, cursor }), 'device inventory');
+  async findAll(search?: string, cursor?: string, tag?: string): Promise<DeviceInventoryResponse> {
+    const response = await this.read(() => this.cloudflare.getDevices({ search, cursor, ...(tag && { tag }) }), 'device inventory');
     if (!Array.isArray(response.result)) throw new BadGatewayException('Cloudflare returned invalid device inventory.');
     const nextCursor = response.result_info?.cursor || undefined;
     if (nextCursor && nextCursor === cursor) throw new BadGatewayException('Cloudflare repeated the device inventory cursor.');
@@ -159,6 +159,7 @@ function deviceSummary(device: CloudflareDevice): Device {
     last_seen_at: observationTime(device.last_seen_at) ?? null,
     user: deviceUser(device.last_seen_user),
     profile: profileSummary(device.last_seen_registration?.policy),
+    ...(device.tags && { tags: Object.fromEntries(Object.entries(device.tags).filter(([, value]) => typeof value === 'string')) }),
   };
 }
 

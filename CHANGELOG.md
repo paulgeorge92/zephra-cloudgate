@@ -6,6 +6,9 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Added
 
+- Revoke WARP access for a physical device or delete the device and its registrations from Device Details. Review the affected enrollments before confirming.
+- Edit Cloudflare posture checks after reviewing affected Access and Gateway resources. Edit and filter device tags, review a profile assignment for a selected device, and revoke an individual WARP registration.
+- Manage Cloudflare WARP and Browser Extension profiles from Devices. Search and view profiles, review targeting and precedence, edit Split Tunnels and Local Domain Fallback, and preview dependencies before deleting custom profiles.
 - Search and page through Cloudflare devices and open a detail screen with hardware, tags, profiles, and registrations. View the latest WARP status, connection history, and synthetic test results when Cloudflare provides them.
 - Create DNS, Network, and HTTP Gateway rules with both traffic and identity expressions. The wizard supports visual conditions and advanced Wirefilter. Rule details show the saved Cloudflare expressions.
 - Show scalar and array conditions, nested logic, and port exclusions in the visual breakdown of saved Gateway rules. Preserve the full Cloudflare expression and display unrecognized clauses inline.
@@ -37,6 +40,11 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Fixed
 
+- Verify edited posture settings after Cloudflare normalizes values or briefly returns an older version. Show a single save error with the affected settings and a reload action if verification still fails.
+- Edit device profile targeting as visual conditions and individual values, with Advanced Wirefilter available for complex expressions.
+- Decode device profile targeting rules into readable conditions and individual values in profile details and save review.
+- Align the Device Profile detail panels and keep routing actions visible when a profile has long Split Tunnel or Local Domain Fallback lists.
+- Show valid filtered device profile results, including an empty Browser Extension list, when Cloudflare reports an unfiltered count.
 - Keep inactive and repeated Cloudflare device records out of the Devices inventory. Show each device ID so records with the same name can be distinguished.
 - Show Cloudflare health for each linked tunnel separately from origin health. Tunnel application counts use saved CloudGate application links.
 - Show save, import, and other action results as dismissible toasts that stay visible while scrolling and across navigation.

@@ -6,6 +6,11 @@ This is the durable feature/change ledger requested for the memory bank. Dates r
 
 ### Fixed
 
+- Verify posture saves against the edited settings, handle normalized durations and delayed readback, and show one error with a reload option when Cloudflare reports different values (`DEV-03`).
+- Show decoded, editable conditions on the Device Profile edit screen and preserve complex rules in Advanced Wirefilter (`DEV-03`).
+- Display decoded device profile targeting with the same condition layout as Gateway rule details (`DEV-03`).
+- Align the Device Profile detail layout and routing actions across desktop and mobile (`DEV-03`).
+- Accept empty Browser Extension profile lists and other valid filtered device profile results despite Cloudflare's unfiltered count (`DEV-03`).
 - Restore the active-registration filter and deduplicate Devices inventory cards by Cloudflare device ID (`DEV-02`).
 - Preserve traffic and identity conditions through Gateway rule creation and readback. Add advanced Wirefilter and validate incomplete visual conditions (`GW-02`).
 - Resolve saved Gateway rules with scalar IP matches, excluded port sets, nested logic, and array quantifiers in the visual breakdown. Preserve unfamiliar clauses and the original Cloudflare text (`GW-02`).
@@ -39,6 +44,9 @@ This is the durable feature/change ledger requested for the memory bank. Dates r
 
 ### Added
 
+- Revoke a device's WARP access or delete its Cloudflare device record and associated registrations. Preview the affected enrollments and verify the outcome before reporting success (`DEV-03`).
+- Edit existing device posture checks with an Access and Gateway impact review, find devices by tag, request an individual profile through Cloudflare targeting, and revoke a selected WARP registration (`DEV-03`).
+- Manage Cloudflare WARP and Browser Extension profiles, including the Default WARP settings, routing, and dependency-checked custom profile deletion (`DEV-03`).
 - Search Cloudflare physical devices and view their inventory, registration profiles, live WARP telemetry, and available diagnostics on a dedicated detail page (`DEV-02`).
 - Send email for new individual Cloudflare Access grants and offer SMTP testing, delivery history, and retries in Settings (`APP-13`).
 - Track and retry interrupted application rollbacks from Applications while preserving existing SQLite records and required Access protection (`APP-12`).

@@ -331,6 +331,7 @@ export interface Device {
   os_version_extra?: string;
   public_ip?: string;
   profile?: DeviceProfileSummary;
+  tags?: Record<string, string>;
 }
 
 export interface DeviceProfileSummary {
@@ -368,6 +369,44 @@ export interface DeviceRegistration {
   tunnel_type?: string;
   virtual_ipv4?: string;
   virtual_ipv6?: string;
+}
+
+export interface DeviceTagChanges {
+  before: Record<string, string>;
+  after: Record<string, string>;
+}
+
+export interface DeviceAssignmentRequest {
+  type: DeviceProfileType;
+  profileId: string | null;
+}
+
+export interface DeviceAssignmentPreview extends DeviceAssignmentRequest {
+  confirmation: string;
+  tag: string;
+  profileName?: string;
+  precedence?: number;
+  previousMatch?: string;
+  proposedMatch?: string;
+  higherPriority: { id: string; name: string; precedence: number }[];
+  observedProfile?: DeviceProfileSummary;
+}
+
+export interface DeviceRevocationPreview {
+  confirmation: string;
+  deviceName: string;
+  registrationId: string;
+  user?: Device['user'];
+  revokedAt?: string;
+}
+
+export type DeviceAction = 'revoke' | 'delete';
+
+export interface DeviceActionPreview {
+  deviceId: string;
+  deviceName: string;
+  registrations: Pick<DeviceRegistration, 'id' | 'status' | 'registration_type' | 'user'>[];
+  confirmation?: string;
 }
 
 export interface DeviceNetworkAddress {
@@ -440,58 +479,83 @@ export interface DeviceSyntheticTest {
   latestMs?: number;
 }
 
+export type DeviceProfileType = 'warp' | 'browser_extension';
+
+export interface DeviceProfileSettings {
+  name?: string;
+  description?: string;
+  enabled?: boolean;
+  match?: string;
+  precedence?: number;
+  browser_extension_config?: { proxy_control: 'locked' | 'unlocked'; proxy_enabled: boolean };
+  service_mode_v2?: { mode: string; port?: number };
+  tunnel_protocol?: string;
+  support_url?: string;
+  auto_connect?: number;
+  captive_portal?: number;
+  lan_allow_minutes?: number;
+  lan_allow_subnet_size?: number;
+  allow_mode_switch?: boolean;
+  allow_updates?: boolean;
+  allowed_to_leave?: boolean;
+  switch_locked?: boolean;
+  uninstall_protection?: boolean;
+  enable_device_credential_authentication?: boolean;
+  disable_auto_fallback?: boolean;
+  exclude_office_ips?: boolean;
+  register_interface_ip_with_dns?: boolean;
+  sccm_vpn_boundary_support?: boolean;
+  enable_netbt?: boolean;
+}
+
 export interface DeviceProfile {
-  policy_id: string;
+  id: string;
+  cloudflareId?: string;
   name: string;
-  description: string;
-  default: boolean;
-  enabled: boolean;
-  match: string;
-  precedence: number;
-  allow_mode_switch: boolean;
-  allow_updates: boolean;
-  allowed_to_leave: boolean;
-  auto_connect: number;
-  captive_portal: number;
-  disable_auto_fallback: boolean;
-  service_mode_v2: {
-    mode: string;
-  };
-  gateway_unique_id: string;
-  support_url: string;
-  switch_locked: boolean;
-  include: {
-    address?: string;
-    host?: string;
-    description: string;
-  }[];
-  always_include: {
-    ip: string;
-  }[];
-  always_exclude: {
-    ip: string;
-  }[];
-  exclude_office_ips: boolean;
-  fallback_domains: {
-    suffix: string;
-  }[];
-  dns_search_suffixes: string[];
-  register_interface_ip_with_dns: boolean;
-  sccm_vpn_boundary_support: boolean;
-  speed_test_settings: {
-    exclude_servers: {
-      throughput_base_url: string;
-      turn_server_host_with_port: string;
-    };
-    include_servers: {
-      throughput_base_url: string;
-      turn_server_host_with_port: string;
-    };
-    exclude_ips: { ip: string }[];
-    include_ips: { ip: string }[];
-  };
-  enable_netbt: boolean;
-  tunnel_protocol: string;
+  type: DeviceProfileType;
+  isDefault: boolean;
+  revision: string;
+  settings: DeviceProfileSettings;
+}
+
+export interface DeviceProfileInventory {
+  profiles: DeviceProfile[];
+  errors: { scope: 'default' | DeviceProfileType; message: string }[];
+}
+
+export type DeviceProfileRoute = ({ address: string; host?: never } | { host: string; address?: never }) & { description?: string };
+export interface DeviceProfileFallbackDomain { suffix: string; dns_server?: string[]; description?: string }
+export interface DeviceProfileRouting {
+  mode: 'include' | 'exclude' | 'unknown';
+  routes: DeviceProfileRoute[];
+  fallbackDomains: DeviceProfileFallbackDomain[];
+  revision: string;
+}
+
+export interface DeviceProfileRoutingChange {
+  revision: string;
+  mode: 'include' | 'exclude';
+  routes: DeviceProfileRoute[];
+}
+
+export interface DeviceProfileFallbackChange {
+  revision: string;
+  domains: DeviceProfileFallbackDomain[];
+}
+
+export interface DeviceProfileRegistration {
+  id: string;
+  deviceId: string;
+  deviceName: string;
+  email?: string;
+  lastSeen?: string;
+}
+
+export interface DeviceProfileDeletePreview {
+  name: string;
+  registrations: DeviceProfileRegistration[];
+  references: { id: string; name: string; kind: 'deployment group' | 'DEX test' }[];
+  confirmation?: string;
 }
 
 export interface ServerProfile {
@@ -525,7 +589,23 @@ export interface DevicePostureRule {
   schedule?: string;
   expiration?: string;
   match?: DevicePostureMatch[];
-  input?: any;
+  input?: Record<string, unknown>;
+  enabled?: boolean;
+}
+
+export type DevicePostureChanges = Partial<Pick<DevicePostureRule, 'name' | 'description' | 'schedule' | 'expiration' | 'match' | 'input'>> & {
+  removeInput?: string[];
+};
+
+export interface DevicePostureReview {
+  rule: DevicePostureRule;
+  references: ResourceDeletionReference[];
+  confirmation: string;
+}
+
+export interface DevicePostureDraft {
+  rule: DevicePostureRule;
+  revision: string;
 }
 
 export interface FirewallVirtualNetwork {

@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { ArrowRight, ChevronLeft, ChevronRight, HardDrive, Search } from 'lucide-react';
+import { ArrowRight, ChevronLeft, ChevronRight, HardDrive, Search, ShieldCheck, SlidersHorizontal, Tag } from 'lucide-react';
 import AppLayout from '@/components/layout/AppLayout';
 import ManageInCloudflare, { useCloudflareAccountId } from '@/components/cloudflare/ManageInCloudflare';
 import { getDevices } from '@/lib/api';
@@ -16,24 +16,25 @@ type InventoryResult = { key: string } & (
 export default function DevicesPage() {
   const accountId = useCloudflareAccountId();
   const [search, setSearch] = useState('');
-  const [query, setQuery] = useState<{ search: string; cursors: string[] }>({ search: '', cursors: [] });
+  const [tagInput, setTagInput] = useState('');
+  const [query, setQuery] = useState<{ search: string; tag: string; cursors: string[] }>({ search: '', tag: '', cursors: [] });
   const [revision, setRevision] = useState(0);
   const [response, setResponse] = useState<InventoryResult>();
   const cursor = query.cursors.at(-1);
-  const requestKey = JSON.stringify([query.search, cursor, revision]);
+  const requestKey = JSON.stringify([query.search, query.tag, cursor, revision]);
   const result = response?.key === requestKey ? response : undefined;
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
       const term = search.trim();
-      setQuery(current => current.search === term ? current : { search: term, cursors: [] });
+      setQuery(current => current.search === term ? current : { ...current, search: term, cursors: [] });
     }, 250);
     return () => window.clearTimeout(timer);
   }, [search]);
 
   useEffect(() => {
     const controller = new AbortController();
-    getDevices({ search: query.search || undefined, cursor }, controller.signal).then(({ data }) => {
+    getDevices({ search: query.search || undefined, tag: query.tag || undefined, cursor }, controller.signal).then(({ data }) => {
       if (!data.success || !Array.isArray(data.result)) throw new Error(data.message || 'CloudGate could not load devices.');
       if (!controller.signal.aborted) {
         setResponse({ key: requestKey, devices: data.result, loadedAt: Date.now(), nextCursor: data.nextCursor });
@@ -42,7 +43,12 @@ export default function DevicesPage() {
       if (!controller.signal.aborted) setResponse({ key: requestKey, error: deviceRequestError(error, 'CloudGate could not load devices.').message });
     });
     return () => controller.abort();
-  }, [query.search, cursor, requestKey]);
+  }, [query.search, query.tag, cursor, requestKey]);
+
+  function filterByTag(tag: string) {
+    setTagInput(tag);
+    setQuery(current => current.tag === tag ? current : { ...current, tag, cursors: [] });
+  }
 
   return (
     <AppLayout compactNavigation>
@@ -51,13 +57,25 @@ export default function DevicesPage() {
           <h1 className="mb-2 text-3xl font-bold text-white">Devices</h1>
           <p className="text-sm text-slate-400">Cloudflare Zero Trust devices with active registrations.</p>
         </div>
+        <div className="flex w-full flex-wrap items-center gap-3 sm:w-auto">
         <div className="relative w-full sm:w-64">
           <label htmlFor="search-devices" className="sr-only">Search devices</label>
           <Search aria-hidden className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-500" />
           <input id="search-devices" type="search" value={search} onChange={event => setSearch(event.target.value)}
             maxLength={200} placeholder="Search devices..." className="input-glass w-full pl-10" />
         </div>
+        <Link href="/devices/profiles" className="btn-ghost inline-flex items-center gap-2 text-sm"><SlidersHorizontal aria-hidden className="h-4 w-4" /> Device Profiles</Link>
+        <Link href="/devices/posture" className="btn-ghost inline-flex items-center gap-2 text-sm"><ShieldCheck aria-hidden className="h-4 w-4" /> Device Posture</Link>
+        </div>
       </header>
+      <form className="mb-5 flex flex-wrap items-center gap-2.5" onSubmit={event => { event.preventDefault(); filterByTag(tagInput.trimStart()); }}>
+        <label htmlFor="filter-device-tags" className="inline-flex items-center gap-2 text-sm text-slate-300"><Tag aria-hidden className="h-4 w-4 text-orange-400" /> Filter by tag</label>
+        <input id="filter-device-tags" type="search" className="input-glass w-full sm:w-52" maxLength={385} value={tagInput}
+          placeholder="group:office" onChange={event => setTagInput(event.target.value)} />
+        <button type="submit" className="btn-ghost">Apply filter</button>
+        {query.tag && <button type="button" className="btn-ghost" onClick={() => filterByTag('')}>Clear tag filter</button>}
+        {query.tag && <span className="wrap-anywhere text-sm text-orange-300">Showing {query.tag}</span>}
+      </form>
 
       {!result ? (
         <div role="status" className="flex h-64 items-center justify-center">
@@ -73,13 +91,13 @@ export default function DevicesPage() {
         <>
           {result.devices.length ? (
             <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
-              {result.devices.map(device => <DeviceCard key={device.id} device={device} accountId={accountId} loadedAt={result.loadedAt} />)}
+              {result.devices.map(device => <DeviceCard key={device.id} device={device} accountId={accountId} loadedAt={result.loadedAt} onTag={filterByTag} />)}
             </div>
           ) : (
             <div className="glass-panel p-10 text-center sm:p-16">
               <HardDrive aria-hidden className="mx-auto mb-4 h-12 w-12 text-slate-500" />
-              <h2 className="mb-2 text-lg font-semibold text-white">{query.search ? 'No matching devices' : 'No devices found'}</h2>
-              {query.search ? <button onClick={() => setSearch('')} className="btn-ghost mt-2">Clear search</button> : (
+              <h2 className="mb-2 text-lg font-semibold text-white">{query.search || query.tag ? 'No matching devices' : 'No devices found'}</h2>
+              {query.search || query.tag ? <button onClick={() => { setSearch(''); filterByTag(''); }} className="btn-ghost mt-2">Clear filters</button> : (
                 <p className="text-sm text-slate-400">Enroll a device using the <a href="https://developers.cloudflare.com/cloudflare-one/team-and-resources/devices/cloudflare-one-client/download/"
                   target="_blank" rel="noopener noreferrer" className="text-orange-400 hover:underline">Cloudflare One Client</a> to see it here.</p>
               )}
@@ -104,8 +122,9 @@ export default function DevicesPage() {
   );
 }
 
-function DeviceCard({ device, accountId, loadedAt }: { device: Device; accountId?: string; loadedAt: number }) {
+function DeviceCard({ device, accountId, loadedAt, onTag }: { device: Device; accountId?: string; loadedAt: number; onTag: (tag: string) => void }) {
   const recency = deviceRecency(device.last_seen_at, loadedAt);
+  const tags = Object.entries(device.tags ?? {}).sort(([first], [second]) => first.localeCompare(second));
   const fields = [
     ['Last seen user', device.user?.email || device.user?.name],
     ['Last seen', formatDeviceDate(device.last_seen_at)],
@@ -139,6 +158,13 @@ function DeviceCard({ device, accountId, loadedAt }: { device: Device; accountId
           ))}
         </dl>
       </Link>
+      {tags.length > 0 && <div className="flex flex-wrap gap-1.5 px-5 pb-4 sm:px-6">
+        {tags.map(([key, value]) => <button type="button" key={key} onClick={() => onTag(`${key}:${value}`)}
+          title={`Filter devices by ${key}:${value}`}
+          className="max-w-full truncate rounded-md border border-white/10 bg-white/4 px-2 py-1 text-xs text-slate-300 hover:border-orange-400/40 hover:text-orange-300">
+          {key}{value && `: ${value}`}
+        </button>)}
+      </div>}
       {accountId && <div className="border-t border-white/8 px-5 py-3 sm:px-6">
         <ManageInCloudflare accountId={accountId} target={{ kind: 'device', id: device.id }} />
       </div>}

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { getListTypeForField, getSelectors, loadWirefilterBlocks, stringifyWirefilter } from './wirefilter.util';
 import { parseWirefilter, type ParsedCondition, type WirefilterExpression } from './wirefilter-syntax';
+import { loadProfileTargeting, profileTargetingSource } from './device-profile-targeting';
 
 function conditions(node: WirefilterExpression | null): ParsedCondition[] {
   if (node?.kind === 'condition') return [node];
@@ -9,6 +10,40 @@ function conditions(node: WirefilterExpression | null): ParsedCondition[] {
   if (node?.kind === 'modifier') return conditions(node.clause);
   return [];
 }
+
+test('decodes device-profile email sets without losing their logical grouping', () => {
+  const emails = ['first@example.test', 'second@example.test', 'third@example.test'];
+  const parsed = parseWirefilter(`identity.email in {${emails.map(email => `"${email}"`).join(' ')}} and os.name == "windows"`);
+  assert.equal(parsed?.kind === 'group' && parsed.operator, 'and');
+  assert.deepEqual(conditions(parsed), [
+    { kind: 'condition', field: 'identity.email', operator: 'in', value: emails.join(', '), values: emails, isList: false },
+    { kind: 'condition', field: 'os.name', operator: '==', value: 'windows', isList: false },
+  ]);
+});
+
+test('edits profile email values visually while retaining the exact source until a change', () => {
+  const source = 'identity.email  in  {"first@example.test" "second@example.test"}';
+  const draft = loadProfileTargeting(source);
+  assert.equal(draft.mode, 'visual');
+  assert.equal(profileTargetingSource(draft), source);
+  if (draft.mode !== 'visual') return;
+  const [condition] = draft.blocks[0].conditions;
+  assert.deepEqual(condition.value, ['first@example.test', 'second@example.test']);
+  const blocks = [{ conditions: [{ ...condition, value: ['first@example.test', 'third@example.test'] }] }];
+  assert.equal(profileTargetingSource({ ...draft, edited: true, blocks }), 'identity.email in {"first@example.test" "third@example.test"}');
+  blocks[0].conditions[0].value.push('');
+  assert.throws(() => profileTargetingSource({ ...draft, edited: true, blocks }), /empty field/);
+});
+
+test('keeps scalar profile group selectors and routes unsupported targeting to advanced Wirefilter', () => {
+  const scalar = 'identity.groups.name in {"Engineering" "Support"}';
+  const draft = loadProfileTargeting(scalar);
+  assert.equal(draft.mode, 'visual');
+  if (draft.mode === 'visual') assert.equal(profileTargetingSource({ ...draft, edited: true }), scalar);
+  for (const source of ['any(identity.groups[*].name in {"Engineering"})', 'identity.email == "first@example.test" xor os.name == "windows"', 'device.tags["team"] == "admin"']) {
+    assert.deepEqual(loadProfileTargeting(source), { mode: 'wirefilter', source });
+  }
+});
 
 test('serializes typed Gateway values and preserves condition grouping', () => {
   const expression = stringifyWirefilter([

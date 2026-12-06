@@ -376,3 +376,47 @@ This is an append-only operational record for meaningful repository work. It com
 
 - Restored Cloudflare's filter for devices with active registrations and sorted inventory by enrollment time so a new last-seen timestamp cannot move a device across page boundaries. Deduplicated the response by Cloudflare device ID and exposed that ID on each card. A regression test covers repeated IDs, inactive and deleted entries, and distinct active devices with identical names.
 - The production build, lint for changed code, five device tests, and desktop and mobile Chromium checks with mocked data passed. Repository-wide lint still reports six existing errors.
+
+## 2026-12-05 — Manage Cloudflare device profiles
+
+- Committed DEV-02 as `2afa97f` before DEV-03. Added searchable WARP and Browser Extension profile views, links from device details, and dedicated create and edit pages. Creation starts disabled. Save review shows the changes, match expression, and profile precedence. The Default WARP settings use Cloudflare's separate endpoint.
+- Split Tunnels and Local Domain Fallback use independent saves with a live revision check. Custom profile deletion previews active registrations and deployment or DEX references, protects Default profiles, and rechecks the preview before deletion. CloudGate verifies applied changes with Cloudflare readback.
+- The production build, lint for changed files, 147 backend and launcher tests, and 12 frontend utility tests passed. Chromium verified desktop profile navigation, search, edit and precedence review, routing changes, dependency blocking, confirmed deletion, Default protection, and mobile Browser Extension creation using mocked APIs. The configured Cloudflare account remains unverified. Repository-wide lint still reports six existing errors, and the legacy Nest controller spec requires the missing `@nestjs/testing` dependency.
+
+## 2026-12-05 — Fix the Browser Extension profile inventory warning
+
+- Removed the comparison between the filtered profile list and Cloudflare's unfiltered total. Accepted an empty or omitted result in successful single-page responses and kept explicit provider failures and invalid profile records visible.
+- The production build, lint for changed files, and 148 backend and launcher tests passed, including a regression test for empty and populated results with an unfiltered count. Repository-wide lint still reports six existing errors.
+
+## 2026-12-05 — Align the Device Profile detail layout
+
+- Made Targeting and Client Settings full width, with responsive setting columns. Split Tunnels and Local Domain Fallback now share equal desktop columns and aligned edit actions. Long lists scroll within their cards.
+- The production build and lint for changed files passed. Chromium checked a dense profile at desktop and mobile widths, including matching card edges, edit-button alignment, scrolling, and existing profile actions with mocked data. Repository-wide lint still reports six existing errors.
+
+## 2026-12-05 — Decode targeting in Device Profiles
+
+- Reused Gateway's Wirefilter condition renderer for device profile details and save review. Email sets render as individual values, logical operators stay grouped, and the saved expression is available from the details panel.
+- The production build, changed-file lint, and 13 frontend utility tests passed. Chromium confirmed the email values, the decoded save review, the exact submitted expression, and Gateway virtual network name resolution using mocked data. Repository-wide lint still reports six existing errors.
+
+## 2026-12-05 — Edit device profile targeting visually
+
+- Added the visual builder to the profile form. Supported saved expressions open as editable selectors, operators, and values. The builder preserves the original Wirefilter until targeting changes and leaves expressions requiring advanced syntax in Advanced Wirefilter.
+- The production build, lint for changed files, and 15 frontend utility tests passed. Chromium verified editing and removing email values, adding an AND condition, validation of incomplete values, the exact save payload, and the advanced fallback with mocked Cloudflare responses. Repository-wide lint still reports six existing errors.
+
+## 2026-12-06 — Complete device management (DEV-03)
+
+- Added tag editing and account-wide tag filtering for the device fleet. Changes merge with live tags and verify the saved provider record.
+- Added per-device profile requests for enabled custom profiles. The review shows the targeting change and precedence. CloudGate verifies the expression before updating its reserved tag and displays the requested profile separately from the last observed profile.
+- Added reviewed WARP registration revocation and a device posture editor. Revocation verifies device ownership and the provider's recorded status. Posture editing previews direct and inherited Access dependencies and Gateway rule references and rechecks the reviewed Cloudflare state before saving.
+- The production build, lint for the device changes, 154 backend and launcher tests, and 15 frontend utility tests passed. Chromium exercised inventory filtering, tag editing, profile assignment, scoped revocation, posture impact review and saving on desktop, and the tag dialog and posture editor on mobile with mocked APIs. Live Cloudflare writes remain unverified. Repository-wide lint still reports six existing errors, and the legacy Nest controller spec requires the missing `@nestjs/testing` dependency.
+
+## 2026-12-06 — Fix posture save verification (DEV-03)
+
+- Verify the edited settings against Cloudflare's current response. Normalize equivalent durations and platform order, retry reads after a mismatch, and identify settings that still differ. The update continues to send the existing unchanged input alongside reviewed edits.
+- Show a single toast for save failures. Offer to reload the current check when a write may have succeeded or the revision changed.
+- The production build, lint for changed files, and 156 backend and launcher tests passed. Chromium verified the saved state and the single-toast and reload behavior using mocked responses. Live Cloudflare writes remain unverified. Repository-wide lint reports six existing errors.
+
+## 2026-12-06 — Add device-wide revocation and deletion (DEV-03)
+
+- Added Device Details actions to revoke all WARP registrations on the selected device or delete the physical device and its registrations. The review lists affected users and registrations and requires a new confirmation when the scope changes. Revocation reloads the registrations tab. Verified deletion returns to the device inventory.
+- Verified the production build, lint for the device changes, 160 backend and launcher tests, and desktop and mobile Chromium workflows with mocked Cloudflare responses. The tests cover pagination, stale or incomplete reviews, scoped provider writes, and unverified outcomes. Repository-wide lint still reports six existing errors. Live Cloudflare writes remain unverified.

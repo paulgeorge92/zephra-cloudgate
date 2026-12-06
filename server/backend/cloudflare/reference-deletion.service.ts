@@ -21,6 +21,14 @@ export class ReferenceDeletionService {
     return this.scan(client, kind, id);
   }
 
+  async postureReferences(rule: CloudflareDevicePostureRule, accountId: string) {
+    const client = await readForEdit('load the configured Cloudflare account', () => this.cloudflare.createReferenceDeletionClient());
+    if (client.accountId !== accountId) throw new ConflictException('The configured Cloudflare account changed. Reload the posture check.');
+    const scopes = await this.scopes(client, readForEdit);
+    const references = await this.resourceReferences(client, { postureRule: rule }, scopes, this.applicationPolicies(client, scopes, readForEdit));
+    return sortReferences(references);
+  }
+
   async delete(kind: ReferencedResourceKind, id: string, input?: ConfirmResourceDeletion) {
     if (typeof input?.confirmation !== 'string' || !/^[a-f0-9]{64}$/.test(input.confirmation)) {
       throw new BadRequestException('Check dependencies and confirm the current deletion preview.');
@@ -64,12 +72,7 @@ export class ReferenceDeletionService {
         throw error;
       }
     });
-    const zones = await read('read the configured account’s DNS zones', async () => {
-      const zones = await client.zones();
-      if (zones.some(zone => zone.account?.id !== client.accountId)) throw new Error('Unexpected zone account');
-      return zones;
-    });
-    const scopes = [undefined, ...zones];
+    const scopes = await this.scopes(client);
     const applicationScan = this.applicationPolicies(client, scopes);
     let references: ResourceDeletionReference[];
     let blocker: string | undefined;
@@ -82,21 +85,29 @@ export class ReferenceDeletionService {
         blocker = 'Cloudflare reports application links that CloudGate could not verify. Review the linked applications in Cloudflare.';
       }
     } else {
-      references = await this.listReferences(client, target as ReusableList, scopes, applicationScan);
+      references = await this.resourceReferences(client, { list: target as ReusableList }, scopes, applicationScan);
     }
-    references.sort((a, b) => a.type.localeCompare(b.type) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+    sortReferences(references);
     const confirmation = references.length || blocker ? undefined : resourceConfirmation(client.accountId, kind, target);
     return { id, name: target.name, references, blocker, confirmation };
   }
 
-  private async applicationPolicies(client: Client, scopes: (Zone | undefined)[]) {
+  private async scopes(client: Client, readScope = read) {
+    return readScope('read the configured account’s DNS zones', async () => {
+      const zones = await client.zones();
+      if (zones.some(zone => zone.account?.id !== client.accountId)) throw new Error('Unexpected zone account');
+      return [undefined, ...zones];
+    });
+  }
+
+  private async applicationPolicies(client: Client, scopes: (Zone | undefined)[], readScope = read) {
     const pages = await batches(scopes, async zone => {
-      const apps = await read(`read Access applications${scopeLabel(zone)}`, () => client.applications(zone?.id));
+      const apps = await readScope(`read Access applications${scopeLabel(zone)}`, () => client.applications(zone?.id));
       return apps.filter(app => app.type !== 'bookmark').map(item => ({ item, zone }));
     });
     return batches(pages.flat(), async ({ item, zone }): Promise<ApplicationPolicies> => ({
       item, zone,
-      policies: await read(`read policies for ${item.name}${scopeLabel(zone)}`, async () => {
+      policies: await readScope(`read policies for ${item.name}${scopeLabel(zone)}`, async () => {
         const policies = await client.applicationPolicies(item.id, zone?.id);
         // Compare the app's embedded links with the dedicated policy inventory.
         if (item.policies?.some(link => !policies.some(policy => policy.id === link.id))) throw new Error('Inconsistent application policy inventory');
@@ -105,20 +116,22 @@ export class ReferenceDeletionService {
     }));
   }
 
-  private async listReferences(client: Client, list: ReusableList, scopes: (Zone | undefined)[], applicationScan: Promise<ApplicationPolicies[]>) {
-    const { id } = list;
+  private async resourceReferences(client: Client, target: { list: ReusableList } | { postureRule: CloudflareDevicePostureRule }, scopes: (Zone | undefined)[], applicationScan: Promise<ApplicationPolicies[]>) {
+    const list = 'list' in target ? target.list : undefined;
+    const readScope = list ? read : readForEdit;
+    const matchesList = (item: CloudflareAccessGroup | CloudflareAccessPolicy) => !!list && directListReference(item, list.id);
     const [apps, reusable, groups, rules, posture, mfa] = await Promise.all([
       applicationScan,
-      read('read reusable Access policies', () => client.policies()),
+      readScope('read reusable Access policies', () => client.policies()),
       batches(scopes, async zone => {
-        const items = await read(`read Access groups${scopeLabel(zone)}`, () => client.groups(zone?.id));
+        const items = await readScope(`read Access groups${scopeLabel(zone)}`, () => client.groups(zone?.id));
         return items.map(item => ({ item, zone }));
       }).then(results => results.flat()),
-      read('read Gateway rules', async () => allGatewayRules(await client.gatewayRules())),
-      list.type === 'SERIAL' || list.type === 'DEVICE'
+      readScope('read Gateway rules', async () => allGatewayRules(await client.gatewayRules())),
+      list?.type === 'SERIAL' || list?.type === 'DEVICE'
         ? read('read device posture checks', async () => (await client.postureRules()).filter(rule => postureUsesList(rule, list)))
         : Promise.resolve<CloudflareDevicePostureRule[]>([]),
-      list.type === 'AAGUID' ? read('read the organization’s Access MFA settings', async () => {
+      list?.type === 'AAGUID' ? read('read the organization’s Access MFA settings', async () => {
         const { success, result } = await client.accessOrganization();
         if (!success || !result) throw new Error('Incomplete Access organization settings');
         const listId = result.mfa_config?.required_aaguids;
@@ -127,14 +140,15 @@ export class ReferenceDeletionService {
           ? [reference('access-mfa', { id: client.accountId, name: result.name ? `${result.name} Access MFA` : 'Organization Access MFA' })] : [];
       }) : [],
     ]);
-    return read('verify where the list is used', async () => {
-      const postureNames = new Map(posture.map(rule => [rule.id.toLowerCase(), rule.name || rule.id] as const));
+    return readScope(list ? 'verify where the list is used' : 'verify where the posture check is used', async () => {
+      const relatedPosture = 'postureRule' in target ? [target.postureRule] : posture;
+      const postureNames = new Map(relatedPosture.map(rule => [rule.id.toLowerCase(), rule.name || rule.id] as const));
       const postureLinks = (item: CloudflareAccessPolicy | CloudflareAccessGroup) => rulesFor(item).flatMap(rule => {
         const check = rule.device_posture;
         const name = check && (!check.account_id || check.account_id === client.accountId) && postureNames.get(check.integration_uid?.toLowerCase());
         return name ? [name] : [];
       });
-      const affected = affectedGroups(groups, item => directListReference(item, id) || postureLinks(item).length > 0);
+      const affected = affectedGroups(groups, item => matchesList(item) || postureLinks(item).length > 0);
       const affectedNames = new Map(affected.map(({ item }) => [item.id, item.name]));
       const byId = new Map(reusable.map(policy => [policy.id, policy]));
       const related = (item: CloudflareAccessPolicy | CloudflareAccessGroup) => [...relatedGroups(item, affectedNames), ...postureLinks(item)];
@@ -146,7 +160,7 @@ export class ReferenceDeletionService {
       const reusableLinks = new Map<string, string>();
       for (const policy of reusable) {
         const via = related(policy);
-        if (!directListReference(policy, id) && !via.length) continue;
+        if (!matchesList(policy) && !via.length) continue;
         reusableLinks.set(policy.id, policy.name);
         references.push(reference('access-policy', policy, undefined, via));
       }
@@ -161,7 +175,7 @@ export class ReferenceDeletionService {
           if (known && policy.include == null) continue;
           if (!Array.isArray(policy.include)) throw new Error('Incomplete application policy');
           const dependencies = related(policy);
-          if (!directListReference(policy, id) && !dependencies.length) continue;
+          if (!matchesList(policy) && !dependencies.length) continue;
           const name = known?.name ?? policy.name;
           via.push(name);
           references.push({ ...reference('access-policy', { id: policy.id, name }, zone, dependencies), application: item.name });
@@ -172,7 +186,7 @@ export class ReferenceDeletionService {
         const expressions = [rule.traffic, rule.identity, rule.device_posture].map(wirefilterReferences);
         const postureValues = expressions.flatMap(({ postureValues }) => postureValues);
         const via = postureValues.flatMap(checkId => postureNames.get(checkId) ?? []);
-        if (via.length || postureValues.includes(id.toLowerCase()) || expressions.some(({ lists }) => lists.includes(id.toLowerCase()))) {
+        if (via.length || (list && (postureValues.includes(list.id.toLowerCase()) || expressions.some(({ lists }) => lists.includes(list.id.toLowerCase()))))) {
           references.push(reference('gateway-rule', rule, undefined, via));
         }
       }
@@ -181,12 +195,21 @@ export class ReferenceDeletionService {
   }
 }
 
-async function read<T>(description: string, job: () => Promise<T>): Promise<T> {
+function sortReferences(references: ResourceDeletionReference[]) {
+  return references.sort((a, b) => a.type.localeCompare(b.type) || a.name.localeCompare(b.name) ||
+    a.id.localeCompare(b.id) || (a.zoneId ?? '').localeCompare(b.zoneId ?? '') || (a.application ?? '').localeCompare(b.application ?? ''));
+}
+
+function readForEdit<T>(description: string, job: () => Promise<T>) {
+  return read(description, job, 'Saving is blocked until policy references can be verified.');
+}
+
+async function read<T>(description: string, job: () => Promise<T>, guidance = 'Deletion is blocked until dependencies can be verified.'): Promise<T> {
   try {
     return await job();
   } catch (error) {
     if (error instanceof NotFoundException) throw error;
-    throw new BadGatewayException(`CloudGate could not ${description}. Deletion is blocked until dependencies can be verified.`);
+    throw new BadGatewayException(`CloudGate could not ${description}. ${guidance}`);
   }
 }
 

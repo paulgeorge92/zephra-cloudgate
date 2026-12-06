@@ -11,6 +11,8 @@ import { findPublishedTunnelHostnames, findTunnelRoutes, projectApplications, re
 import type { CloudflareAccessApplicationWrite, CloudflareAccessGroup, CloudflareHostnameRoute, CloudflareVirtualNetwork } from './cloudflare.types';
 import type { CreateReusableList, ReferencedResourceKind, ReusableListChange, ReusableListMetadata } from '../shared/types';
 import type { CloudflareDeviceHistory, CloudflareDeviceRegistration, CloudflareDeviceTelemetry, CloudflareSyntheticTests } from './cloudflare.types';
+import type { CloudflareDeviceDeploymentGroup, CloudflareDeviceDexTest, CloudflareDeviceSettingsProfile } from './cloudflare.types';
+import type { DeviceProfileFallbackDomain, DeviceProfileType } from '../shared/types';
 
 const CONFIG_KEYS = {
   CF_ACCOUNT_ID: 'cf_account_id',
@@ -710,12 +712,55 @@ export class CloudflareService {
   //#endregion
 
   //#region Device API Requests
+  async createDeviceProfileClient() {
+    const client = await this.getClient();
+    const account = `/accounts/${client.accountId}`;
+    const profilePath = (id: string) => `${account}/devices/policy${id === 'default' ? '' : '/' + encodeURIComponent(id)}`;
+    const physicalPath = (id: string) => `${account}/devices/physical-devices/${encodeURIComponent(id)}`;
+    const registrationPath = `${account}/devices/registrations`;
+    const get = <T>(path: string, params?: object) => this.apiRequest<T>('GET', path, undefined, params, client);
+    return {
+      accountId: client.accountId,
+      physicalDevice: (id: string) => get<CloudflareDevice>(physicalPath(id), { include: 'last_seen_registration.policy' }),
+      deletePhysicalDevice: (id: string) => this.apiRequest<unknown>('DELETE', physicalPath(id), undefined, undefined, client),
+      revokePhysicalDevice: (id: string) => this.apiRequest<unknown>('POST', `${physicalPath(id)}/revoke`, undefined, undefined, client),
+      deviceRegistrations: (id: string, cursor?: string) => get<CloudflareDeviceRegistration[]>(registrationPath, {
+        'device.id': id, status: 'all', sort_by: 'id', sort_order: 'asc', per_page: 100, cursor,
+      }),
+      updateTags: (id: string, tags: Record<string, string>) => this.apiRequest<CloudflareDevice>('PATCH', physicalPath(id), { tags }, undefined, client),
+      taggedDevices: (tag: string, cursor?: string) => get<CloudflareDevice[]>(`${account}/devices/physical-devices`, {
+        tag, cursor, per_page: 100, active_registrations: 'include',
+      }),
+      activeRegistrations: (id: string, type: DeviceProfileType, cursor?: string) => get<CloudflareDeviceRegistration[]>(registrationPath, {
+        'device.id': id, registration_type: type, status: 'active', per_page: 100, cursor,
+      }),
+      registration: (id: string) => get<CloudflareDeviceRegistration>(`${registrationPath}/${encodeURIComponent(id)}`),
+      revokeRegistration: (id: string) => this.apiRequest<unknown>('POST', `${registrationPath}/revoke`, undefined, { id }, client),
+      list: (type: DeviceProfileType) => get<CloudflareDeviceSettingsProfile[] | null | undefined>(`${account}/devices/policies`, { profile_type: type }),
+      get: (id: string) => get<CloudflareDeviceSettingsProfile>(profilePath(id)),
+      create: (settings: CloudflareDeviceSettingsProfile) => this.apiRequest<CloudflareDeviceSettingsProfile>('POST', profilePath('default'), settings, undefined, client),
+      update: (id: string, settings: CloudflareDeviceSettingsProfile) => this.apiRequest<CloudflareDeviceSettingsProfile>('PATCH', profilePath(id), settings, undefined, client),
+      remove: (id: string) => this.apiRequest<unknown>('DELETE', profilePath(id), undefined, undefined, client),
+      fallback: (id: string) => get<DeviceProfileFallbackDomain[]>(`${profilePath(id)}/fallback_domains`),
+      updateFallback: (id: string, domains: DeviceProfileFallbackDomain[]) => this.apiRequest<DeviceProfileFallbackDomain[]>('PUT', `${profilePath(id)}/fallback_domains`, domains, undefined, client),
+      registrations: (id: string, cursor?: string) => get<CloudflareDeviceRegistration[]>(`${account}/devices/registrations`, {
+        'policy.id': id, status: 'active', include: 'policy', per_page: 100, cursor,
+      }),
+      deploymentGroups: () => this.getAllRecords((page, per_page) => get<CloudflareDeviceDeploymentGroup[]>(`${account}/devices/deployment-groups`, { page, per_page }), 'device deployment group'),
+      dexTests: () => this.getAllRecords(async (page, per_page) => {
+        const response = await get<CloudflareDeviceDexTest[]>(`${account}/dex/devices/dex_tests`, { page, per_page });
+        if (!Array.isArray(response.result)) throw new Error('Cloudflare returned invalid DEX test data.');
+        return { ...response, result: response.result.map(test => ({ ...test, id: test.test_id })) };
+      }, 'DEX test', 50),
+    };
+  }
+
   private async readDeviceData<T>(path: string, params?: object, acceptsUnwrappedResult = false) {
     const client = await this.getClient();
     return this.apiRequest<T>('GET', `/accounts/${client.accountId}${path}`, undefined, params, client, acceptsUnwrappedResult);
   }
 
-  getDevices(query?: { search?: string; cursor?: string }) {
+  getDevices(query?: { search?: string; cursor?: string; tag?: string }) {
     return this.readDeviceData<CloudflareDevice[]>('/devices/physical-devices', query && {
       ...query,
       per_page: 30,
@@ -769,6 +814,17 @@ export class CloudflareService {
         messages: [(e as Error).message || 'An error occurred while fetching device posture rules']
       };
     }
+  }
+
+  async createDevicePostureClient() {
+    const client = await this.getClient();
+    const path = (id: string) => `/accounts/${client.accountId}/devices/posture/${encodeURIComponent(id)}`;
+    return {
+      accountId: client.accountId,
+      get: (id: string) => this.apiRequest<CloudflareDevicePostureRule>('GET', path(id), undefined, undefined, client),
+      update: (id: string, update: Omit<CloudflareDevicePostureRule, 'id' | 'enabled'>) =>
+        this.apiRequest<CloudflareDevicePostureRule>('PUT', path(id), update, undefined, client),
+    };
   }
 
   //#endregion

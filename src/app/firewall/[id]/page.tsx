@@ -1,33 +1,23 @@
 'use client';
 
 import { useEffect, useState, use, useMemo } from 'react';
-import type { ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import AppLayout from '@/components/layout/AppLayout';
 import { getFirewallPolicy, getFirewallCategories, getGatewayLists, getFirewallAppTypes, getFirewallVirtualNetworks } from '@/lib/api';
 import { FirewallPolicy, FirewallContentCategory, ReusableList, FirewallAppType } from '@shared/types';
-import { FIELD_LABELS, getActionConfig, OPERATORS } from '@/lib/wirefilter.util';
+import { getActionConfig } from '@/lib/wirefilter.util';
 import { parseWirefilter, type ParsedCondition, type WirefilterExpression } from '@/lib/wirefilter-syntax';
 import { ChevronLeft, Shield, Activity, Globe, Clock, Info, Code, CheckCircle2, XCircle, AlertTriangle, Settings2, ListFilter, Users, ExternalLink, MessageSquare, Lock, ArrowRight } from 'lucide-react';
 import Link from 'next/link';
 import { GatewayRuleActions } from '@/components/firewall/GatewayRuleActions';
 import ManageInCloudflare, { useCloudflareAccountId } from '@/components/cloudflare/ManageInCloudflare';
+import { RawWirefilter, WirefilterConditionTree, WirefilterValues, wirefilterFieldLabel } from '@/components/cloudflare/WirefilterConditions';
 
 const TYPE_COLORS: Record<string, string> = {
   NETWORK: 'text-orange-400 bg-orange-500/10 border-orange-500/30',
   DNS: 'text-blue-400 bg-blue-500/10 border-blue-500/30',
   HTTP: 'text-purple-400 bg-purple-500/10 border-purple-500/30',
 };
-
-function RawWirefilter({ label, expression }: { label: string; expression: string }) {
-  return <pre aria-label={label} className="whitespace-pre-wrap break-all rounded-xl border border-white/5 bg-black/30 p-4 text-xs leading-relaxed text-slate-300">{expression}</pre>;
-}
-
-function fieldLabel(field: string) {
-  const base = field.replace(/\[\*?\]/g, '');
-  if (Object.hasOwn(FIELD_LABELS, field)) return FIELD_LABELS[field];
-  return Object.hasOwn(FIELD_LABELS, base) ? FIELD_LABELS[base] : field;
-}
 
 function isVirtualNetworkCondition({ field, operator, isList }: ParsedCondition) {
   return !isList && (field === 'net.vnet_id' || field === 'http.conn.vnet_id') &&
@@ -41,41 +31,6 @@ function usesVirtualNetworks(expression: WirefilterExpression | null): boolean {
     case 'modifier': return usesVirtualNetworks(expression.clause);
     default: return false;
   }
-}
-
-function ConditionTree({ expression, renderValue }: { expression: WirefilterExpression; renderValue: (condition: ParsedCondition) => ReactNode }) {
-  if (expression.kind === 'raw') return <RawWirefilter label="Wirefilter clause" expression={expression.text} />;
-  if (expression.kind === 'group') {
-    const operator = expression.operator.toUpperCase();
-    return (
-      <div role="group" aria-label={operator + ' group'} className="space-y-3 rounded-xl border border-white/10 p-3 sm:p-4">
-        {expression.clauses.map((clause, index) => (
-          <div key={index} className="space-y-3">
-            {index > 0 && <p className="w-fit rounded-md bg-blue-500/15 px-2 py-1 text-xs font-semibold text-blue-300">{operator}</p>}
-            <ConditionTree expression={clause} renderValue={renderValue} />
-          </div>
-        ))}
-      </div>
-    );
-  }
-  if (expression.kind === 'modifier') {
-    const label = { not: 'NOT', any: 'ANY element matches', all: 'ALL elements match' }[expression.operator];
-    return (
-      <div role="group" aria-label={label} className="space-y-2 rounded-xl border border-blue-500/20 p-3">
-        <p className="text-xs font-semibold text-blue-300">{label}</p>
-        <ConditionTree expression={expression.clause} renderValue={renderValue} />
-      </div>
-    );
-  }
-  const operator = OPERATORS.find(option => option.id === expression.operator)?.label ?? expression.operator;
-  const hasValue = expression.operator !== 'is present' && expression.operator !== 'is not present';
-  return (
-    <div className="grid min-w-0 gap-2 rounded-xl border border-white/5 bg-black/30 p-3 text-sm md:grid-cols-[minmax(0,1fr)_minmax(0,0.65fr)_minmax(0,1.2fr)]">
-      <span className="break-all font-semibold text-slate-200" title={expression.field}>{fieldLabel(expression.field)}</span>
-      <span className="break-words font-medium text-emerald-400">{operator}</span>
-      {hasValue && <div className="min-w-0 break-words">{renderValue(expression)}</div>}
-    </div>
-  );
 }
 
 export default function FirewallDetailPage({ params }: { params: Promise<{ id: string }> }) {
@@ -156,7 +111,7 @@ export default function FirewallDetailPage({ params }: { params: Promise<{ id: s
     }
 
     const networkNames = isVirtualNetworkCondition(condition) ? virtualNetworkNames : undefined;
-    switch (fieldLabel(field)) {
+    switch (wirefilterFieldLabel(field)) {
       case 'Content Categories':
       case 'Security Categories':
         return (
@@ -195,24 +150,8 @@ export default function FirewallDetailPage({ params }: { params: Promise<{ id: s
           </div>
         );
 
-      default: {
-        if (values.length > 1) {
-          return (
-            <div className="flex flex-wrap gap-2">
-              {values.map((val, idx) => {
-                const name = networkNames?.get(val.toLowerCase());
-                return (
-                  <span key={idx} title={name ? val : undefined} className="px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-[13px] text-slate-300">
-                    {name ?? val}
-                  </span>
-                );
-              })}
-            </div>
-          );
-        }
-        const name = networkNames?.get(value.toLowerCase());
-        return <span title={name ? value : undefined} className="text-slate-200">{name ?? value}</span>;
-      }
+      default:
+        return <WirefilterValues condition={condition} getValueLabel={networkNames && (value => networkNames.get(value.toLowerCase()))} />;
     }
   };
 
@@ -313,7 +252,7 @@ export default function FirewallDetailPage({ params }: { params: Promise<{ id: s
 
                 <div className="space-y-4">
                   {parsedTraffic?.kind === 'raw' ? <RawWirefilter label="Saved traffic Wirefilter expression" expression={policy.traffic} /> :
-                    parsedTraffic ? <ConditionTree expression={parsedTraffic} renderValue={resolveValue} /> :
+                    parsedTraffic ? <WirefilterConditionTree expression={parsedTraffic} renderValue={resolveValue} /> :
                       <p className="py-5 text-sm text-slate-400">No traffic conditions defined.</p>}
                 </div>
               </div>
@@ -324,7 +263,7 @@ export default function FirewallDetailPage({ params }: { params: Promise<{ id: s
                     <Users className="size-4 text-blue-400" /> Identity Matches
                   </h4>
                   {parsedIdentity.kind === 'raw' ? <RawWirefilter label="Saved identity Wirefilter expression" expression={policy.identity ?? ''} />
-                    : <ConditionTree expression={parsedIdentity} renderValue={resolveValue} />}
+                    : <WirefilterConditionTree expression={parsedIdentity} renderValue={resolveValue} />}
                 </div>
               )}
               {parsedPosture && (
@@ -333,7 +272,7 @@ export default function FirewallDetailPage({ params }: { params: Promise<{ id: s
                     <Shield className="size-4 text-blue-400" /> Device posture
                   </h4>
                   {parsedPosture.kind === 'raw' ? <RawWirefilter label="Saved device posture Wirefilter expression" expression={policy.device_posture ?? ''} />
-                    : <ConditionTree expression={parsedPosture} renderValue={resolveValue} />}
+                    : <WirefilterConditionTree expression={parsedPosture} renderValue={resolveValue} />}
                 </div>
               )}
             </div>

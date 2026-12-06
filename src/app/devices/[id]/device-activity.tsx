@@ -1,10 +1,12 @@
 'use client';
 
 import { ChevronDown, FlaskConical, History, IdCard } from 'lucide-react';
+import { useState } from 'react';
 import type { DeviceHistory, DeviceRegistration } from '@shared/types';
 import { getDeviceHistory, getDeviceRegistrations, getDeviceSyntheticTests } from '@/lib/api';
 import { formatDeviceDate, profileName, warpMode, warpStatus } from '../device-display';
 import { DetailFields, DetailPanel, measure, SectionEmpty, SectionError, SectionLoading, useDeviceData } from './device-detail-ui';
+import { RegistrationRevocationDialog } from './device-control';
 
 const registrationLabels: Record<string, string> = { warp: 'WARP client', browser_extension: 'Browser extension' };
 const registrationStyles = {
@@ -13,18 +15,22 @@ const registrationStyles = {
   deleted: 'border-rose-400/20 bg-rose-400/10 text-rose-300',
 };
 
-export function DeviceRegistrations({ id }: { id: string }) {
+export function DeviceRegistrations({ id, canRevoke, onRevoked }: { id: string; canRevoke: boolean; onRevoked: () => void }) {
+  const [selected, setSelected] = useState<string>();
   const { result, reload } = useDeviceData(id, getDeviceRegistrations, 'CloudGate could not load device registrations.');
   return <DetailPanel title="Device registrations" icon={IdCard} subtitle="Cloudflare enrollments associated with this physical device.">
     {!result ? <SectionLoading label="Loading registrations" /> : 'error' in result ? (
       <SectionError message={result.error} retry={reload} />
     ) : result.value?.length ? (
-      <div className="space-y-3">{result.value.map(registration => <RegistrationCard key={registration.id} registration={registration} />)}</div>
+      <div className="space-y-3">{result.value.map(registration => <RegistrationCard key={registration.id} registration={registration}
+        onRevoke={canRevoke && registration.status === 'active' && registration.registration_type === 'warp' ? () => setSelected(registration.id) : undefined} />)}</div>
     ) : <SectionEmpty>No registrations were returned for this device.</SectionEmpty>}
+    {selected && <RegistrationRevocationDialog key={selected} id={id} registrationId={selected} onClose={() => setSelected(undefined)}
+      onSaved={() => { setSelected(undefined); onRevoked(); }} />}
   </DetailPanel>;
 }
 
-function RegistrationCard({ registration }: { registration: DeviceRegistration }) {
+function RegistrationCard({ registration, onRevoke }: { registration: DeviceRegistration; onRevoke?: () => void }) {
   const type = registrationLabels[registration.registration_type ?? ''] || registration.registration_type || 'Unknown client';
   const email = registration.user?.email;
   const name = registration.user?.name;
@@ -49,6 +55,7 @@ function RegistrationCard({ registration }: { registration: DeviceRegistration }
           ['Last seen', formatDeviceDate(registration.last_seen_at)], ['Updated', formatDeviceDate(registration.updated_at)],
           ['Revoked', formatDeviceDate(registration.revoked_at)], ['Deleted', formatDeviceDate(registration.deleted_at)],
         ]} optional />
+        {onRevoke && <button type="button" className="btn-ghost mt-4 border-rose-400/25 text-rose-300" onClick={onRevoke}>Revoke registration</button>}
       </div>
     </details>
   );

@@ -1,4 +1,4 @@
-import type { AccessCondition, DeviceProfileSummary, DeviceTelemetry } from '../shared/types';
+import type { AccessCondition, DeviceProfileFallbackDomain, DeviceProfileRoute, DeviceProfileSettings, DeviceProfileSummary, DeviceProfileType, DeviceTelemetry } from '../shared/types';
 
 export interface CloudflareDevicePostureMatch {
   platform?: 'windows' | 'mac' | 'linux' | 'android' | 'ios' | 'chromeos';
@@ -12,7 +12,8 @@ export interface CloudflareDevicePostureRule {
   schedule?: string;
   expiration?: string;
   match?: CloudflareDevicePostureMatch[];
-  input?: any;
+  input?: Record<string, unknown>;
+  enabled?: boolean;
 }
 
 export interface CloudflareAccessApplication {
@@ -202,7 +203,7 @@ export interface CloudflareDevice {
 
 export interface CloudflareDeviceRegistration {
   id: string;
-  device: { id: string; client_version?: string };
+  device: { id: string; name?: string; client_version?: string };
   created_at?: string;
   updated_at?: string;
   last_seen_at?: string;
@@ -214,6 +215,28 @@ export interface CloudflareDeviceRegistration {
   tunnel_type?: string;
   virtual_ipv4?: string;
   virtual_ipv6?: string;
+}
+
+export interface CloudflareDeviceSettingsProfile extends DeviceProfileSettings {
+  policy_id?: string;
+  default?: boolean;
+  profile_type?: DeviceProfileType;
+  include?: DeviceProfileRoute[] | null;
+  exclude?: DeviceProfileRoute[] | null;
+  fallback_domains?: DeviceProfileFallbackDomain[] | null;
+  target_tests?: { id?: string; name?: string }[] | null;
+}
+
+export interface CloudflareDeviceDeploymentGroup {
+  id: string;
+  name: string;
+  policy_ids?: string[];
+}
+
+export interface CloudflareDeviceDexTest {
+  test_id: string;
+  name: string;
+  target_policies?: { id: string }[] | null;
 }
 
 export interface CloudflareDeviceAddress {

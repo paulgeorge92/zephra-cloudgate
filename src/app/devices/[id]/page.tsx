@@ -1,10 +1,10 @@
 'use client';
 
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import { Tabs } from '@base-ui/react/tabs';
-import { Activity, ArrowLeft, Clock3, Copy, Fingerprint, FlaskConical, IdCard, RefreshCw, ShieldCheck, Wifi, type LucideIcon } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { Activity, ArrowLeft, Clock3, Copy, Fingerprint, FlaskConical, IdCard, RefreshCw, ShieldCheck, ShieldOff, Trash2, Wifi, type LucideIcon } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
 import AppLayout from '@/components/layout/AppLayout';
 import ManageInCloudflare, { useCloudflareAccountId } from '@/components/cloudflare/ManageInCloudflare';
 import { getDevice, getDeviceTelemetry } from '@/lib/api';
@@ -13,6 +13,8 @@ import { DeviceTypeIcon, deviceModel, deviceName, deviceOs, formatDeviceDate, pr
 import { DetailPanel, SectionEmpty, SectionError, SectionLoading, useDeviceData } from './device-detail-ui';
 import { DeviceConnectivity, DeviceOverview } from './device-overview';
 import { DeviceDiagnostics, DeviceRegistrations } from './device-activity';
+import { DeviceActionDialog } from './device-control';
+import type { DeviceAction } from '@shared/types';
 
 const tabs = [
   { value: 'overview', label: 'Overview', icon: Fingerprint },
@@ -27,12 +29,15 @@ export default function DeviceDetailPage() {
 }
 
 function DeviceDetailBody({ id }: { id: string }) {
+  const router = useRouter();
   const accountId = useCloudflareAccountId();
   const inventory = useDeviceData(id, getDevice, 'CloudGate could not load this device.');
   const device = inventory.result && 'value' in inventory.result ? inventory.result.value : null;
   const telemetry = useDeviceData(device?.id, getDeviceTelemetry, 'CloudGate could not load WARP telemetry.');
   const snapshot = telemetry.result && 'value' in telemetry.result ? telemetry.result.value : null;
   const status = warpStatus(snapshot?.status);
+  const [tab, setTab] = useState('overview');
+  const [action, setAction] = useState<DeviceAction>();
 
   async function copyDeviceId() {
     try {
@@ -75,7 +80,17 @@ function DeviceDetailBody({ id }: { id: string }) {
                   </div>
                 </div>
               </div>
-              <ManageInCloudflare accountId={accountId} target={{ kind: 'device', id: device.id }} />
+              <div className="flex flex-wrap items-center gap-2.5">
+                <ManageInCloudflare accountId={accountId} target={{ kind: 'device', id: device.id }} />
+                {!device.deleted_at && <>
+                  <button type="button" className="btn-ghost inline-flex items-center gap-2 text-sm" onClick={() => setAction('revoke')}>
+                    <ShieldOff aria-hidden className="h-4 w-4" /> Revoke WARP access
+                  </button>
+                  <button type="button" className="btn-ghost inline-flex items-center gap-2 border-rose-400/25 text-sm text-rose-300" onClick={() => setAction('delete')}>
+                    <Trash2 aria-hidden className="h-4 w-4" /> Delete device
+                  </button>
+                </>}
+              </div>
             </div>
 
             <dl className="mt-6 grid grid-cols-1 gap-2.5 min-[360px]:grid-cols-2 xl:grid-cols-4">
@@ -90,13 +105,13 @@ function DeviceDetailBody({ id }: { id: string }) {
             </dl>
           </header>
 
-          <Tabs.Root defaultValue="overview">
+          <Tabs.Root value={tab} onValueChange={value => { if (typeof value === 'string') setTab(value); }}>
             <Tabs.List aria-label="Device detail sections" className="mb-5 grid grid-cols-2 gap-1 rounded-xl border border-white/8 bg-white/3 p-1.5 sm:flex sm:w-fit">
               {tabs.map(tab => <Tabs.Tab key={tab.value} value={tab.value} className="flex min-w-0 items-center gap-1.5 rounded-lg px-2 py-2.5 text-left text-xs font-semibold text-slate-400 transition-colors hover:bg-white/5 hover:text-white focus-visible:outline-2 focus-visible:outline-orange-400 data-active:bg-orange-400/15 data-active:text-orange-300 sm:gap-2 sm:px-4 sm:text-sm">
                 <tab.icon aria-hidden className="h-4 w-4 shrink-0" />{tab.label}
               </Tabs.Tab>)}
             </Tabs.List>
-            <Tabs.Panel value="overview"><DeviceOverview device={device} /></Tabs.Panel>
+            <Tabs.Panel value="overview"><DeviceOverview device={device} reload={inventory.reload} /></Tabs.Panel>
             <Tabs.Panel value="connectivity" className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <p className="text-sm text-slate-400">Latest observation in the last 60 minutes</p>
@@ -112,11 +127,19 @@ function DeviceDetailBody({ id }: { id: string }) {
                 </DetailPanel>
               )}
             </Tabs.Panel>
-            <Tabs.Panel value="registrations"><DeviceRegistrations id={device.id} /></Tabs.Panel>
+            <Tabs.Panel value="registrations"><DeviceRegistrations id={device.id} canRevoke={!device.deleted_at} onRevoked={inventory.reload} /></Tabs.Panel>
             <Tabs.Panel value="diagnostics"><DeviceDiagnostics id={device.id} /></Tabs.Panel>
           </Tabs.Root>
         </>
       )}
+      {action && <DeviceActionDialog key={action} id={id} action={action} onClose={() => setAction(undefined)} onSaved={() => {
+        setAction(undefined);
+        if (action === 'delete') router.replace('/devices');
+        else {
+          setTab('registrations');
+          inventory.reload();
+        }
+      }} />}
     </div>
   );
 }
