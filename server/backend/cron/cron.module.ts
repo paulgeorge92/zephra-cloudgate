@@ -8,5 +8,6 @@ import { NotificationsModule } from '../notifications/notifications.module';
 @Module({
   imports: [ConfigModule, CloudflareModule, PrismaModule, NotificationsModule],
   providers: [CronService],
+  exports: [CronService],
 })
 export class CronModule {}

@@ -220,6 +220,10 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
     assert.equal((await request('GET', route)).status, 401);
     assert.equal((await request('GET', '/logs/events?category=dns')).status, 401);
     assert.equal((await request('GET', '/logs/insights')).status, 401);
+    assert.equal((await request('GET', '/logs/schedule')).status, 401);
+    assert.equal((await request('PATCH', '/logs/schedule', { expression: '0 12 * * *' })).status, 401);
+    assert.equal((await request('GET', '/logs/import-run')).status, 401);
+    assert.equal((await request('POST', '/logs/import-run')).status, 401);
     const logsDatabase = app.get(PrismaService);
     const windowEnd = new Date('2026-12-06T18:30:00.000Z');
     const lastSuccessfulFetchAt = new Date('2026-12-06T18:32:10.000Z');
@@ -244,6 +248,12 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
       },
       http: null,
     });
+    assert.equal((await request('PATCH', '/logs/schedule', { expression: 'invalid' }, token)).status, 400);
+    const savedSchedule = requireResult(await request<{ expression: string; source: string }>('PATCH',
+      '/logs/schedule', { expression: '0 12 * * *' }, token));
+    assert.equal(savedSchedule.expression, '0 12 * * *');
+    assert.equal(savedSchedule.source, 'saved');
+    assert.deepEqual(requireResult(await request('GET', '/logs/schedule', undefined, token)), savedSchedule);
   });
 
   await t.test('device details require management access and validate the physical device identifier', async deviceTest => {

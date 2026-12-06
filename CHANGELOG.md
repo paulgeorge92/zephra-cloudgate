@@ -6,6 +6,9 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Added
 
+- Start a Gateway log import from Logs and see progress and the outcome. Activity and insights refresh when it finishes.
+- Set the Gateway import schedule in Settings with a daily time or cron expression and see the next run in IST.
+
 - Retain imported Gateway traffic for 365 days from event time and prune expired records daily.
 - Browse imported DNS, Network, and HTTP activity for the configured account in paginated tabs with IST timestamps and approved fields.
 - View top DNS names, blocked DNS query counts, and distinct HTTP hosts per user for allowed requests.

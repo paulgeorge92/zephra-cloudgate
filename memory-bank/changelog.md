@@ -45,6 +45,9 @@ This is the durable feature/change ledger requested for the memory bank. Dates r
 
 ### Added
 
+- Trigger an immediate Gateway log import from Logs and refresh the views when it finishes (`LOG-10`).
+- Save the Gateway import schedule in Settings, apply it immediately, and show the next run in IST (`LOG-11`).
+
 - Retain Gateway traffic for 365 days, exclude expired events from imports and reads, and prune expired events at midnight IST (`LOG-05`).
 - Browse configured-account DNS, Network, and HTTP activity from SQLite with cursor pagination, IST timestamps, and approved fields (`LOG-06`).
 - Show top DNS names, blocked DNS queries, and unique HTTP hosts per user in the latest checkpoint-based 24-hour periods (`LOG-07`).

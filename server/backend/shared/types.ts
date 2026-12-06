@@ -15,6 +15,21 @@ export interface GatewayLogImportStatus {
   windowEnd: string | null;
 }
 
+export interface GatewayLogSchedule {
+  expression: string;
+  source: 'saved' | 'environment' | 'default';
+  nextRunAt: string | null;
+}
+
+export type GatewayLogRun = {
+  id: string;
+  trigger: 'manual' | 'scheduled';
+  startedAt: string;
+} & (
+  | { status: 'running' }
+  | { status: 'success' | 'failed'; message: string }
+);
+
 interface GatewayLogEventBase {
   id: string;
   observedAt: string;

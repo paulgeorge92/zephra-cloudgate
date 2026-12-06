@@ -446,3 +446,9 @@ This is an append-only operational record for meaningful repository work. It com
 - Replaced fixtures with authenticated DNS, Network, and HTTP activity from the configured account. The APIs page through SQLite events and expose an approved field projection. Older DNS rows stay outside the account view because their source account is unknown.
 - Added top DNS names, blocked DNS query counts, and distinct HTTP hosts per user for allowed requests. DNS and HTTP display their own checkpoint-based 24-hour ranges in IST.
 - Verified the production build, lint for changed files, 181 backend and launcher tests, and desktop and mobile Chromium with mocked traffic. Disposable databases created through `db:init` and `prisma migrate deploy` matched the Prisma schema. Upgrade tests preserved legacy records. Repository-wide lint reports six existing errors, and the legacy scaffold controller spec requires `@nestjs/testing`.
+
+## 2026-12-06 — Add manual Gateway fetch and schedule settings (LOG-10, LOG-11)
+
+- Committed the previous Gateway Logs work as `9b1abab`. Added Fetch now, import progress and outcome toasts, and automatic refresh of the Logs screen on completion. Manual imports use existing checkpoints and defer pending retries to the scheduler.
+- Added Gateway Logs in Settings with a daily time, an optional cron expression, and the next occurrence in IST. Schedule updates persist in Configuration and replace the pending timer. The environment schedule remains the fallback.
+- Verified the production build, lint for changed files, 183 backend and launcher tests, and desktop and mobile Chromium with mocked Cloudflare data. Repository-wide lint reports six existing errors.

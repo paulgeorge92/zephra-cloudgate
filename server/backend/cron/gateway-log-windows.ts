@@ -13,10 +13,11 @@ export type ClaimedGatewayLogWindow = Pick<GatewayLogImportWindow, 'accountId' |
 
 type ClaimResult =
   | { status: 'claimed'; window: ClaimedGatewayLogWindow }
+  | { status: 'waiting'; window: ClaimedGatewayLogWindow }
   | { status: 'skipped'; window: ClaimedGatewayLogWindow; reason: string };
 
 export async function claimGatewayLogWindow(
-  prisma: PrismaService, account: string, category: GatewayLogCategory, cutoff: Date, runId: string,
+  prisma: PrismaService, account: string, category: GatewayLogCategory, cutoff: Date, runId: string, retryPending = true,
 ): Promise<ClaimResult | null> {
   const accountId = account.toLowerCase();
   const cycleAt = new Date(Math.floor(cutoff.getTime() / minuteMs) * minuteMs);
@@ -24,6 +25,7 @@ export async function claimGatewayLogWindow(
     where: { accountId, category }, orderBy: { windowStart: 'desc' },
   });
   if (latest && (latest.status === 'RUNNING' || latest.status === 'PENDING_RETRY')) {
+    if (!retryPending) return { status: 'waiting', window: { ...latest, category } };
     return claimRetry(prisma, { ...latest, category }, runId, cycleAt);
   }
   const checkpoint = latest ? undefined : await prisma.gatewayLogCheckpoint.findUnique({

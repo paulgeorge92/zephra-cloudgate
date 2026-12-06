@@ -1,4 +1,5 @@
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
 import { ConfigService } from '@nestjs/config';
 import { CloudflareService } from '../cloudflare/cloudflare.service';
 import { PrismaService } from '../prisma.service';
@@ -8,18 +9,27 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { GatewayLogStorageError, saveDnsPage, saveHttpPage, saveNetworkPage, type LogWriteCounts } from './gateway-log-storage';
 import { claimGatewayLogWindow, completeGatewayLogWindow, failGatewayLogWindow, renewGatewayLogWindow, type ClaimedGatewayLogWindow } from './gateway-log-windows';
 import { formatGatewayLogTime } from '../shared/gateway-log-time';
-import { gatewayLogTimeZone, type GatewayLogCategory } from '../shared/types';
+import { gatewayLogTimeZone, type GatewayLogCategory, type GatewayLogRun, type GatewayLogSchedule } from '../shared/types';
 import { nextLogImportAt } from './log-import-schedule';
 import { pruneGatewayLogs } from '../logs/gateway-log-retention';
 
 const categoryLabels = { dns: 'DNS', network: 'Network', http: 'HTTP' };
 const maxTimerDelay = 2_147_483_647;
 const maxWindowsPerCategory = 7;
+const scheduleKey = 'gateway_log_import_schedule';
+const importJob = cronJobDefinitions.cloudflare24HrLogs;
+
+interface ScheduledJob {
+  expression: string;
+  run: (date: Date) => Promise<void>;
+  timer?: NodeJS.Timeout;
+}
 
 interface ImportRun {
   accountId: string;
   runId: string;
   cutoff: Date;
+  retryPending: boolean;
   problems: string[];
   notes: string[];
   windows: {
@@ -34,8 +44,11 @@ interface ImportRun {
 @Injectable()
 export class CronService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(CronService.name);
-  private readonly timers = new Set<NodeJS.Timeout>();
+  private readonly jobs = new Map<string, ScheduledJob>();
   private stopped = false;
+  private schedule?: Omit<GatewayLogSchedule, 'nextRunAt'>;
+  private runStatus: GatewayLogRun | null = null;
+  private activeImport?: Promise<void>;
 
   constructor(
     private readonly configService: ConfigService,
@@ -44,57 +57,110 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
     private readonly notificationsService: NotificationsService,
   ) {}
 
-  onModuleInit() {
-    const definition = cronJobDefinitions.cloudflare24HrLogs;
-    this.scheduleJob(
-      definition.envKey, this.configService.get<string>(definition.envKey) || definition.defaultSchedule,
-      date => this.runCloudflare24HrLogs(date),
-    );
+  async onModuleInit() {
     this.scheduleJob('Gateway log retention', '0 0 * * *', async () => {
       const removed = await pruneGatewayLogs(this.prisma);
       this.logger.log(`Pruned ${removed} expired Gateway log events.`);
     });
+    const fromEnv = this.configService.get<string>(importJob.envKey);
+    const saved = await this.prisma.configuration.findFirst({ where: { name: scheduleKey }, orderBy: { id: 'asc' } });
+    this.applySchedule(saved?.value || fromEnv || importJob.defaultSchedule, saved?.value ? 'saved' : fromEnv ? 'environment' : 'default');
   }
 
   onModuleDestroy() {
     this.stopped = true;
-    for (const timer of this.timers) clearTimeout(timer);
-    this.timers.clear();
+    for (const job of this.jobs.values()) clearTimeout(job.timer);
+    this.jobs.clear();
+  }
+
+  getSchedule(): GatewayLogSchedule {
+    const schedule = this.schedule ?? { expression: importJob.defaultSchedule, source: 'default' };
+    return { ...schedule, nextRunAt: nextLogImportAt(schedule.expression)?.toISOString() ?? null };
+  }
+
+  async saveSchedule(value: unknown) {
+    if (typeof value !== 'string' || value.length > 128) throw new BadRequestException('Enter a valid five-field cron expression.');
+    const expression = value.trim().split(/\s+/).join(' ');
+    if (!nextLogImportAt(expression)) throw new BadRequestException('Enter a five-field cron expression with a valid run time.');
+    await this.prisma.$transaction(async tx => {
+      const existing = await tx.configuration.findFirst({ where: { name: scheduleKey }, orderBy: { id: 'asc' } });
+      if (existing) {
+        await tx.configuration.update({ where: { id: existing.id }, data: { value: expression } });
+      } else {
+        await tx.configuration.create({ data: { name: scheduleKey, value: expression } });
+      }
+    });
+    this.applySchedule(expression, 'saved');
+    return this.getSchedule();
+  }
+
+  getRunStatus() {
+    return this.runStatus;
+  }
+
+  startManualImport() {
+    const started = Boolean(this.beginImport('manual', new Date()));
+    return { started, run: this.runStatus };
+  }
+
+  private beginImport(trigger: GatewayLogRun['trigger'], cutoff: Date) {
+    if (this.activeImport || this.stopped) return;
+    const run = { id: randomUUID(), trigger, startedAt: new Date().toISOString() };
+    this.runStatus = { ...run, status: 'running' };
+    this.activeImport = this.runCloudflare24HrLogs(cutoff, trigger === 'scheduled').then(outcome => {
+      this.runStatus = { ...run, ...outcome };
+    }).catch(() => {
+      this.runStatus = { ...run, status: 'failed', message: 'CloudGate could not complete the Gateway log import.' };
+      this.logger.error('CloudGate could not complete the Gateway log import.');
+    }).finally(() => {
+      this.activeImport = undefined;
+    });
+    return this.activeImport;
+  }
+
+  private applySchedule(expression: string, source: GatewayLogSchedule['source']) {
+    const schedule = { expression, source };
+    this.schedule = schedule;
+    this.scheduleJob(importJob.envKey, expression, async date => {
+      if (this.activeImport) await this.activeImport;
+      if (this.schedule !== schedule) return;
+      await this.beginImport('scheduled', date);
+    });
   }
 
   private scheduleJob(label: string, expression: string, run: (date: Date) => Promise<void>) {
-    if (this.stopped) return;
-    const next = nextLogImportAt(expression);
+    clearTimeout(this.jobs.get(label)?.timer);
+    const job = { expression, run };
+    this.jobs.set(label, job);
+    this.waitForJob(label, job);
+  }
+
+  private waitForJob(label: string, job: ScheduledJob, dueAt?: number) {
+    if (this.stopped || this.jobs.get(label) !== job) return;
+    const next = dueAt ?? nextLogImportAt(job.expression)?.getTime();
     if (!next) {
       this.logger.error(`${label} has no valid occurrence in ${gatewayLogTimeZone}.`);
       return;
     }
-    this.logger.log(`Scheduled ${label} with ${expression} (${gatewayLogTimeZone}).`);
-    this.waitForJob(label, expression, next.getTime(), run);
-  }
-
-  private waitForJob(label: string, expression: string, dueAt: number, run: (date: Date) => Promise<void>) {
-    const wait = Math.min(maxTimerDelay, Math.max(0, dueAt - Date.now()));
-    const timer = setTimeout(async () => {
-      this.timers.delete(timer);
-      if (this.stopped) return;
-      if (Date.now() < dueAt) {
-        this.waitForJob(label, expression, dueAt, run);
+    const wait = Math.min(maxTimerDelay, Math.max(0, next - Date.now()));
+    job.timer = setTimeout(async () => {
+      if (this.stopped || this.jobs.get(label) !== job) return;
+      if (Date.now() < next) {
+        this.waitForJob(label, job, next);
         return;
       }
       try {
-        await run(new Date(dueAt));
+        await job.run(new Date(next));
       } catch (error) {
         this.logger.error(`${label} failed.`, error as Error);
       } finally {
-        this.scheduleJob(label, expression, run);
+        this.waitForJob(label, job);
       }
     }, wait);
-    this.timers.add(timer);
   }
 
-  async runCloudflare24HrLogs(scheduledAt?: Date) {
-    const job = cronJobDefinitions.cloudflare24HrLogs.name;
+  async runCloudflare24HrLogs(scheduledAt?: Date, retryPending = true) {
+    const job = importJob.name;
     const startedAt = new Date();
     const cutoff = new Date(Math.floor((scheduledAt ?? startedAt).getTime() / 1000) * 1000);
     const counts = { dns: emptyCounts(), l4: emptyCounts(), http: emptyCounts() };
@@ -114,7 +180,7 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
     if (historyId) {
       try {
         const { accountId, dns, l4, http } = await this.cloudflareService.createGatewayLogReader();
-        const run = { accountId, runId: historyId, cutoff, problems, notes, windows };
+        const run = { accountId, runId: historyId, cutoff, retryPending, problems, notes, windows };
         await this.importCategory('dns', run, dns, saveDnsPage, counts.dns);
         await this.importCategory('network', run, l4, saveNetworkPage, counts.l4);
         await this.importCategory('http', run, http, saveHttpPage, counts.http);
@@ -155,6 +221,7 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
     } catch {
       this.logger.error('Could not create the Cloudflare logs import notification.');
     }
+    return { status: problems.length ? 'failed' as const : 'success' as const, message };
   }
 
   private async importCategory<T>(
@@ -167,8 +234,12 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
     const label = categoryLabels[category];
     try {
       for (let index = 0; index < maxWindowsPerCategory; index += 1) {
-        const claim = await claimGatewayLogWindow(this.prisma, run.accountId, category, run.cutoff, run.runId);
+        const claim = await claimGatewayLogWindow(this.prisma, run.accountId, category, run.cutoff, run.runId, run.retryPending);
         if (!claim) return;
+        if (claim.status === 'waiting') {
+          run.notes.push(`${label} has an unfinished window that the scheduler will handle.`);
+          return;
+        }
         const { window } = claim;
         let status: ImportRun['windows'][number]['status'];
         if (claim.status === 'skipped') {

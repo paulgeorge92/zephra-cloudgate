@@ -1,10 +1,32 @@
-import { Controller, Get, Header, Query } from '@nestjs/common';
+import { Body, Controller, Get, Header, HttpCode, HttpStatus, Patch, Post, Query } from '@nestjs/common';
+import { CronService } from '../cron/cron.service';
 import { LogsService } from './logs.service';
-import type { GatewayLogEventPage, GatewayLogImportStatus, GatewayLogInsights, RequestResponse } from '../shared/types';
+import type { GatewayLogEventPage, GatewayLogImportStatus, GatewayLogInsights, GatewayLogRun, GatewayLogSchedule, RequestResponse } from '../shared/types';
 
 @Controller('logs')
 export class LogsController {
-  constructor(private readonly logsService: LogsService) {}
+  constructor(private readonly logsService: LogsService, private readonly cron: CronService) {}
+
+  @Get('schedule')
+  getSchedule(): RequestResponse<GatewayLogSchedule> {
+    return { success: true, result: this.cron.getSchedule() };
+  }
+
+  @Patch('schedule')
+  async saveSchedule(@Body('expression') expression: unknown): Promise<RequestResponse<GatewayLogSchedule>> {
+    return { success: true, result: await this.cron.saveSchedule(expression) };
+  }
+
+  @Get('import-run')
+  getRunStatus(): RequestResponse<GatewayLogRun | null> {
+    return { success: true, result: this.cron.getRunStatus() };
+  }
+
+  @Post('import-run')
+  @HttpCode(HttpStatus.ACCEPTED)
+  startRun(): RequestResponse<{ started: boolean; run: GatewayLogRun | null }> {
+    return { success: true, result: this.cron.startManualImport() };
+  }
 
   @Get('import-status')
   async getImportStatus(): Promise<RequestResponse<GatewayLogImportStatus[]>> {

@@ -8,6 +8,7 @@ import { getGatewayLogEvents, getGatewayLogInsights } from '@/lib/api';
 import { formatGatewayLogTime } from '@shared/gateway-log-time';
 import { gatewayLogCategories, type GatewayLogCategory, type GatewayLogEvent, type RequestResponse } from '@shared/types';
 import LogImportStatus from './log-import-status';
+import LogFetchControl from './log-fetch-control';
 
 const categoryLabels = { dns: 'DNS', network: 'Network', http: 'HTTP' };
 const columns = {
@@ -196,14 +197,19 @@ function GatewayEvents({ category }: { category: GatewayLogCategory }) {
 }
 
 export default function LogsPage() {
+  const [revision, setRevision] = useState(0);
+  const refreshLogs = useCallback(() => setRevision(value => value + 1), []);
   return (
     <AppLayout compactNavigation>
-      <header className="mb-6">
-        <h1 className="mb-2 text-3xl font-bold text-white">Logs</h1>
-        <p className="text-sm text-slate-400">Cloudflare Gateway traffic retained for 365 days.</p>
+      <header className="mb-6 flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 className="mb-2 text-3xl font-bold text-white">Logs</h1>
+          <p className="text-sm text-slate-400">Cloudflare Gateway traffic retained for 365 days.</p>
+        </div>
+        <LogFetchControl onFinished={refreshLogs} />
       </header>
-      <TrafficOverview />
-      <LogImportStatus />
+      <TrafficOverview key={revision} />
+      <LogImportStatus key={revision} />
       <section aria-labelledby="gateway-events" className="glass-panel min-w-0 overflow-hidden">
         <h2 id="gateway-events" className="px-4 pt-4 text-lg font-semibold text-white sm:px-5">Gateway activity</h2>
         <Tabs.Root defaultValue="dns">
@@ -214,7 +220,7 @@ export default function LogsPage() {
                 {categoryLabels[category]}
               </Tabs.Tab>)}
           </Tabs.List>
-          {gatewayLogCategories.map(category => <Tabs.Panel key={category} value={category}><GatewayEvents category={category} /></Tabs.Panel>)}
+          {gatewayLogCategories.map(category => <Tabs.Panel key={category} value={category}><GatewayEvents key={revision} category={category} /></Tabs.Panel>)}
         </Tabs.Root>
       </section>
     </AppLayout>

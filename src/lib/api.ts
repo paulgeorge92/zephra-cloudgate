@@ -1,7 +1,7 @@
 import axios from 'axios';
 import type { AccessGrantEmailHistory } from '@shared/types';
 import type { CloudflareAccountContext } from '@shared/types';
-import type { GatewayLogCategory, GatewayLogEventPage, GatewayLogImportStatus, GatewayLogInsights } from '@shared/types';
+import type { GatewayLogCategory, GatewayLogEventPage, GatewayLogImportStatus, GatewayLogInsights, GatewayLogRun, GatewayLogSchedule } from '@shared/types';
 import type { ConfirmReusableListChange, CreateReusableList, ReusableListChange, ReusableListChangePreview, ReusableListMetadata } from '@shared/types';
 import type { ApplicationDeletionPreview, ApplicationRecovery, ConfirmApplicationDeletion } from '@shared/types';
 import type { AccessPolicy, AccessPolicyDefinition, AccessSelectorOption, ApplicationPolicySettings } from '@shared/types';
@@ -108,6 +108,14 @@ export const getGatewayLogEvents = (category: GatewayLogCategory, cursor: string
   api.get<RequestResponse<GatewayLogEventPage>>('/api/v1/logs/events', { params: { category, cursor }, signal });
 export const getGatewayLogInsights = (cursor: string | undefined, signal: AbortSignal) =>
   api.get<RequestResponse<GatewayLogInsights>>('/api/v1/logs/insights', { params: { cursor }, signal });
+export const getGatewayLogSchedule = (signal?: AbortSignal) =>
+  api.get<RequestResponse<GatewayLogSchedule>>('/api/v1/logs/schedule', { signal });
+export const saveGatewayLogSchedule = (expression: string) =>
+  api.patch<RequestResponse<GatewayLogSchedule>>('/api/v1/logs/schedule', { expression });
+export const getGatewayLogRun = (signal?: AbortSignal) =>
+  api.get<RequestResponse<GatewayLogRun | null>>('/api/v1/logs/import-run', { signal });
+export const startGatewayLogRun = () =>
+  api.post<RequestResponse<{ started: boolean; run: GatewayLogRun | null }>>('/api/v1/logs/import-run');
 
 // Notifications API
 export const getUnreadNotifications = () => api.get<RequestResponse<any[]>>('/api/v1/notifications/unread');

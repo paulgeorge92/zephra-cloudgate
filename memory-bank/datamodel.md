@@ -66,7 +66,7 @@ The table stores local-only records and published or imported projections. Local
 | `name` | text, not unique | Logical key |
 | `value` | text | Plain, JSON, or encrypted value |
 
-Known keys are `cf_account_id`, `cf_email`, `cf_global_api_key`, `cf_api_token`, `cf_team_name`, `setup_complete`, `smtp_host`, `smtp_port`, `smtp_user`, `smtp_pass`, `smtp_enc`, and `server_profile`.
+Known keys include `cf_account_id`, `cf_email`, `cf_global_api_key`, `cf_api_token`, `cf_team_name`, `setup_complete`, `smtp_host`, `smtp_port`, `smtp_user`, `smtp_pass`, `smtp_enc`, `server_profile`, and `gateway_log_import_schedule`. The schedule key stores a five-field cron expression evaluated in IST.
 
 Global API key, API token, and SMTP password are AES-256-GCM strings formatted `iv:authTag:ciphertext`. `server_profile` is JSON. Services keep the earliest row, update it, and delete duplicates, compensating for the lack of a unique index.
 

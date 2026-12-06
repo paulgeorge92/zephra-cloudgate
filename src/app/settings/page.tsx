@@ -2,11 +2,12 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Save, Cloud, Server, Mail, ShieldCheck, Hash, Download } from 'lucide-react';
+import { Save, Cloud, Server, Mail, ShieldCheck, Hash, Download, Clock3 } from 'lucide-react';
 import { requireActionSuccess, toast } from '@/lib/toast';
 import AppLayout from '@/components/layout/AppLayout';
 import ServerLogoFields from '@/components/branding/ServerLogoFields';
 import AccessGrantEmails from '@/components/settings/AccessGrantEmails';
+import GatewayLogSettings from '@/components/settings/GatewayLogSettings';
 import { getCloudflareConfig, getSmtpConfig, getServerProfile, saveCloudflareConfig, saveSmtpConfig, saveServerProfile, getMe, updateAdminProfile, importCloudflareData, sendSmtpTest } from '@/lib/api';
 import { Select, SelectTrigger, SelectContent, SelectItem, SelectPortal } from '@/components/ui/select';
 import { CloudflareConfigData, SmtpConfigData, ServerProfile } from '@shared/types';
@@ -204,6 +205,7 @@ export default function SettingsPage() {
               { id: 'server', label: 'Server Profile', icon: Server },
               { id: 'account', label: 'Admin Account', icon: ShieldCheck },
               { id: 'cloudflare', label: 'Cloudflare', icon: Cloud },
+              { id: 'gateway-logs', label: 'Gateway Logs', icon: Clock3 },
               { id: 'smtp', label: 'SMTP Settings', icon: Mail },
             ].map(tab => (
               <button key={tab.id} onClick={() => document.getElementById(tab.id)?.scrollIntoView({ behavior: 'smooth' })}
@@ -350,6 +352,8 @@ export default function SettingsPage() {
                 </div>
               </div>
             </section>
+
+            <GatewayLogSettings />
 
             {/* SMTP Section */}
             <section id="smtp" className="glass-panel p-8">

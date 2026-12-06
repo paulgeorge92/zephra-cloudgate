@@ -78,9 +78,10 @@ test('the scheduled job fires on the IST minute and stops when its module closes
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: new Date('2026-12-06T11:05:59.500Z') });
   const config = new ConfigService();
   t.mock.method(config, 'get', () => undefined);
-  const cron = new CronService(config, {} as CloudflareService, {} as PrismaService, {} as NotificationsService);
-  const run = t.mock.method(cron, 'runCloudflare24HrLogs', async () => {});
-  cron.onModuleInit();
+  const prisma = { configuration: { findFirst: async () => null } } as unknown as PrismaService;
+  const cron = new CronService(config, {} as CloudflareService, prisma, {} as NotificationsService);
+  const run = t.mock.method(cron, 'runCloudflare24HrLogs', async () => ({ status: 'success', message: 'Done' }));
+  await cron.onModuleInit();
   t.mock.timers.tick(499);
   assert.equal(run.mock.callCount(), 0);
   t.mock.timers.tick(1);
@@ -372,16 +373,67 @@ test('retention runs at midnight IST even when the import schedule is invalid', 
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: new Date('2026-12-06T18:29:59.990Z') });
   const config = new ConfigService();
   t.mock.method(config, 'get', () => 'invalid');
-  const prisma = { $executeRaw: async () => 0 };
+  const prisma = { $executeRaw: async () => 0, configuration: { findFirst: async () => null } };
   const remove = t.mock.method(prisma, '$executeRaw');
   const cron = new CronService(config, {} as CloudflareService, prisma as unknown as PrismaService, {} as NotificationsService);
   t.after(() => cron.onModuleDestroy());
-  cron.onModuleInit();
+  await cron.onModuleInit();
   t.mock.timers.tick(9);
   assert.equal(remove.mock.callCount(), 0);
   t.mock.timers.tick(1);
   for (let i = 0; i < 6; i += 1) await Promise.resolve();
   assert.equal(remove.mock.callCount(), 3);
+});
+
+test('manual fetch starts immediately, shares the running import, and leaves pending retries for the scheduler', async t => {
+  const { prisma, service } = await fixture(t);
+  t.mock.timers.enable({ apis: ['Date'], now: firstCutoff });
+  const attempt = await claimGatewayLogWindow(prisma, accountId, 'dns', new Date(firstCutoff.getTime() - dayMs), 'previous');
+  assert.ok(attempt?.status === 'claimed');
+  await prisma.gatewayLogImportWindow.updateMany({ where: { runId: 'previous' }, data: { status: 'PENDING_RETRY', leaseUntil: null } });
+  const providerCalls: string[] = [];
+  const current = axios.defaults.adapter;
+  t.after(() => { axios.defaults.adapter = current; });
+  axios.defaults.adapter = async config => {
+    providerCalls.push(config.url ?? '');
+    return { config, status: 200, statusText: 'OK', headers: {}, data: { success: true, result: { logs: [] } } };
+  };
+  const first = service.startManualImport();
+  assert.ok(first.started && first.run?.status === 'running');
+  assert.deepEqual(service.startManualImport(), { started: false, run: first.run });
+  for (let attemptIndex = 0; service.getRunStatus()?.status === 'running' && attemptIndex < 100; attemptIndex += 1) {
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  const result = service.getRunStatus();
+  assert.ok(result?.status === 'success');
+  assert.match(result.message, /DNS has an unfinished window/);
+  assert.equal(providerCalls.length, 2);
+  assert.deepEqual(await prisma.gatewayLogImportWindow.findFirst({ where: { category: 'dns' }, select: { status: true, attempts: true } }),
+    { status: 'PENDING_RETRY', attempts: 1 });
+  assert.equal(await prisma.gatewayLogCheckpoint.count(), 2);
+  assert.equal(await prisma.logImportHistory.count(), 1);
+});
+
+test('saving the schedule replaces the active timer, survives restart, and rejects impossible expressions', async t => {
+  const { prisma, service } = await fixture(t);
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: new Date('2026-12-06T11:05:59.500Z') });
+  const run = t.mock.method(service, 'runCloudflare24HrLogs', async () => ({ status: 'success', message: 'Done' }));
+  t.after(() => service.onModuleDestroy());
+  await service.onModuleInit();
+  assert.equal(service.getSchedule().source, 'default');
+  await assert.rejects(service.saveSchedule('0 0 31 2 *'), /valid run time/);
+  assert.equal(service.getSchedule().expression, '36 16 * * *');
+  const saved = await service.saveSchedule(' 37  16 * * * ');
+  assert.deepEqual(saved, { source: 'saved', expression: '37 16 * * *', nextRunAt: '2026-12-06T11:07:00.000Z' });
+  t.mock.timers.tick(500);
+  assert.equal(run.mock.callCount(), 0);
+  t.mock.timers.tick(60_000);
+  assert.equal(run.mock.callCount(), 1);
+  const rebooted = new CronService(new ConfigService({ CRON_CLOUDFLARE_24HR_LOGS: '15 12 * * *' }),
+    {} as CloudflareService, prisma, {} as NotificationsService);
+  t.after(() => rebooted.onModuleDestroy());
+  await rebooted.onModuleInit();
+  assert.deepEqual(rebooted.getSchedule(), { ...saved, nextRunAt: '2026-12-07T11:07:00.000Z' });
 });
 
 test('retention keeps the exact 365-day boundary, rejects expired imports, and prunes all three tables in batches', async t => {
