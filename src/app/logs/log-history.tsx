@@ -1,5 +1,5 @@
 import { ChevronDown, Clock3 } from 'lucide-react';
-import type { GatewayLogHistoryAttempt, GatewayLogHistoryRun } from '@shared/types';
+import type { GatewayLogHistoryAttempt, GatewayLogHistoryRun, GatewayNotificationDeliveryStatus } from '@shared/types';
 import { formatGatewayLogTime } from '@shared/gateway-log-time';
 import { getGatewayLogHistory } from '@/lib/api';
 import { LogPager, useLogPager } from './log-pagination';
@@ -13,6 +13,9 @@ const statusStyle: Record<Status, { label: string; className: string }> = {
   interrupted: { label: 'Interrupted', className: 'bg-orange-400/10 text-orange-300' },
   pendingRetry: { label: 'Pending retry', className: 'bg-amber-400/10 text-amber-300' },
   skipped: { label: 'Skipped', className: 'bg-rose-400/10 text-rose-300' },
+};
+const deliveriesText: Record<GatewayNotificationDeliveryStatus['status'], string> = {
+  PENDING: 'Queued', SENDING: 'Sending', SENT: 'Accepted', FAILED: 'Failed', UNCERTAIN: 'Unconfirmed', CANCELLED: 'Cancelled',
 };
 
 function HistoryBadge({ status }: { status: Status }) {
@@ -39,6 +42,8 @@ function WindowDetails({ window }: { window: GatewayLogHistoryAttempt }) {
 function RunDetails({ run }: { run: GatewayLogHistoryRun }) {
   const pending = run.windows.filter(window => window.status === 'pendingRetry').length;
   const skipped = run.windows.filter(window => window.status === 'skipped').length;
+  const deliveries = run.deliveries ?? [];
+  const deliveryIssue = deliveries.some(delivery => delivery.status === 'FAILED' || delivery.status === 'UNCERTAIN');
   return <li>
     <details className="group rounded-xl border border-white/8 bg-white/2">
       <summary className="flex cursor-pointer list-none flex-wrap items-center gap-3 p-4 hover:bg-white/3">
@@ -50,6 +55,7 @@ function RunDetails({ run }: { run: GatewayLogHistoryRun }) {
         <div className="flex flex-wrap items-center gap-2 text-xs">
           {pending > 0 && <span className="text-amber-300">{pending} pending {pending === 1 ? 'retry' : 'retries'}</span>}
           {skipped > 0 && <span className="text-rose-300">{skipped} skipped</span>}
+          {deliveryIssue && <span className="text-amber-300">Delivery issue</span>}
           <HistoryBadge status={run.status} />
           <ChevronDown aria-hidden size={15} className="text-slate-400 group-open:rotate-180" />
         </div>
@@ -57,6 +63,18 @@ function RunDetails({ run }: { run: GatewayLogHistoryRun }) {
       <div className="space-y-3 border-t border-white/8 p-4">
         {run.finishedAt && <p className="text-xs text-slate-400">Finished <IstTime value={run.finishedAt} /></p>}
         {run.message && <p className="break-words text-sm leading-relaxed text-slate-300">{run.message}</p>}
+        {deliveries.length > 0 && <div>
+          <h3 className="mb-2 text-xs font-semibold text-white">Notification delivery</h3>
+          <ul className="grid gap-2 sm:grid-cols-2">
+            {deliveries.map(delivery => <li key={delivery.channel} className="rounded-lg border border-white/8 p-3 text-xs">
+              <div className="flex justify-between gap-2">
+                <span className="text-white">{delivery.channel === 'email' ? 'Email' : 'Telegram'}</span>
+                <span className={delivery.failure ? 'text-amber-200' : 'text-slate-300'}>{deliveriesText[delivery.status]}</span>
+              </div>
+              {delivery.failure && <p className="mt-1 break-words text-slate-400">{delivery.failure}</p>}
+            </li>)}
+          </ul>
+        </div>}
         {run.windows.length > 0 ? <ul className="grid gap-2 lg:grid-cols-2">
           {run.windows.map(window => <WindowDetails key={`${window.category}:${window.from}`} window={window} />)}
         </ul> : <p className="text-xs text-slate-400">No category windows recorded for this run.</p>}

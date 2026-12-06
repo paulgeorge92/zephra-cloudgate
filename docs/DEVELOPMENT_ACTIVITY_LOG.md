@@ -466,3 +466,10 @@ This is an append-only operational record for meaningful repository work. It com
 - Committed LOG-12 with the duplicate-key fix as `b1ea886`. Added shared action and email filters, hostname and registrable-domain grouping, counts, and drill-down to matching events.
 - Added a paginated account timeline with manual and scheduled runs, IST timestamps, category windows, retry and skip reasons, and interrupted status. An additive migration preserves existing records and backfills ownership only where a retained window identifies the account.
 - Verified the production build, 187 backend and launcher tests, and fresh and upgraded disposable SQLite databases after both startup initialization and Prisma deployment. Desktop and mobile Chromium exercised the workflows in an isolated Next.js development build with mocked data and checked the console for duplicate React keys. Repository-wide lint reports six existing errors.
+
+## 2026-12-06 — Send Gateway import notifications and weekly insights (NTF-02, NTF-03, NTF-04)
+
+- Committed LOG-08 and LOG-09 as `21d1d22`. Added a durable, account-scoped notification queue and per-channel results in Import History. Local administrator emails use the saved SMTP sender and instance name. Pending work resumes after restart and interrupted sends stay unconfirmed.
+- Added optional Telegram setup during onboarding and in Settings. Encrypt the token at rest, mask it on reads, and test the currently entered chat and token without saving. Settings uses compact mobile navigation so the Telegram controls fit narrow screens.
+- Schedule a digest every Monday at 18:00 IST for the prior Monday–Sunday IST calendar week. It reports DNS queries, Network sessions, HTTP requests, blocks, top destinations, and coverage gaps from local Gateway data.
+- Verified the production build, 192 backend and launcher tests, changed-file lint, and fresh and legacy SQLite initializer and Prisma migration checks. Desktop and mobile Chromium verified Telegram settings, draft testing, and delivery status with mocked responses. Onboarding was verified in Chromium. Repository-wide lint reports six existing errors.

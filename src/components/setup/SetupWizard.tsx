@@ -13,6 +13,7 @@ import {
   completeSetup, getMe, getServerProfile, login
 } from '@/lib/api';
 import ServerLogoFields from '@/components/branding/ServerLogoFields';
+import TelegramSettings from '@/components/settings/TelegramSettings';
 import {
   Select,
   SelectTrigger,
@@ -28,7 +29,7 @@ const STEPS = [
   { id: 3, label: 'API Credentials' },
   { id: 4, label: 'Zero Trust' },
   { id: 5, label: 'Server Profile' },
-  { id: 6, label: 'Configure Email Service' },
+  { id: 6, label: 'Notifications' },
   { id: 7, label: 'Verification' },
   { id: 8, label: 'Complete' },
 ];
@@ -560,6 +561,7 @@ export default function SetupWizard({ adminExists }: { adminExists: boolean }) {
                   onChange={e => setSmtp(s => ({ ...s, sender: e.target.value }))} className="input-glass mt-2" />
               </label>
             </div>
+            <TelegramSettings onboarding />
           </div>
         )}
 

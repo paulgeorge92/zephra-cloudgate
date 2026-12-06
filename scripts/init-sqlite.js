@@ -141,6 +141,9 @@ function initializeLegacyDatabase() {
     );
     applyMigration(historyMigration, sql);
   }
+
+  const deliveryMigration = '20261206050000_queue_gateway_notifications';
+  applyMigration(deliveryMigration, readMigration(deliveryMigration));
 }
 
 try {

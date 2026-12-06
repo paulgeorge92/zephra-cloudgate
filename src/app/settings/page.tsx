@@ -2,11 +2,12 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Save, Cloud, Server, Mail, ShieldCheck, Hash, Download, Clock3 } from 'lucide-react';
+import { Save, Cloud, Server, Mail, ShieldCheck, Hash, Download, Clock3, Send } from 'lucide-react';
 import { requireActionSuccess, toast } from '@/lib/toast';
 import AppLayout from '@/components/layout/AppLayout';
 import ServerLogoFields from '@/components/branding/ServerLogoFields';
 import AccessGrantEmails from '@/components/settings/AccessGrantEmails';
+import TelegramSettings from '@/components/settings/TelegramSettings';
 import GatewayLogSettings from '@/components/settings/GatewayLogSettings';
 import { getCloudflareConfig, getSmtpConfig, getServerProfile, saveCloudflareConfig, saveSmtpConfig, saveServerProfile, getMe, updateAdminProfile, importCloudflareData, sendSmtpTest } from '@/lib/api';
 import { Select, SelectTrigger, SelectContent, SelectItem, SelectPortal } from '@/components/ui/select';
@@ -182,7 +183,7 @@ export default function SettingsPage() {
 
   if (loading) {
     return (
-      <AppLayout>
+      <AppLayout compactNavigation>
         <div className="flex items-center justify-center h-64">
           <div className="w-8 h-8 rounded-full border-4 border-[#f38020] border-t-transparent animate-spin" />
         </div>
@@ -191,7 +192,7 @@ export default function SettingsPage() {
   }
 
   return (
-    <AppLayout>
+    <AppLayout compactNavigation>
       <div className="max-w-5xl mx-auto space-y-8">
         <div>
           <h1 className="text-3xl font-bold text-white mb-2">Settings</h1>
@@ -207,6 +208,7 @@ export default function SettingsPage() {
               { id: 'cloudflare', label: 'Cloudflare', icon: Cloud },
               { id: 'gateway-logs', label: 'Gateway Logs', icon: Clock3 },
               { id: 'smtp', label: 'SMTP Settings', icon: Mail },
+              { id: 'telegram', label: 'Telegram', icon: Send },
             ].map(tab => (
               <button key={tab.id} onClick={() => document.getElementById(tab.id)?.scrollIntoView({ behavior: 'smooth' })}
                 className="w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium text-slate-400 hover:text-white hover:bg-white/5 transition-all">
@@ -216,7 +218,7 @@ export default function SettingsPage() {
             ))}
           </div>
 
-          <div className="lg:col-span-3 space-y-8">
+          <div className="min-w-0 space-y-8 lg:col-span-3">
             {/* Server Profile Section */}
             <section id="server" className="glass-panel p-8">
               <div className="flex items-center gap-3 mb-6">
@@ -356,8 +358,8 @@ export default function SettingsPage() {
             <GatewayLogSettings />
 
             {/* SMTP Section */}
-            <section id="smtp" className="glass-panel p-8">
-              <div className="flex items-center gap-3 mb-6">
+            <section id="smtp" className="glass-panel p-4 sm:p-8">
+              <div className="mb-6 flex flex-wrap items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-purple-500/10 border border-purple-500/20 flex items-center justify-center">
                   <Mail className="w-5 h-5 text-purple-400" />
                 </div>
@@ -415,8 +417,10 @@ export default function SettingsPage() {
                 </label>
               </div>
               <p className="mt-3 text-sm text-slate-400">Test emails use the values above without saving. Leave the password blank to use the saved password with the same connection settings.</p>
+              <p className="mt-2 text-sm text-slate-400">Gateway import outcomes and weekly insights go to the local administrator.</p>
               <AccessGrantEmails />
             </section>
+            <TelegramSettings />
           </div>
         </div>
       </div>

@@ -1,7 +1,10 @@
 import { BadRequestException } from '@nestjs/common';
 import type { PrismaService } from '../prisma.service';
 import { cronJobDefinitions } from '../cron/cron.jobs';
-import { gatewayLogCategories, type GatewayLogCategory, type GatewayLogHistoryAttempt, type GatewayLogHistoryPage } from '../shared/types';
+import {
+  gatewayLogCategories, type GatewayLogCategory, type GatewayLogHistoryAttempt,
+  type GatewayLogHistoryPage, type GatewayNotificationDeliveryStatus,
+} from '../shared/types';
 
 const pageSize = 15;
 const attemptStatuses: Record<string, GatewayLogHistoryAttempt['status']> = {
@@ -27,6 +30,10 @@ export async function readGatewayHistory(
     const runIds = shown.map(row => row.id);
     const attempts = await tx.gatewayLogImportAttempt.findMany({ where: { runId: { in: runIds } } });
     const windows = await tx.gatewayLogImportWindow.findMany({ where: { accountId, runId: { in: runIds } } });
+    const deliveries = await tx.gatewayNotificationDelivery.findMany({
+      where: { accountId, runId: { in: runIds }, channel: { in: ['email', 'telegram'] } },
+      orderBy: { channel: 'asc' }, select: { runId: true, channel: true, status: true, failure: true },
+    });
     const now = new Date();
     return {
       runs: shown.map(row => {
@@ -59,6 +66,8 @@ export async function readGatewayHistory(
           id: row.id, trigger: row.trigger === 'manual' || row.trigger === 'scheduled' ? row.trigger : null, status,
           startedAt: row.started_at.toISOString(), finishedAt: row.completed_at?.toISOString() ?? null,
           message: row.message, windows: outcomes,
+          deliveries: deliveries.filter(delivery => delivery.runId === row.id).map(({ channel, status, failure }) =>
+            ({ channel, status, failure }) as GatewayNotificationDeliveryStatus),
         };
       }),
       nextCursor: rows.length > pageSize ? shown.at(-1)?.id ?? null : null,

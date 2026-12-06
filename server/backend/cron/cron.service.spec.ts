@@ -11,7 +11,11 @@ import type { CloudflareDNSLog, CloudflareHTTPLog, CloudflareNetworkLog } from '
 import { LogsService } from '../logs/logs.service';
 import { gatewayLogRetentionCutoff, pruneGatewayLogs } from '../logs/gateway-log-retention';
 import { NotificationsService } from '../notifications/notifications.service';
+import { GatewayNotificationService } from '../notifications/gateway-notification.service';
+import { TelegramService } from '../notifications/telegram.service';
+import { SmtpDeliveryError, SmtpService } from '../mail/smtp.service';
 import { PrismaService } from '../prisma.service';
+import { SetupService } from '../setup/setup.service';
 import { CronService } from './cron.service';
 import { saveDnsPage, saveGatewayLogCheckpoint, saveHttpPage, saveNetworkPage } from './gateway-log-storage';
 import { claimGatewayLogWindow, completeGatewayLogWindow, renewGatewayLogWindow } from './gateway-log-windows';
@@ -767,4 +771,181 @@ test('insights use retained account-scoped checkpoint windows and count allowed 
   assert.equal(next.http?.users.length, 2);
   assert.equal(next.http?.nextCursor, null);
   assert.equal(new Set([...overview.http.users, ...next.http.users].map(user => user.email)).size, 12);
+});
+
+const fakeBotToken = '123456789:fixture_only_bot_token_never_sent';
+const weeklyDue = new Date('2026-12-07T12:30:00.000Z');
+
+test('Telegram encrypts the token and sends tests with the draft without modifying saved settings', async t => {
+  const { prisma } = await fixture(t);
+  const telegram = new TelegramService(prisma);
+  assert.deepEqual(await telegram.settings(), { chatId: '', tokenConfigured: false });
+  await assert.rejects(telegram.save({ chatId: 'invalid', token: fakeBotToken }), /numeric Telegram chat ID/);
+  await assert.rejects(telegram.save({ chatId: '-100123', token: 'invalid' }), /valid Telegram bot token/);
+  assert.deepEqual(await telegram.save({ chatId: '-100123', token: fakeBotToken }), { chatId: '-100123', tokenConfigured: true });
+  const row = await prisma.configuration.findFirstOrThrow({ where: { name: 'telegram_notifications' } });
+  assert.ok(!row.value.includes(fakeBotToken));
+  assert.equal(JSON.parse(row.value).chatId, '-100123');
+
+  const requests: { url?: string; chat: string }[] = [];
+  const original = axios.defaults.adapter;
+  t.after(() => { axios.defaults.adapter = original; });
+  let rejected = false;
+  axios.defaults.adapter = async config => {
+    const body = JSON.parse(config.data);
+    requests.push({ url: config.url, chat: body.chat_id });
+    return { config, status: rejected ? 403 : 200, statusText: '', headers: {}, data: rejected ?
+      { ok: false, error_code: 403, description: 'Provider echo ' + fakeBotToken } :
+      { ok: true, result: { message_id: 123 } } };
+  };
+  const draftToken = '456789123:another_fixture_only_token_value';
+  await telegram.test({ chatId: '-100456', token: draftToken });
+  assert.deepEqual(requests[0], { url: `https://api.telegram.org/bot${draftToken}/sendMessage`, chat: '-100456' });
+  assert.deepEqual(await telegram.settings(), { chatId: '-100123', tokenConfigured: true });
+  await telegram.test({ chatId: '@AnotherChannel' });
+  assert.deepEqual(requests[1], { url: `https://api.telegram.org/bot${fakeBotToken}/sendMessage`, chat: '@anotherchannel' });
+  rejected = true;
+  await assert.rejects(telegram.test({ chatId: '-100456' }), (error: Error) =>
+    /Telegram blocked the send/.test(error.message) && !error.message.includes(fakeBotToken));
+  await telegram.remove();
+  await assert.rejects(telegram.test({ chatId: '-100456' }), /Enter a Telegram bot token/);
+  assert.equal(requests.length, 3);
+});
+
+async function notificationFixture(t: TestContext) {
+  const { prisma, initialize, openDatabase } = await fixture(t);
+  await prisma.localAdmin.create({ data: { email: 'admin@example.test', name: 'Fixture Admin' } });
+  const create = (db: PrismaService) => {
+    const cloudflare = new CloudflareService(db);
+    const setup = new SetupService(db, cloudflare);
+    t.mock.method(setup, 'isSetupComplete', async () => true);
+    const smtp = new SmtpService(setup);
+    const configured = t.mock.method(smtp, 'configured', async () => true);
+    const sendEmail = t.mock.method(smtp, 'sendNotification', async () => {});
+    const telegram = new TelegramService(db);
+    const sendTelegram = t.mock.method(telegram, 'sendNotification', async () => {});
+    const delivery = new GatewayNotificationService(db, cloudflare, setup, smtp, telegram);
+    return { cloudflare, configured, smtp, telegram, sendEmail, sendTelegram, delivery };
+  };
+  return { prisma, initialize, openDatabase, create, ...create(prisma) };
+}
+
+test('Gateway imports queue one outcome per configured channel and history reports transport failure independently', async t => {
+  const { prisma, cloudflare, delivery, telegram, initialize, openDatabase, create } = await notificationFixture(t);
+  t.mock.timers.enable({ apis: ['Date'], now: firstCutoff });
+  await telegram.save({ chatId: '-100123', token: fakeBotToken });
+  const cron = new CronService(new ConfigService(), cloudflare, prisma, new NotificationsService(prisma), delivery);
+  let failDns = false;
+  mockLogPages(t, category => failDns && category === 'dns' ? { success: false } : logPage());
+
+  await cron.runCloudflare24HrLogs(firstCutoff, false);
+  t.mock.timers.tick(dayMs);
+  failDns = true;
+  await cron.runCloudflare24HrLogs(new Date());
+  const original = new LogsService(cloudflare, prisma);
+  const queued = (await original.getImportHistory()).runs;
+  assert.deepEqual(queued.map(run => [run.trigger, run.status, run.deliveries.map(entry => entry.status)]), [
+    ['scheduled', 'failed', ['PENDING', 'PENDING']], ['manual', 'success', ['PENDING', 'PENDING']],
+  ]);
+  await delivery.completeImport({ accountId, runId: queued[0].id, trigger: 'scheduled',
+    startedAt: new Date(queued[0].startedAt), completed_at: new Date(queued[0].finishedAt!),
+    status: 'FAILED', message: queued[0].message! });
+  assert.equal(await prisma.gatewayNotificationDelivery.count(), 4);
+
+  initialize();
+  const restarted = openDatabase();
+  try {
+    const worker = create(restarted);
+    worker.sendEmail.mock.mockImplementation(async (_recipient, subject) => {
+      if (subject.endsWith('failed')) throw new SmtpDeliveryError('The SMTP server rejected authentication.');
+    });
+    await worker.delivery.drain();
+    await worker.delivery.drain();
+    assert.equal(worker.sendEmail.mock.callCount(), 2);
+    assert.equal(worker.sendTelegram.mock.callCount(), 2);
+    assert.ok(worker.sendEmail.mock.calls.every(call => call.arguments[0] === 'admin@example.test'));
+    assert.ok(worker.sendTelegram.mock.calls.some(call => call.arguments[0] === '-100123'
+      && /retry on the next scheduled run/.test(call.arguments[2])));
+    assert.equal(await restarted.gatewayNotificationDelivery.count({ where: { body: { not: null } } }), 0);
+    const timelines = (await new LogsService(worker.cloudflare, restarted).getImportHistory()).runs;
+    assert.deepEqual(timelines.map(run => [run.status, run.deliveries.map(entry => entry.status)]),
+      [['failed', ['FAILED', 'SENT']], ['success', ['SENT', 'SENT']]]);
+    assert.match(timelines[0].deliveries[0].failure ?? '', /authentication/);
+  } finally {
+    await restarted.$disconnect();
+  }
+});
+
+test('the notification worker cancels changed destinations and never automatically resends unconfirmed deliveries', async t => {
+  const { prisma, delivery, telegram, sendEmail, sendTelegram, configured } = await notificationFixture(t);
+  t.mock.timers.enable({ apis: ['Date'], now: firstCutoff });
+  await telegram.save({ chatId: '-100123', token: fakeBotToken });
+  await prisma.logImportHistory.create({ data: { id: 'job', job_name: 'cloudflare24HrLogs', started_at: firstCutoff, status: 'STARTED', accountId } });
+  await delivery.completeImport({ accountId, runId: 'job', trigger: 'manual', startedAt: firstCutoff,
+    completed_at: firstCutoff, status: 'SUCCESS', message: 'Finished.' });
+  await telegram.save({ chatId: '-100456' });
+  await prisma.gatewayNotificationDelivery.updateMany({ where: { channel: 'email' },
+    data: { status: 'SENDING', updatedAt: new Date(firstCutoff.getTime() - 6 * 60_000) } });
+  await delivery.drain();
+  await delivery.drain();
+  assert.equal(sendEmail.mock.callCount(), 0);
+  assert.equal(sendTelegram.mock.callCount(), 0);
+  assert.deepEqual((await prisma.gatewayNotificationDelivery.findMany({ orderBy: { channel: 'asc' } })).map(row => [row.status, row.body]),
+    [['UNCERTAIN', null], ['CANCELLED', null]]);
+
+  await telegram.remove();
+  configured.mock.mockImplementation(async () => false);
+  await prisma.logImportHistory.create({ data: { id: 'no-channels', job_name: 'cloudflare24HrLogs', started_at: firstCutoff, status: 'STARTED', accountId } });
+  await delivery.completeImport({ accountId, runId: 'no-channels', trigger: 'scheduled', startedAt: firstCutoff,
+    completed_at: firstCutoff, status: 'SUCCESS', message: 'Finished.' });
+  assert.equal(await prisma.gatewayNotificationDelivery.count(), 2);
+  assert.equal((await prisma.logImportHistory.findUnique({ where: { id: 'no-channels' } }))?.status, 'SUCCESS');
+});
+
+test('weekly insights cover the previous IST week, disclose gaps, and enqueue once per channel', async t => {
+  const { prisma, delivery, telegram, sendEmail, sendTelegram } = await notificationFixture(t);
+  t.mock.timers.enable({ apis: ['Date'], now: weeklyDue });
+  await telegram.save({ chatId: '-100123', token: fakeBotToken });
+  const dns = { ...await exampleLog(prisma, 'dns', 'week-dns'), datetime: firstEnd, query: 'example.test', decision: 'blockedRule', email: 'user@example.test' } as unknown as CloudflareDNSLog;
+  const network = { ...await exampleLog(prisma, 'l4', 'week-net'), datetime: firstEnd, sni: 'network.example.test', action_name: 'allow' } as unknown as CloudflareNetworkLog;
+  const http = { ...await exampleLog(prisma, 'http', 'week-http'), datetime: firstEnd, http_host: 'http.example.test', action_name: 'allow', url: 'https://http.example.test/?key=private' } as unknown as CloudflareHTTPLog;
+  const until = Date.parse('2026-12-06T18:30:00.000Z');
+  await saveDnsPage(prisma, [dns, { ...dns, query_id: 'following-week', datetime: until / 1000 }], accountId);
+  await saveDnsPage(prisma, [{ ...dns, query_id: 'other-account-dns' }], 'b'.repeat(32));
+  await saveNetworkPage(prisma, [network], accountId);
+  await saveHttpPage(prisma, [http], accountId);
+  const start = until - 7 * dayMs;
+  await prisma.gatewayLogImportWindow.createMany({ data: Array.from({ length: 7 }, (_, index) => ({
+    accountId, category: 'dns', status: 'SUCCESS', attempts: 1, runId: 'coverage', cycleAt: weeklyDue,
+    windowStart: new Date(start + index * dayMs), windowEnd: new Date(start + (index + 1) * dayMs),
+  })) });
+  await delivery.weekly(weeklyDue);
+  await delivery.weekly(weeklyDue);
+  const entries = await prisma.gatewayNotificationDelivery.findMany();
+  assert.equal(entries.length, 2);
+  const body = entries[0].body ?? '';
+  assert.match(body, /30 Nov 2026, 00:00 IST through 7 Dec 2026, 00:00 IST/);
+  assert.match(body, /DNS queries: 1 total, 1 blocked\.\nTop destinations: example\.test \(1\)/);
+  assert.match(body, /Network sessions: 1 total, 0 blocked\.\nIncomplete import coverage \(0 of 7 days/);
+  assert.match(body, /HTTP requests: 1 total, 0 blocked/);
+  assert.doesNotMatch(body, /key=private|user@example\.test/);
+  await delivery.drain();
+  assert.equal(sendEmail.mock.callCount(), 1);
+  assert.equal(sendTelegram.mock.callCount(), 1);
+  await delivery.weekly(weeklyDue);
+  await delivery.drain();
+  assert.equal(sendTelegram.mock.callCount(), 1);
+});
+
+test('weekly insights are scheduled on Monday at 18:00 IST', async t => {
+  const { prisma, cloudflare, delivery } = await notificationFixture(t);
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: new Date(weeklyDue.getTime() - 500) });
+  const weekly = t.mock.method(delivery, 'weekly', async () => {});
+  const cron = new CronService(new ConfigService(), cloudflare, prisma, new NotificationsService(prisma), delivery);
+  t.after(() => cron.onModuleDestroy());
+  await cron.onModuleInit();
+  t.mock.timers.tick(499);
+  assert.equal(weekly.mock.callCount(), 0);
+  t.mock.timers.tick(1);
+  assert.deepEqual(weekly.mock.calls.map(call => call.arguments), [[weeklyDue]]);
 });

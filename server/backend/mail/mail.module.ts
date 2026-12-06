@@ -11,6 +11,6 @@ import { SmtpService } from './smtp.service';
   imports: [CloudflareModule, PrismaModule, SetupModule],
   controllers: [MailController],
   providers: [SmtpService, AccessGrantsService, AccessGrantMailService],
-  exports: [AccessGrantsService],
+  exports: [AccessGrantsService, SmtpService],
 })
 export class MailModule {}

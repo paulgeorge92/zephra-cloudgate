@@ -1,5 +1,6 @@
 import axios from 'axios';
 import type { AccessGrantEmailHistory } from '@shared/types';
+import type { TelegramSettings, TelegramSettingsDraft } from '@shared/types';
 import type { CloudflareAccountContext } from '@shared/types';
 import type {
   GatewayLogAnalytics, GatewayLogCategory, GatewayLogEventDetail, GatewayLogEventPage, GatewayLogFilters, GatewayLogGroupMode,
@@ -143,6 +144,14 @@ export const startGatewayLogRun = () =>
   api.post<RequestResponse<{ started: boolean; run: GatewayLogRun | null }>>('/api/v1/logs/import-run');
 
 // Notifications API
+export const getTelegramSettings = (signal?: AbortSignal) =>
+  api.get<RequestResponse<TelegramSettings>>('/api/v1/notifications/telegram', { signal });
+export const saveTelegramSettings = (draft: TelegramSettingsDraft) =>
+  api.patch<RequestResponse<TelegramSettings>>('/api/v1/notifications/telegram', draft);
+export const sendTelegramTest = (draft: TelegramSettingsDraft) =>
+  api.post<RequestResponse<void>>('/api/v1/notifications/telegram/test', draft);
+export const removeTelegramSettings = () =>
+  api.delete<RequestResponse<TelegramSettings>>('/api/v1/notifications/telegram');
 export const getUnreadNotifications = () => api.get<RequestResponse<any[]>>('/api/v1/notifications/unread');
 export const markNotificationRead = (id: string) => api.post<RequestResponse<void>>('/api/v1/notifications/mark-read', { id });
 export const createNotification = (data: { title: string; message: string; type?: string; userId?: string; metadata?: any }) => api.post<RequestResponse<any>>('/api/v1/notifications', data);

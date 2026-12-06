@@ -45,6 +45,10 @@ This is the durable feature/change ledger requested for the memory bank. Dates r
 
 ### Added
 
+- Send Gateway import outcome emails to the local administrator and show channel delivery status (`NTF-02`).
+- Configure and test optional Telegram notifications with an encrypted bot token (`NTF-03`).
+- Deliver weekly Gateway insights on Mondays at 18:00 IST using the preceding calendar week (`NTF-04`).
+
 - Apply shared action and email filters and drill into hostname or registrable-domain groups (`LOG-08`).
 - View Gateway import status and durable run and window history in IST, including retries and skips (`LOG-09`).
 

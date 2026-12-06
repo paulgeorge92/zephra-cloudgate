@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { ConfigService } from '@nestjs/config';
 import { CloudflareService } from '../cloudflare/cloudflare.service';
@@ -6,6 +6,7 @@ import { PrismaService } from '../prisma.service';
 import { cronJobDefinitions } from './cron.jobs';
 import { GatewayLogPageError } from '../cloudflare/gateway-log-pagination';
 import { NotificationsService } from '../notifications/notifications.service';
+import { GatewayNotificationService } from '../notifications/gateway-notification.service';
 import { GatewayLogStorageError, saveDnsPage, saveHttpPage, saveNetworkPage, type LogWriteCounts } from './gateway-log-storage';
 import { claimGatewayLogWindow, completeGatewayLogWindow, failGatewayLogWindow, gatewayLogLeaseMs, renewGatewayLogWindow, type ClaimedGatewayLogWindow } from './gateway-log-windows';
 import { formatGatewayLogTime } from '../shared/gateway-log-time';
@@ -55,6 +56,7 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
     private readonly cloudflareService: CloudflareService,
     private readonly prisma: PrismaService,
     private readonly notificationsService: NotificationsService,
+    @Optional() private readonly gatewayNotifications?: GatewayNotificationService,
   ) {}
 
   async onModuleInit() {
@@ -62,6 +64,10 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
       const removed = await pruneGatewayLogs(this.prisma);
       this.logger.log(`Pruned ${removed} expired Gateway log events.`);
     });
+    if (this.gatewayNotifications) {
+      const notifications = this.gatewayNotifications;
+      this.scheduleJob('Weekly Gateway insights', '0 18 * * 1', date => notifications.weekly(date));
+    }
     const fromEnv = this.configService.get<string>(importJob.envKey);
     const saved = await this.prisma.configuration.findFirst({ where: { name: scheduleKey }, orderBy: { id: 'asc' } });
     this.applySchedule(saved?.value || fromEnv || importJob.defaultSchedule, saved?.value ? 'saved' : fromEnv ? 'environment' : 'default');
@@ -203,13 +209,17 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
     const summary = `Saved ${inserted.dns} DNS, ${inserted.l4} Network, ${inserted.http} HTTP logs. Skipped ${duplicates.dns + duplicates.l4 + duplicates.http} duplicates.`;
     if (historyId) {
       try {
-        await this.prisma.logImportHistory.update({
-          where: { id: historyId },
-          data: {
-            completed_at: new Date(), status: problems.length ? 'FAILED' : 'SUCCESS', leaseUntil: null,
-            message: [summary, ...problems, ...notes].join(' '),
-          },
-        });
+        const data = {
+          completed_at: new Date(), status: problems.length ? 'FAILED' as const : 'SUCCESS' as const,
+          leaseUntil: null, message: [summary, ...problems, ...notes].join(' '),
+        };
+        const queued = account && this.gatewayNotifications ? await this.gatewayNotifications.completeImport({
+          ...data, accountId: account, runId: historyId, startedAt, trigger: retryPending ? 'scheduled' : 'manual',
+        }).then(() => true).catch(() => {
+          this.logger.warn('Could not queue notifications for the Gateway import.');
+          return false;
+        }) : false;
+        if (!queued) await this.prisma.logImportHistory.update({ where: { id: historyId }, data });
       } catch {
         problems.push('SQLite could not record the import outcome.');
       }

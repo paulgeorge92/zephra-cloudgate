@@ -108,6 +108,10 @@ The composite key is `accountId`, `category`, and `windowStart`. It stores the e
 
 The composite key is `runId`, `category`, and `windowStart`. The row records the window end, attempt number, outcome, available attempt timestamps, and reason. Window transitions and saved attempt outcomes share a transaction. Overwriting a window's active run during a retry preserves the preceding run's outcome.
 
+### `GatewayNotificationDelivery`
+
+Each row records a queued message and delivery outcome for an account, event, and channel. Import outcomes carry their run ID, while weekly digests are keyed by the IST week boundary. The queue stores the destination and transient message text. Terminal records retain the subject, status, and sanitized failure reason and clear the body. Telegram tokens use the existing encryption utility and are stored under `telegram_notifications` in Configuration.
+
 ### `Notification`
 
 | Field | Meaning |
@@ -185,6 +189,8 @@ Committed migrations currently contain:
 `20261206030000_index_gateway_log_activity` adds the activity columns and indexes and backfills available timestamps and account IDs without deleting rows during initialization.
 
 `20261206040000_track_gateway_import_history` adds run ownership, trigger, lease, and a timeline index, then creates the attempt table. It backfills older run ownership when retained windows identify exactly one account. Historical trigger and account information with insufficient evidence stays unset.
+
+`20261206050000_queue_gateway_notifications` adds the delivery queue and its account, event, and channel uniqueness constraint.
 
 Validate each schema change against a disposable empty SQLite file and an existing database. Check both the startup initializer and the Prisma migration schema.
 

@@ -92,4 +92,12 @@ test('SMTP uses the saved instance name, tests draft settings without saving, an
   await assert.rejects(smtp.test('admin@example.test', { ...settings, encryption: 'TLS', password: 'draft-pass' }), /SMTP 454|check the host/i);
   assert.ok(commands.includes('STARTTLS'));
   assert.ok(!commands.some(command => command.startsWith('AUTH')));
+
+  commands.length = 0;
+  await smtp.sendNotification('admin@example.test', 'CloudGate Gateway import failed', 'One DNS window was skipped.');
+  assert.ok(commands.includes('MAIL FROM:<sender@example.test>'));
+  assert.ok(commands.includes('RCPT TO:<admin@example.test>'));
+  assert.match(messages[3], /^From: Zephra Office <sender@example.test>$/m);
+  assert.match(messages[3], /^Subject: CloudGate Gateway import failed$/m);
+  assert.match(messages[3], /One DNS window was skipped/);
 });

@@ -30,6 +30,7 @@ import { ApplicationExposureTypeEnum, type Application, type ApplicationAccessOp
 import type { AccessGrantEmailHistory, ApplicationDnsLookup, ApplicationRecovery, CreateReusableList, FirewallPolicy, FirewallPolicyOrderPreview, FirewallVirtualNetwork, ReferencedResourceKind, ResourceDeletionPreview, ReusableList, ReusableListChange, ReusableListChangePreview, TunnelHostnamePreview } from '../shared/types';
 import { AccessGrantMailService } from '../mail/access-grant-mail.service';
 import { SmtpDeliveryError, SmtpService } from '../mail/smtp.service';
+import { TelegramService } from '../notifications/telegram.service';
 
 const migrationsRoot = join(process.cwd(), 'prisma', 'migrations');
 const migrationNames = readdirSync(migrationsRoot, { withFileTypes: true })
@@ -176,6 +177,15 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
 
     assert.equal((await request('POST', '/auth/login', original)).status, 200);
     assert.equal((await request('POST', '/setup/complete')).status, 401);
+    const telegramDraft = { chatId: '-100123', token: '123456789:example_fixture_token_value' };
+    assert.equal((await request('GET', '/notifications/telegram')).status, 401);
+    assert.equal((await request('POST', '/notifications/telegram/test', telegramDraft)).status, 401);
+    const testTelegram = setupTest.mock.method(app.get(TelegramService), 'test', async () => {});
+    assert.equal((await request('POST', '/notifications/telegram/test', telegramDraft, token)).status, 201);
+    assert.deepEqual(testTelegram.mock.calls[0].arguments[0], telegramDraft);
+    assert.equal((await request('PATCH', '/notifications/telegram', telegramDraft, token)).status, 200);
+    assert.deepEqual(requireResult(await request('GET', '/notifications/telegram', undefined, token)), { chatId: '-100123', tokenConfigured: true });
+    assert.equal((await request('DELETE', '/notifications/telegram', undefined, token)).status, 200);
     assert.equal((await request('POST', '/setup/server', { name: 'Test', logoUrl: '' }, token)).status, 201);
     assert.equal((await request('POST', '/setup/smtp', { host: 'smtp.example.test', port: 587, username: 'test', sender: 'sender@example.test', password: 'test-only', encryption: 'TLS' }, token)).status, 201);
     assert.equal((await request('POST', '/setup/cloudflare', {

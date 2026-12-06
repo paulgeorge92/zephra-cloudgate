@@ -41,6 +41,12 @@ export class SmtpService {
     ].join('\n\n'));
   }
 
+  async sendNotification(recipient: string, subject: string, text: string) {
+    const settings = await this.setup.getSmtpDeliverySettings();
+    if (!settings) throw new SmtpDeliveryError('Save complete SMTP settings to send job notifications.');
+    await this.send(settings, recipient, subject, text);
+  }
+
   private async send(settings: SmtpSettings, recipient: string, subject: string, text: string) {
     const to = mailAddress(recipient);
     if (!to) throw new SmtpDeliveryError('The recipient email address is invalid.');

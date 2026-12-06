@@ -6,6 +6,10 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Added
 
+- Email the local administrator about Gateway import outcomes and show delivery status in Import History.
+- Configure optional Telegram notifications in setup or Settings and test the current token and chat before saving.
+- Send a weekly Gateway traffic digest through configured channels on Mondays at 18:00 IST, with incomplete import coverage marked.
+
 - Filter Gateway charts, rankings, and events by action and user. Group events by hostname or domain and open the matching rows.
 - View a paginated Gateway import timeline with manual and scheduled runs, category windows, retry attempts, skips, and recorded reasons.
 

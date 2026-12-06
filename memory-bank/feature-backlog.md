@@ -154,10 +154,11 @@ Retain completed items and record validation or link to the relevant change befo
 - [x] **LOG-11** Save a daily time or cron expression in Settings, validate it in IST, and show the next scheduled run. Saved settings replace the pending timer and take precedence over the environment fallback. Verified with [schedule tests](../server/backend/cron/cron.service.spec.ts), [API tests](../server/backend/auth/admin-account.spec.ts), and desktop and mobile Chromium.
 - [x] **LOG-12** Extend LOG-06, LOG-07, and the date-range portion of LOG-08 with an IST traffic dashboard, per-category charts and rankings, configurable session columns, normalized decisions, policy and device names, and a sidebar for the complete stored event. Verified with [SQLite and label tests](../server/backend/cron/cron.service.spec.ts), [authorization tests](../server/backend/auth/admin-account.spec.ts), and desktop and mobile Chromium.
 - [x] **NTF-01** Show unread notifications on the dashboard and mark them read when the notification table is available.
-- [ ] **NTF-02** **Partial.** Send job completion and failure emails. SMTP delivery and the Settings test action exist under APP-13. Connect job outcomes to email delivery and expose job-specific failure feedback.
-- [ ] **NTF-03** Add optional Telegram bot token and destination chat setup with a test action. Send notifications only when Telegram is configured.
-- [ ] **NTF-04** Send weekly DNS, network, and HTTP insights. Add service-down alerts as later work.
+- [x] **NTF-02** Email the local admin about successful and failed Gateway imports, with retry and skip details and per-channel status in Import History. Verified with [SMTP transport](../server/backend/mail/smtp.service.spec.ts), [queue and history tests](../server/backend/cron/cron.service.spec.ts), and Chromium.
+- [x] **NTF-03** Add optional encrypted Telegram bot settings in onboarding and Settings. Test the current form values and deliver import notifications to the saved chat. Verified with [Telegram transport tests](../server/backend/cron/cron.service.spec.ts), [authorization tests](../server/backend/auth/admin-account.spec.ts), and desktop and mobile Chromium.
+- [x] **NTF-04** Send weekly DNS, Network, and HTTP insights at 18:00 IST on Mondays through configured channels. Report the preceding IST calendar week and flag incomplete coverage. Verified with [scheduler, reporting, and deduplication tests](../server/backend/cron/cron.service.spec.ts).
 - [ ] **NTF-05** **Needs decision.** Confirm the scope of traffic export, including allowed fields, date ranges, and data-size limits.
+- [ ] **NTF-06** Send service-down notifications.
 
 ## Dashboard and experience
 

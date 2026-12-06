@@ -71,6 +71,23 @@ export interface GatewayLogHistoryRun {
   status: 'running' | 'success' | 'failed' | 'interrupted';
   message: string | null;
   windows: GatewayLogHistoryAttempt[];
+  deliveries: GatewayNotificationDeliveryStatus[];
+}
+
+export interface GatewayNotificationDeliveryStatus {
+  channel: 'email' | 'telegram';
+  status: 'PENDING' | 'SENDING' | 'SENT' | 'FAILED' | 'UNCERTAIN' | 'CANCELLED';
+  failure: string | null;
+}
+
+export interface TelegramSettings {
+  chatId: string;
+  tokenConfigured: boolean;
+}
+
+export interface TelegramSettingsDraft {
+  chatId: string;
+  token?: string;
 }
 
 export interface GatewayLogHistoryPage {
