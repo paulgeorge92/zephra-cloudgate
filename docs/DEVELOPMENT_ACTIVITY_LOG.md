@@ -460,3 +460,9 @@ This is an append-only operational record for meaningful repository work. It com
 - Added account-scoped policy and device names and normalized Cloudflare decision labels in the charts and tables. The authenticated event sidebar reads a single selected event, displays raw actions and the full HTTP URL and query parameters, and keeps sensitive fields in a collapsed section.
 - The production build, lint for changed files, 185 backend and launcher tests, and desktop and mobile Chromium checks with mocked Cloudflare data passed. Repository-wide lint reports six existing errors.
 - Give the analytics, import status, and event table siblings distinct React keys while preserving their shared date and refresh inputs.
+
+## 2026-12-06 — Filter Gateway traffic and show import history (LOG-08, LOG-09)
+
+- Committed LOG-12 with the duplicate-key fix as `b1ea886`. Added shared action and email filters, hostname and registrable-domain grouping, counts, and drill-down to matching events.
+- Added a paginated account timeline with manual and scheduled runs, IST timestamps, category windows, retry and skip reasons, and interrupted status. An additive migration preserves existing records and backfills ownership only where a retained window identifies the account.
+- Verified the production build, 187 backend and launcher tests, and fresh and upgraded disposable SQLite databases after both startup initialization and Prisma deployment. Desktop and mobile Chromium exercised the workflows in an isolated Next.js development build with mocked data and checked the console for duplicate React keys. Repository-wide lint reports six existing errors.

@@ -6,6 +6,7 @@ import path from 'path';
 
 @Injectable()
 export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
+  readonly databasePath: string;
 
   constructor() {
     // Resolve the DB file path from DATABASE_URL env var
@@ -16,6 +17,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
     const adapter = new PrismaBetterSqlite3({ url: resolvedPath });
     super({ adapter } as any);
+    this.databasePath = resolvedPath;
   }
 
   async onModuleInit() {

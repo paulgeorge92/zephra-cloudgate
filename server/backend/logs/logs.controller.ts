@@ -1,8 +1,8 @@
 import { Body, Controller, Get, Header, HttpCode, HttpStatus, Param, Patch, Post, Query } from '@nestjs/common';
 import { CronService } from '../cron/cron.service';
-import { LogsService } from './logs.service';
+import { LogsService, type GatewayLogQuery } from './logs.service';
 import type {
-  GatewayLogAnalytics, GatewayLogEventDetail, GatewayLogEventPage, GatewayLogImportStatus, GatewayLogInsights,
+  GatewayLogAnalytics, GatewayLogEventDetail, GatewayLogEventPage, GatewayLogGroupPage, GatewayLogHistoryPage, GatewayLogImportStatus, GatewayLogInsights,
   GatewayLogLabels, GatewayLogRun, GatewayLogSchedule, RequestResponse,
 } from '../shared/types';
 
@@ -39,9 +39,22 @@ export class LogsController {
   @Get('events')
   @Header('Cache-Control', 'no-store')
   async getEvents(
-    @Query('category') category: string, @Query('cursor') cursor?: string, @Query('days') days?: string, @Query('until') until?: string,
+    @Query('category') category: string, @Query() query: GatewayLogQuery,
   ): Promise<RequestResponse<GatewayLogEventPage>> {
-    return { success: true, result: await this.logsService.getEvents(category, cursor, days, until) };
+    return { success: true, result: await this.logsService.getEvents(category, query.cursor, query.days, query.until, query) };
+  }
+
+  @Get('groups')
+  @Header('Cache-Control', 'no-store')
+  async getGroups(@Query('category') category: string, @Query() query: GatewayLogQuery): Promise<RequestResponse<GatewayLogGroupPage>> {
+    return { success: true, result: await this.logsService.getGroups(category, query) };
+  }
+
+  @Get('import-history')
+  @Header('Cache-Control', 'no-store')
+  async getHistory(@Query('cursor') cursor?: string): Promise<RequestResponse<GatewayLogHistoryPage>> {
+    const active = this.cron.getRunStatus();
+    return { success: true, result: await this.logsService.getImportHistory(cursor, active?.status === 'running' ? active.id : undefined) };
   }
 
   @Get('events/:id')
@@ -53,9 +66,9 @@ export class LogsController {
   @Get('analytics')
   @Header('Cache-Control', 'no-store')
   async getAnalytics(
-    @Query('view') view: string, @Query('days') days?: string, @Query('until') until?: string,
+    @Query('view') view: string, @Query() query: GatewayLogQuery,
   ): Promise<RequestResponse<GatewayLogAnalytics>> {
-    return { success: true, result: await this.logsService.getAnalytics(view, days, until) };
+    return { success: true, result: await this.logsService.getAnalytics(view, query.days, query.until, query) };
   }
 
   @Get('labels')

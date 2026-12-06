@@ -45,6 +45,9 @@ This is the durable feature/change ledger requested for the memory bank. Dates r
 
 ### Added
 
+- Apply shared action and email filters and drill into hostname or registrable-domain groups (`LOG-08`).
+- View Gateway import status and durable run and window history in IST, including retries and skips (`LOG-09`).
+
 - Redesign Logs with an IST Overview, category charts and tables, session-scoped additional columns, policy and device names, normalized actions, and on-demand event details (`LOG-12`).
 
 - Trigger an immediate Gateway log import from Logs and refresh the views when it finishes (`LOG-10`).

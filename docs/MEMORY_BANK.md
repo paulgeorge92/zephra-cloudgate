@@ -115,6 +115,8 @@ The main feature modules are listed here.
   - Tunnels expose `POST /tunnels/:id/hostnames/preview` and `POST /tunnels/:id/hostnames` under the management API. The service revalidates ingress, verified DNS, affected applications, and Access. Deletion previews account and zone Access changes and removes all exact-host tunnel rules and Access destinations, including path rules. Access apps with remaining destinations keep their ID and policies. Apps serving only the deleted host are removed, and SQLite clears their links from retained records as part of reconciliation. Import respects unpublished hostnames until a newer snapshot verifies DNS and ingress. Rollback restores Access before restoring routing. Recreated Access apps can receive a new ID.
 - `dashboard`: system, disk, and weather statistics plus dashboard summary.
 - `logs` exposes the Cloudflare DNS, Network, and HTTP proxies and authenticated SQLite reads for import status, events, analytics, and checkpoint-based insights. Activity uses a cursor over event time and local ID. The tables and charts use the same IST date range, defaulting to 30 days. The API normalizes decisions for events and charts while the details sidebar shows original values.
+  - Action and case-insensitive exact email filters apply across the traffic series, rankings, event tables, and groups. The grouped table orders targets by imported event count and opens the corresponding filtered events. Hostnames are normalized and domains use the Public Suffix List. Network grouping can use the destination IP when SNI is unavailable. Group reads use a query-local function on a read-only connection to the existing SQLite file.
+  - `GET /api/v1/logs/import-history` returns saved runs for the configured account and their category windows. Run IDs are shared with live progress. Per-run attempts record state changes before retries can replace current window ownership. The timeline recognizes running, successful, failed, and interrupted runs and records the reasons for retries and skips.
   - `GET /api/v1/logs/analytics` combines DNS, Network, and HTTP counts for the overview, groups category traffic by action, and ranks targets, users, devices, countries, and blocking policies from imported events. Completed import windows mark chart coverage. A verified empty bucket counts as zero.
   - `GET /api/v1/logs/labels` resolves policy and device IDs using an account-scoped, short-lived Cloudflare inventory cache. A missing name falls back to the recorded ID. Column choices are stored in browser session storage by log category.
   - The HTTP table shows scheme, host, and path. Opening any row loads `GET /api/v1/logs/events/:id?category=...`, which requires the verified admin session and the event's configured account. It returns the stored event with a `no-store` response. The sidebar displays the full HTTP URL and query parameters and groups raw sensitive fields in a collapsed section.
@@ -144,9 +146,10 @@ Prisma uses SQLite through `@prisma/adapter-better-sqlite3`. `PrismaService` res
 | `CloudflareDNSLog` | Imported DNS logs; unique `query_id` |
 | `CloudflareNetworkLog` | Imported network/L4 logs; unique `session_id` |
 | `CloudflareHTTPLog` | Imported HTTP logs; unique `request_id` |
-| `LogImportHistory` | Cron execution lifecycle (`STARTED`, `SUCCESS`, `FAILED`) |
+| `LogImportHistory` | Gateway import run lifecycle with account, trigger, timestamps, and a running lease |
 | `GatewayLogCheckpoint` | Last successful fetch and completed window end keyed by Cloudflare account and log category |
 | `GatewayLogImportWindow` | Per-account and category time ranges, attempt counts, recovery state, and error details |
+| `GatewayLogImportAttempt` | Durable per-run window outcomes keyed by run ID, category, and window start |
 | `Notification` | Local unread/read user-targetable notifications with JSON metadata |
 | `AccessGrantEmail` | Account-scoped Access grant delivery queue and recent status history |
 
@@ -173,7 +176,7 @@ The utility captures stdout/stderr, rejects on process launch errors or non-zero
 - `npm run dev`: resolves `DATABASE_URL` from the shell, app `.env`, parent `.env`, or default in that order. The initializer and the `server/index.ts` watcher receive the same database URL. Next runs through the custom server. The dev preload clears Node's dependency-reporting flag before Next spawns its workers. The parent still watches the explicit `server/` path.
 - `npm run build`: Prisma client generation, Next production build, then `tsc -p tsconfig.server.json` into `dist-server`.
 - `npm start`: runs `dist-server/server/index.js`.
-- `npm run db:init` applies pending committed migrations and records them together in a SQLite transaction when Prisma migration history exists. Development and packaged startup invoke the same initializer. For legacy databases without migration history, the initializer provisions core tables and applies the known upgrades in place. Legacy initialization omits traffic logs and job history. Notification provisioning remains separate.
+- `npm run db:init` applies pending committed migrations and records them together in a SQLite transaction when Prisma migration history exists. Development and packaged startup invoke the same initializer. The initializer provisions core, traffic, history, and notification tables for legacy databases and applies known upgrades in place.
 - `npm run prisma:push` pushes schema state; prefer committed migrations for durable changes.
 - `npm run release` builds/copies a portable release bundle. Docker uses Node 22, builds the app, persists `./data` to `/app/data`, initializes SQLite, then starts the single-port server.
 

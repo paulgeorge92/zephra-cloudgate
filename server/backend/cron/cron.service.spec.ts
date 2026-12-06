@@ -226,6 +226,15 @@ test('a second failure skips the exact window, preserves the last success, and a
   assert.deepEqual((notification?.metadata as { windows: unknown[] }).windows[0], {
     category: 'dns', from: previous.toISOString(), to: firstCutoff.toISOString(), attempts: 2, status: 'SKIPPED',
   });
+  const timeline = await new LogsService(new CloudflareService(prisma), prisma).getImportHistory();
+  assert.equal(timeline.runs[0].trigger, 'scheduled');
+  assert.deepEqual(timeline.runs.map(run => run.windows.filter(window => window.category === 'dns').map(window =>
+    [window.from, window.to, window.attempts, window.status])), [
+    [[previous.toISOString(), firstCutoff.toISOString(), 2, 'skipped'],
+      [firstCutoff.toISOString(), new Date(firstCutoff.getTime() + dayMs).toISOString(), 1, 'pendingRetry']],
+    [[previous.toISOString(), firstCutoff.toISOString(), 1, 'pendingRetry']],
+  ]);
+  assert.match(timeline.runs[0].windows.find(window => window.status === 'skipped')?.reason ?? '', /incomplete log page/);
 
   requests.length = 0;
   t.mock.timers.tick(dayMs);
@@ -412,6 +421,10 @@ test('manual fetch starts immediately, shares the running import, and leaves pen
     { status: 'PENDING_RETRY', attempts: 1 });
   assert.equal(await prisma.gatewayLogCheckpoint.count(), 2);
   assert.equal(await prisma.logImportHistory.count(), 1);
+  const history = await new LogsService(new CloudflareService(prisma), prisma).getImportHistory();
+  assert.equal(history.runs[0].id, first.run.id);
+  assert.equal(history.runs[0].trigger, 'manual');
+  assert.equal(history.runs[0].status, 'success');
 });
 
 test('saving the schedule replaces the active timer, survives restart, and rejects impossible expressions', async t => {
@@ -587,6 +600,90 @@ test('date ranges scope the activity and analytics, normalize provider actions, 
   assert.deepEqual(overview.series.map(item => [item.category, item.total]), [['dns', 5], ['network', 0], ['http', 0]]);
   await assert.rejects(logs.getAnalytics('dns', '400', String(end)), /Invalid Gateway log date range/);
   await assert.rejects(logs.getEvents('dns', undefined, '1', 'NaN'), /Invalid Gateway log end time/);
+});
+
+test('traffic filters agree with analytics and hostname and domain groups drill down to the exact events', async t => {
+  const { prisma } = await fixture(t);
+  t.mock.timers.enable({ apis: ['Date'], now: firstCutoff });
+  const dns = {
+    ...await exampleLog(prisma, 'dns', 'dns-group'), datetime: firstEnd - 60, decision: 'blockedRule', email: ' User@Example.test ',
+  } as unknown as CloudflareDNSLog;
+  const row = (query_id: string, target: string, extra: Partial<CloudflareDNSLog> = {}) => ({ ...dns, query_id, query: target, ...extra });
+  await saveDnsPage(prisma, [
+    row('a', 'A.example.co.uk.'), row('b', 'b.example.co.uk'),
+    row('example-allowed', 'c.example.co.uk', { decision: 'allowedRule' }),
+    row('example-other-user', 'd.example.co.uk', { email: 'another@example.test' }),
+    row('outside-period', 'old.example.co.uk', { datetime: firstEnd - 2 * daySeconds }),
+    row('hosted-site', 'one.owner.blogspot.com'),
+    row('hosted-service', 'blogspot.com'),
+    row('other-hosted-site', 'other.blogspot.com'),
+    row('missing-hostname', ''),
+    ...Array.from({ length: 26 }, (_, index) => row(`extra-${index}`, `host-${index}.example.test`)),
+  ], accountId);
+  await saveDnsPage(prisma, [row('outside-account', 'e.example.co.uk')], 'b'.repeat(32));
+  await saveNetworkPage(prisma, [{
+    ...await exampleLog(prisma, 'l4', 'net-group'), datetime: firstEnd - 60,
+    sni: '', destination_ip: '2001:0db8::1', action_name: 'allow',
+  } as unknown as CloudflareNetworkLog], accountId);
+  const { id: networkId } = await prisma.cloudflareNetworkLog.findUniqueOrThrow({ where: { session_id: 'net-group' } });
+
+  const logs = new LogsService(new CloudflareService(prisma), prisma);
+  const query = { days: '1', until: String(firstCutoff.getTime()), actions: 'Block', email: 'user@example.test' };
+  const analytics = await logs.getAnalytics('dns', query.days, query.until, query);
+  const listed = await logs.getEvents('dns', undefined, query.days, query.until, query);
+  assert.equal(analytics.series[0].total, listed.events.length);
+  assert.equal(listed.events.length, 32);
+  assert.ok(listed.events.every(event => event.decision === 'Block'));
+  assert.ok(analytics.rankings.find(rank => rank.kind === 'blockedUser')?.entries.every(entry => entry.value === 'user@example.test'));
+
+  const grouped = await logs.getGroups('dns', { ...query, grouping: 'domain' });
+  assert.deepEqual(grouped.groups.slice(0, 2).map(group => [group.key, group.count, group.blockedCount]),
+    [['example.test', 26, 26], ['example.co.uk', 2, 2]]);
+  for (const key of ['blogspot.com', 'owner.blogspot.com', '']) {
+    assert.equal(grouped.groups.find(group => group.key === key)?.count, 1);
+    assert.equal((await logs.getEvents('dns', undefined, query.days, query.until, { ...query, grouping: 'domain', group: key })).events.length, 1);
+  }
+  const drill = await logs.getEvents('dns', undefined, query.days, query.until, { ...query, grouping: 'domain', group: 'example.co.uk' });
+  assert.deepEqual(drill.events.map(event => event.category === 'dns' && event.name).sort(), ['A.example.co.uk.', 'b.example.co.uk']);
+  const hosts = await logs.getGroups('dns', { ...query, grouping: 'hostname' });
+  assert.equal(hosts.groups.length, 25);
+  assert.ok(hosts.nextCursor);
+  const next = await logs.getGroups('dns', { ...query, grouping: 'hostname', cursor: hosts.nextCursor });
+  assert.equal(new Set([...hosts.groups, ...next.groups].map(group => group.key)).size, 32);
+  await assert.rejects(logs.getGroups('dns', { ...query, grouping: 'domain', cursor: hosts.nextCursor }), /Invalid Gateway group cursor/);
+  const network = await logs.getGroups('network', { grouping: 'domain', days: query.days, until: query.until });
+  assert.equal(network.groups[0].key, '2001:db8::1');
+  const networkEvents = await logs.getEvents('network', undefined, query.days, query.until, { grouping: 'domain', group: '2001:db8::1' });
+  assert.deepEqual(networkEvents.events.map(event => event.id), [networkId]);
+  await assert.rejects(logs.getAnalytics('dns', query.days, query.until, { actions: 'UnknownAction' }), /Choose valid Gateway actions/);
+  await assert.rejects(logs.getEvents('dns', undefined, query.days, query.until, { email: 'invalid' }), /Enter a valid email/);
+});
+
+test('import history pages are account-scoped and distinguish live, interrupted, and unassigned runs', async t => {
+  const { prisma } = await fixture(t);
+  t.mock.timers.enable({ apis: ['Date'], now: firstCutoff });
+  const base = { job_name: 'cloudflare24HrLogs', started_at: firstCutoff, status: 'SUCCESS', accountId };
+  await prisma.logImportHistory.createMany({ data: [
+    ...Array.from({ length: 18 }, (_, index) => ({ ...base, id: `local-${String(index).padStart(2, '0')}` })),
+    { ...base, id: 'active', status: 'STARTED', trigger: 'manual', leaseUntil: new Date(firstCutoff.getTime() + 120_000) },
+    { ...base, id: 'interrupted', status: 'STARTED', leaseUntil: new Date(firstCutoff.getTime() - 1) },
+    { ...base, id: 'other-account-run', accountId: 'b'.repeat(32) },
+    { ...base, id: 'unknown-account-run', accountId: null },
+  ] });
+  const logs = new LogsService(new CloudflareService(prisma), prisma);
+  const first = await logs.getImportHistory();
+  assert.equal(first.runs.length, 15);
+  assert.ok(first.nextCursor);
+  const second = await logs.getImportHistory(first.nextCursor);
+  assert.equal(second.nextCursor, null);
+  const runs = [...first.runs, ...second.runs];
+  assert.equal(new Set(runs.map(run => run.id)).size, 20);
+  assert.equal(runs.find(run => run.id === 'active')?.status, 'running');
+  assert.equal(runs.find(run => run.id === 'interrupted')?.status, 'interrupted');
+  await assert.rejects(logs.getImportHistory('other-account-run'), /Invalid import history cursor/);
+  t.mock.timers.tick(120_001);
+  const restarted = new LogsService(new CloudflareService(prisma), prisma);
+  assert.equal((await restarted.getImportHistory(second.runs[0].id)).runs.find(run => run.id === 'active')?.status, 'interrupted');
 });
 
 test('policy and device labels follow paginated provider inventory and are cached per account', async t => {

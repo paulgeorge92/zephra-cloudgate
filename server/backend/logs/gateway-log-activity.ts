@@ -1,10 +1,15 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { PrismaService } from '../prisma.service';
-import type { GatewayLogAction, GatewayLogCategory, GatewayLogDetailValue, GatewayLogEvent, GatewayLogEventDetail, GatewayLogEventPage, GatewayLogInsights } from '../shared/types';
+import type {
+  GatewayLogAction, GatewayLogCategory, GatewayLogDetailValue, GatewayLogEvent, GatewayLogEventDetail,
+  GatewayLogEventPage, GatewayLogFilters, GatewayLogGroupMode, GatewayLogInsights,
+} from '../shared/types';
 import { gatewayLogRetentionCutoff, gatewayLogTableNames } from './gateway-log-retention';
 import { gatewayActionSql } from './gateway-log-actions';
 import type { GatewayLogRange } from './gateway-log-range';
+import { gatewayLogFilterSql } from './gateway-log-filters';
+import { gatewayGroupSql, queryGatewayGroups } from './gateway-log-groups';
 
 const eventPageSize = 50;
 const insightPageSize = 10;
@@ -122,6 +127,7 @@ function eventSelection(category: GatewayLogCategory) {
 
 export async function readGatewayEvents(
   prisma: PrismaService, accountId: string, category: GatewayLogCategory, cursor?: string, range?: GatewayLogRange,
+  filters?: GatewayLogFilters, group?: { mode: GatewayLogGroupMode; key: string },
 ): Promise<GatewayLogEventPage> {
   const table = Prisma.raw(`"${gatewayLogTableNames[category]}"`);
   const position = cursor === undefined ? null : eventCursor(category, cursor);
@@ -131,14 +137,16 @@ export async function readGatewayEvents(
   const dateFilter = range
     ? Prisma.sql`AND "eventTimeMs" >= ${BigInt(range.start)} AND "eventTimeMs" < ${BigInt(range.end)}`
     : Prisma.empty;
-  const rows = await prisma.$queryRaw<StoredEvent[]>`
+  const groupFilter = group ? Prisma.sql`AND ${gatewayGroupSql(category, group.mode)} = ${group.key}` : Prisma.empty;
+  const query = Prisma.sql`
     SELECT ${eventSelection(category)}
     FROM ${table}
     WHERE "sourceAccountId" = ${accountId} AND "eventTimeMs" >= ${gatewayLogRetentionCutoff()}
-      AND "eventTimeMs" <= ${maxDateMs} ${pageFilter} ${dateFilter}
+      AND "eventTimeMs" <= ${maxDateMs} ${pageFilter} ${dateFilter} ${gatewayLogFilterSql(category, filters)} ${groupFilter}
     ORDER BY "eventTimeMs" DESC, "id" DESC
     LIMIT ${eventPageSize + 1}
   `;
+  const rows = group ? queryGatewayGroups<StoredEvent>(prisma, query) : await prisma.$queryRaw<StoredEvent[]>(query);
   const visible = rows.slice(0, eventPageSize);
   const last = visible.at(-1);
   return {
@@ -204,7 +212,7 @@ export async function readDnsInsights(prisma: PrismaService, accountId: string, 
   };
 }
 
-export async function readHttpInsights(prisma: PrismaService, accountId: string, period: Period, cursor?: string) {
+export async function readHttpInsights(prisma: PrismaService, accountId: string, period: Period, cursor?: string, filters?: GatewayLogFilters) {
   const { from, to, startMs, endMs } = period;
   const position = cursor === undefined ? null : userCursor(cursor, startMs, endMs);
   const pageFilter = position
@@ -218,6 +226,7 @@ export async function readHttpInsights(prisma: PrismaService, accountId: string,
       WHERE "sourceAccountId" = ${accountId}
         AND "eventTimeMs" >= ${BigInt(startMs)} AND "eventTimeMs" < ${BigInt(endMs)}
         AND ${gatewayActionSql('http')} = 'Allow'
+        ${gatewayLogFilterSql('http', filters)}
     ), parts AS (
       SELECT "email",
         CASE

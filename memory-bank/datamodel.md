@@ -18,7 +18,7 @@ There are no Prisma relations or foreign keys in the current schema. Connections
 | Setup and secrets | SQLite | `Configuration` key/value rows |
 | Tunnels, DNS, policies, lists, devices, firewall, R2 | Cloudflare | Fetched on demand; mostly not persisted |
 | Traffic logs | Cloudflare, then imported | Three local immutable log tables |
-| Import runs, category checkpoints, and window attempts | SQLite | `LogImportHistory`, `GatewayLogCheckpoint`, `GatewayLogImportWindow` |
+| Import runs, category checkpoints, and window attempts | SQLite | `LogImportHistory`, `GatewayLogCheckpoint`, `GatewayLogImportWindow`, `GatewayLogImportAttempt` |
 | UI notifications | SQLite | `Notification` |
 | Access grant email delivery | SQLite | `AccessGrantEmail` |
 
@@ -93,6 +93,8 @@ Each traffic table has nullable `sourceAccountId` and `eventTimeMs` columns. Imp
 | `started_at`, `completed_at` | Lifecycle timestamps |
 | `status` | `STARTED`, `SUCCESS`, or `FAILED` by convention |
 | `message` | Human-readable outcome |
+| `accountId`, `trigger` | Configured account and manual or scheduled origin. Older values can be unknown |
+| `leaseUntil` | Expected liveness for an in-progress run. Expired leases allow the timeline to identify interrupted runs |
 
 ### `GatewayLogCheckpoint`
 
@@ -101,6 +103,10 @@ The composite primary key is `accountId` and `category`. The category is DNS, Ne
 ### `GatewayLogImportWindow`
 
 The composite key is `accountId`, `category`, and `windowStart`. It stores the exact UTC start and end, attempts, retry state, scheduled occurrence, owning run, lease expiration, and last error. A successful or skipped window advances the collection boundary. A successful window updates `GatewayLogCheckpoint` in the same transaction.
+
+### `GatewayLogImportAttempt`
+
+The composite key is `runId`, `category`, and `windowStart`. The row records the window end, attempt number, outcome, available attempt timestamps, and reason. Window transitions and saved attempt outcomes share a transaction. Overwriting a window's active run during a retry preserves the preceding run's outcome.
 
 ### `Notification`
 
@@ -177,6 +183,8 @@ Committed migrations currently contain:
 `20261206000000_provision_notifications` creates the `Notification` table. `20261206010000_track_gateway_log_checkpoints` adds per-account category checkpoints. `20261206020000_track_gateway_log_windows` adds import window history and retry state. The standalone initializer applies these additive migrations on fresh and legacy databases. Prisma-managed databases apply pending committed migrations transactionally through the initializer.
 
 `20261206030000_index_gateway_log_activity` adds the activity columns and indexes and backfills available timestamps and account IDs without deleting rows during initialization.
+
+`20261206040000_track_gateway_import_history` adds run ownership, trigger, lease, and a timeline index, then creates the attempt table. It backfills older run ownership when retained windows identify exactly one account. Historical trigger and account information with insufficient evidence stays unset.
 
 Validate each schema change against a disposable empty SQLite file and an existing database. Check both the startup initializer and the Prisma migration schema.
 

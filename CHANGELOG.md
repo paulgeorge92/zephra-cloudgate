@@ -6,6 +6,9 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Added
 
+- Filter Gateway charts, rankings, and events by action and user. Group events by hostname or domain and open the matching rows.
+- View a paginated Gateway import timeline with manual and scheduled runs, category windows, retry attempts, skips, and recorded reasons.
+
 - Browse Gateway traffic charts and ranked insights with a shared IST date range, and add table columns for the current browser tab session.
 - Open any Gateway event to view its stored details. HTTP URLs show scheme, host, and path in the table. The selected event's sidebar shows the full URL and query parameters.
 - Show matched policy names, device names, and normalized Allow and Block labels in Gateway activity.

@@ -130,6 +130,17 @@ function initializeLegacyDatabase() {
     );
     applyMigration(name, sql);
   }
+
+  const historyMigration = '20261206040000_track_gateway_import_history';
+  const historyColumns = new Set(db.pragma('table_info(LogImportHistory)').map(column => column.name));
+  if (!tableExists('GatewayLogImportAttempt') || !indexNames.has('LogImportHistory_accountId_started_at_id_idx')
+    || ['accountId', 'trigger', 'leaseUntil'].some(column => !historyColumns.has(column))) {
+    const sql = readMigration(historyMigration).replace(
+      /^ALTER TABLE "LogImportHistory" ADD COLUMN "(accountId|trigger|leaseUntil)" (?:TEXT|DATETIME);$/gm,
+      (statement, column) => historyColumns.has(column) ? '' : statement,
+    );
+    applyMigration(historyMigration, sql);
+  }
 }
 
 try {

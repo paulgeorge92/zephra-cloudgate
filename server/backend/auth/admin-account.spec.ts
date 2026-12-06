@@ -221,6 +221,8 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
     assert.equal((await request('GET', '/logs/events?category=dns')).status, 401);
     assert.equal((await request('GET', '/logs/events/example-id?category=http')).status, 401);
     assert.equal((await request('GET', '/logs/analytics?view=overview')).status, 401);
+    assert.equal((await request('GET', '/logs/groups?category=dns&grouping=hostname')).status, 401);
+    assert.equal((await request('GET', '/logs/import-history')).status, 401);
     assert.equal((await request('GET', '/logs/labels')).status, 401);
     assert.equal((await request('GET', '/logs/insights')).status, 401);
     assert.equal((await request('GET', '/logs/schedule')).status, 401);
@@ -249,6 +251,11 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
     assert.equal(missingDetail.status, 404);
     assert.equal(missingDetail.headers.get('cache-control'), 'no-store');
     assert.equal((await request('GET', '/logs/analytics?view=overview&days=400', undefined, token)).status, 400);
+    assert.equal((await request('GET', '/logs/events?category=dns&actions=invalid', undefined, token)).status, 400);
+    assert.deepEqual(requireResult(await request('GET', '/logs/groups?category=dns&grouping=domain&actions=Block&email=user%40example.test', undefined, token)), {
+      groups: [], nextCursor: null,
+    });
+    assert.equal((await request('GET', '/logs/import-history', undefined, token)).status, 200);
     assert.deepEqual(requireResult(await request('GET', '/logs/insights', undefined, token)), {
       dns: {
         from: '2026-12-05T18:30:00.000Z', to: windowEnd.toISOString(), blockedQueries: 0, topNames: [],

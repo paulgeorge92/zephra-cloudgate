@@ -5,20 +5,25 @@ import { CalendarDays } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import AppLayout from '@/components/layout/AppLayout';
 import { getGatewayLogLabels } from '@/lib/api';
-import { gatewayLogCategories, gatewayLogRangeDays, type GatewayLogLabels, type GatewayLogRangeDays, type GatewayLogView } from '@shared/types';
+import { gatewayLogCategories, gatewayLogRangeDays, type GatewayLogFilters, type GatewayLogLabels, type GatewayLogRangeDays } from '@shared/types';
 import LogFetchControl from './log-fetch-control';
 import LogImportStatus from './log-import-status';
 import LogAnalytics from './log-analytics';
 import LogActivity from './log-activity';
+import LogFilters, { noLogFilters } from './log-filters';
+import LogHistory from './log-history';
 import { logLabels, type LogNames } from './log-ui';
 
-const views = ['overview', ...gatewayLogCategories] as const;
+const views = ['overview', ...gatewayLogCategories, 'history'] as const;
+type LogView = typeof views[number];
 
 function LogsContent() {
-  const [view, setView] = useState<GatewayLogView>('overview');
+  const [view, setView] = useState<LogView>('overview');
   const [days, setDays] = useState<GatewayLogRangeDays>(30);
   const [until, setUntil] = useState(() => Date.now());
   const [revision, setRevision] = useState(0);
+  const [filters, setFilters] = useState<GatewayLogFilters>(noLogFilters);
+  const [filterRevision, setFilterRevision] = useState(0);
   const [labels, setLabels] = useState<GatewayLogLabels>({ devices: [], policies: [] });
   const names = useMemo<LogNames>(() => ({
     devices: new Map(labels.devices.map(({ id, name }) => [id, name])),
@@ -40,6 +45,7 @@ function LogsContent() {
     setRevision(value => value + 1);
   }, []);
   const dataKey = `${days}-${until}-${revision}`;
+  const trafficKey = `${dataKey}-${filterRevision}`;
 
   return (
     <>
@@ -50,27 +56,32 @@ function LogsContent() {
         </div>
         <LogFetchControl onFinished={refreshLogs} />
       </header>
-      <Tabs.Root value={view} onValueChange={(value: GatewayLogView) => setView(value)}>
+      <Tabs.Root value={view} onValueChange={(value: LogView) => setView(value)}>
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <Tabs.List aria-label="Gateway log sections" className="flex max-w-full gap-1 rounded-xl border border-white/8 bg-white/3 p-1">
+          <Tabs.List aria-label="Gateway log sections" className="flex max-w-full flex-wrap gap-1 rounded-xl border border-white/8 bg-white/3 p-1">
             {views.map(value => <Tabs.Tab key={value} value={value}
               className="rounded-lg px-2.5 py-2 text-xs font-semibold text-slate-400 hover:bg-white/5 hover:text-white focus-visible:outline-2 focus-visible:outline-orange-400 data-active:bg-orange-400/15 data-active:text-orange-300 sm:px-4 sm:text-sm">
-              {value === 'overview' ? 'Overview' : logLabels[value]}
+              {value === 'overview' ? 'Overview' : value === 'history' ? 'Import history' : logLabels[value]}
             </Tabs.Tab>)}
           </Tabs.List>
-          <label className="flex items-center gap-2 text-slate-400">
+          {view !== 'history' && <label className="flex items-center gap-2 text-slate-400">
             <CalendarDays aria-hidden size={16} />
             <span className="sr-only">Log date range</span>
             <select className="input-dark min-h-9 py-1.5 pr-3 text-sm [color-scheme:dark]" value={days}
               onChange={event => { setDays(Number(event.target.value) as GatewayLogRangeDays); setUntil(Date.now()); }}>
               {gatewayLogRangeDays.map(range => <option key={range} value={range}>{range === 1 ? 'Last 24 hours' : `Last ${range} days`}</option>)}
             </select>
-          </label>
+          </label>}
         </div>
+        {view !== 'history' && <div className="mb-4">
+          <LogFilters filters={filters} onApply={next => { setFilters(next); setFilterRevision(value => value + 1); }} />
+        </div>}
         {views.map(value => <Tabs.Panel className="space-y-4" key={value} value={value}>
-          <LogAnalytics key={`analytics-${dataKey}`} view={value} days={days} until={until} names={names} onSelect={setView} />
-          {value === 'overview' ? <LogImportStatus key={`status-${dataKey}`} /> :
-            <LogActivity key={`activity-${dataKey}`} category={value} days={days} until={until} names={names} />}
+          {value === 'history' ? <LogHistory /> : <>
+            <LogAnalytics key={`analytics-${trafficKey}`} view={value} days={days} until={until} filters={filters} names={names} onSelect={setView} />
+            {value === 'overview' ? <LogImportStatus key={`status-${dataKey}`} /> :
+              <LogActivity category={value} days={days} until={until} filters={filters} names={names} dataKey={trafficKey} />}
+          </>}
         </Tabs.Panel>)}
       </Tabs.Root>
     </>

@@ -35,6 +35,48 @@ export type GatewayLogAction = typeof gatewayLogActions[number];
 export const gatewayLogRangeDays = [1, 7, 30, 90, 365] as const;
 export type GatewayLogRangeDays = typeof gatewayLogRangeDays[number];
 export type GatewayLogView = 'overview' | GatewayLogCategory;
+export interface GatewayLogFilters {
+  actions: GatewayLogAction[];
+  email: string;
+}
+
+export type GatewayLogGroupMode = 'hostname' | 'domain';
+export interface GatewayLogGroup {
+  key: string;
+  count: number;
+  blockedCount: number;
+  latestAt: string;
+}
+export interface GatewayLogGroupPage {
+  groups: GatewayLogGroup[];
+  nextCursor: string | null;
+}
+
+export interface GatewayLogHistoryAttempt {
+  category: GatewayLogCategory;
+  from: string;
+  to: string;
+  attempts: number;
+  status: 'running' | 'success' | 'pendingRetry' | 'skipped' | 'interrupted';
+  startedAt: string | null;
+  finishedAt: string | null;
+  reason: string | null;
+}
+
+export interface GatewayLogHistoryRun {
+  id: string;
+  trigger: 'manual' | 'scheduled' | null;
+  startedAt: string;
+  finishedAt: string | null;
+  status: 'running' | 'success' | 'failed' | 'interrupted';
+  message: string | null;
+  windows: GatewayLogHistoryAttempt[];
+}
+
+export interface GatewayLogHistoryPage {
+  runs: GatewayLogHistoryRun[];
+  nextCursor: string | null;
+}
 
 interface GatewayLogEventBase {
   id: string;

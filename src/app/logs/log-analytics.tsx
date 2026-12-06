@@ -6,7 +6,7 @@ import { getGatewayLogAnalytics } from '@/lib/api';
 import { formatGatewayLogTime } from '@shared/gateway-log-time';
 import {
   gatewayLogActions, type GatewayLogAction, type GatewayLogAnalytics, type GatewayLogAnalyticsBucket,
-  type GatewayLogCategoryAnalytics, type GatewayLogRangeDays, type GatewayLogRanking,
+  type GatewayLogCategoryAnalytics, type GatewayLogFilters, type GatewayLogRangeDays, type GatewayLogRanking,
   type GatewayLogView,
 } from '@shared/types';
 import { actionColors, countryName, LogError, LogPolicy, logCounts, logLabels, type LogNames } from './log-ui';
@@ -225,21 +225,21 @@ const overviewOrder = [
   'dns:policy', 'dns:blockedUser', 'dns:device', 'dns:country',
 ] as const;
 
-export default function LogAnalytics({ view, days, until, names, onSelect }: {
-  view: GatewayLogView; days: GatewayLogRangeDays; until: number; names: LogNames; onSelect: (view: GatewayLogView) => void;
+export default function LogAnalytics({ view, days, until, filters, names, onSelect }: {
+  view: GatewayLogView; days: GatewayLogRangeDays; until: number; filters: GatewayLogFilters; names: LogNames; onSelect: (view: GatewayLogView) => void;
 }) {
   const [data, setData] = useState<GatewayLogAnalytics | 'error'>();
   const [revision, setRevision] = useState(0);
   const overview = view === 'overview';
   useEffect(() => {
     const controller = new AbortController();
-    void getGatewayLogAnalytics(view, days, until, controller.signal).then(({ data: response }) => {
+    void getGatewayLogAnalytics(view, days, until, controller.signal, filters).then(({ data: response }) => {
       if (!controller.signal.aborted) setData(response.success && response.result ? response.result : 'error');
     }).catch(() => {
       if (!controller.signal.aborted) setData('error');
     });
     return () => controller.abort();
-  }, [view, days, until, revision]);
+  }, [view, days, until, filters, revision]);
 
   if (data === 'error') return <LogError message="CloudGate could not load Gateway analytics." retry={() => { setData(undefined); setRevision(value => value + 1); }} />;
   if (!data) return <p role="status" className="glass-panel p-5 text-sm text-slate-400">Loading Gateway analytics…</p>;

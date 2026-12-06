@@ -6,6 +6,19 @@ import { readGatewayEventDetail, readGatewayEvents, readGatewayInsights } from '
 import { readGatewayAnalytics } from './gateway-log-analytics';
 import { readGatewayLogLabels } from './gateway-log-labels';
 import { gatewayLogRange } from './gateway-log-range';
+import { gatewayLogFilters } from './gateway-log-filters';
+import { logGroupKey, logGroupMode, readGatewayGroups } from './gateway-log-groups';
+import { readGatewayHistory } from './gateway-log-history';
+
+export interface GatewayLogQuery {
+  cursor?: string;
+  days?: string;
+  until?: string;
+  actions?: string;
+  email?: string;
+  grouping?: string;
+  group?: string;
+}
 
 @Injectable()
 export class LogsService {
@@ -20,10 +33,21 @@ export class LogsService {
     return category as GatewayLogCategory;
   }
 
-  async getEvents(category: string, cursor?: string, days?: string, until?: string) {
+  async getEvents(category: string, cursor?: string, days?: string, until?: string, query: GatewayLogQuery = {}) {
     const selected = this.activityCategory(category);
     const range = days === undefined && until === undefined ? undefined : gatewayLogRange(days, until);
-    return readGatewayEvents(this.prisma, await this.activityAccountId(), selected, cursor, range);
+    const group = query.grouping === undefined && query.group === undefined ? undefined :
+      { mode: logGroupMode(query.grouping), key: logGroupKey(query.group) };
+    return readGatewayEvents(this.prisma, await this.activityAccountId(), selected, cursor, range,
+      gatewayLogFilters(query.actions, query.email), group);
+  }
+
+  async getGroups(category: string, query: GatewayLogQuery) {
+    const selected = this.activityCategory(category);
+    const mode = logGroupMode(query.grouping);
+    const range = gatewayLogRange(query.days, query.until);
+    const filters = gatewayLogFilters(query.actions, query.email);
+    return readGatewayGroups(this.prisma, await this.activityAccountId(), selected, mode, range, filters, query.cursor);
   }
 
   async getEventDetail(category: string, id: string) {
@@ -31,10 +55,14 @@ export class LogsService {
     return readGatewayEventDetail(this.prisma, await this.activityAccountId(), selected, id);
   }
 
-  async getAnalytics(view: string, days?: string, until?: string) {
+  async getAnalytics(view: string, days?: string, until?: string, query: GatewayLogQuery = {}) {
     const selected = view === 'overview' ? view : this.activityCategory(view);
     const range = gatewayLogRange(days, until);
-    return readGatewayAnalytics(this.prisma, await this.activityAccountId(), selected, range);
+    return readGatewayAnalytics(this.prisma, await this.activityAccountId(), selected, range, gatewayLogFilters(query.actions, query.email));
+  }
+
+  async getImportHistory(cursor?: string, activeId?: string) {
+    return readGatewayHistory(this.prisma, await this.activityAccountId(), cursor, activeId);
   }
 
   async getLabels() {

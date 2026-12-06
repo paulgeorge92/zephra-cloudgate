@@ -272,6 +272,25 @@ model LogImportHistory {
   completed_at  DateTime?
   status        String
   message       String?
+  accountId     String?
+  trigger       String?
+  leaseUntil    DateTime?
+
+  @@index([accountId, started_at, id])
+}
+
+model GatewayLogImportAttempt {
+  runId       String
+  category    String
+  windowStart DateTime
+  windowEnd   DateTime
+  attempts    Int
+  status      String
+  startedAt   DateTime?
+  finishedAt  DateTime?
+  reason      String?
+
+  @@id([runId, category, windowStart])
 }
 
 model GatewayLogCheckpoint {

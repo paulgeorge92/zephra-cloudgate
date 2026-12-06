@@ -135,7 +135,7 @@ test('dev SQLite initialization preserves existing records and records the upgra
     admin: db.prepare('SELECT * FROM "LocalAdmin"').all(),
     users: db.prepare('SELECT * FROM "User"').all(),
     config: db.prepare('SELECT * FROM "Configuration"').all(),
-    logs: db.prepare('SELECT * FROM "LogImportHistory"').all(),
+    logs: db.prepare('SELECT id, job_name, started_at, completed_at, status, message FROM "LogImportHistory"').all(),
   });
   const before = inspect(readExisting);
   const launch = () => new Promise((resolve, reject) => {
@@ -159,6 +159,9 @@ test('dev SQLite initialization preserves existing records and records the upgra
     assert.equal(db.prepare('SELECT count(*) AS count FROM "Notification"').get().count, 0);
     assert.equal(db.prepare('SELECT count(*) AS count FROM "GatewayLogCheckpoint"').get().count, 0);
     assert.equal(db.prepare('SELECT count(*) AS count FROM "GatewayLogImportWindow"').get().count, 0);
+    assert.equal(db.prepare('SELECT count(*) AS count FROM "GatewayLogImportAttempt"').get().count, 0);
+    assert.deepEqual(db.prepare('SELECT accountId, trigger, leaseUntil FROM "LogImportHistory" WHERE id = ?').get('job-1'),
+      { accountId: null, trigger: null, leaseUntil: null });
     assert.deepEqual(db.prepare('SELECT datetime, sourceAccountId, eventTimeMs FROM "CloudflareDNSLog"').get(), {
       datetime: '2026-12-06T09:00:00.123+00:00', sourceAccountId: null, eventTimeMs: Date.parse('2026-12-06T09:00:00.123Z'),
     });
@@ -184,7 +187,7 @@ test('SQLite startup provisions traffic tables on fresh and legacy databases wit
   };
   const fresh = path.join(fixture, 'fresh.db');
   const legacy = path.join(fixture, 'legacy.db');
-  const tables = ['CloudflareDNSLog', 'CloudflareNetworkLog', 'CloudflareHTTPLog', 'LogImportHistory', 'Notification', 'GatewayLogCheckpoint', 'GatewayLogImportWindow'];
+  const tables = ['CloudflareDNSLog', 'CloudflareNetworkLog', 'CloudflareHTTPLog', 'LogImportHistory', 'Notification', 'GatewayLogCheckpoint', 'GatewayLogImportWindow', 'GatewayLogImportAttempt'];
   const inspect = (dbPath, check) => {
     const db = new Database(dbPath);
     try { check(db); } finally { db.close(); }
@@ -195,7 +198,16 @@ test('SQLite startup provisions traffic tables on fresh and legacy databases wit
     for (const table of tables) assert.equal(db.prepare('SELECT name FROM sqlite_master WHERE type = ? AND name = ?').get('table', table)?.name, table);
     db.exec(`
       INSERT INTO "Configuration" (id, name, value) VALUES ('legacy-setting', 'instance-name', 'Existing CloudGate');
-      INSERT INTO "LogImportHistory" (id, job_name, started_at, status) VALUES ('existing-run', 'Cloudflare logs', CURRENT_TIMESTAMP, 'SUCCESS');
+      INSERT INTO "LogImportHistory" (id, job_name, started_at, status) VALUES ('existing-run', 'cloudflare24HrLogs', CURRENT_TIMESTAMP, 'FAILED');
+      INSERT INTO "LogImportHistory" (id, job_name, started_at, status) VALUES ('unknown-run', 'cloudflare24HrLogs', CURRENT_TIMESTAMP, 'SUCCESS');
+      INSERT INTO "GatewayLogImportWindow" (accountId, category, windowStart, windowEnd, status, attempts, runId, cycleAt, lastError)
+      VALUES ('${'a'.repeat(32)}', 'dns', '2026-12-04T09:00:00.000+00:00', '2026-12-05T09:00:00.000+00:00',
+        'SKIPPED', 2, 'existing-run', '2026-12-06T09:00:00.000+00:00', 'Provider fetch failed');
+      DROP TABLE "GatewayLogImportAttempt";
+      DROP INDEX "LogImportHistory_accountId_started_at_id_idx";
+      ALTER TABLE "LogImportHistory" DROP COLUMN "accountId";
+      ALTER TABLE "LogImportHistory" DROP COLUMN "trigger";
+      ALTER TABLE "LogImportHistory" DROP COLUMN "leaseUntil";
       INSERT INTO "Notification" (id, title, message) VALUES ('existing-notification', 'Saved notification', 'Test');
       DROP TABLE "CloudflareHTTPLog";
       DROP INDEX "CloudflareDNSLog_sourceAccountId_eventTimeMs_id_idx";
@@ -210,7 +222,12 @@ test('SQLite startup provisions traffic tables on fresh and legacy databases wit
   run(legacy);
   inspect(legacy, db => {
     assert.equal(db.prepare('SELECT value FROM "Configuration" WHERE id = ?').get('legacy-setting').value, 'Existing CloudGate');
-    assert.equal(db.prepare('SELECT status FROM "LogImportHistory" WHERE id = ?').get('existing-run').status, 'SUCCESS');
+    assert.deepEqual(db.prepare('SELECT status, accountId, trigger FROM "LogImportHistory" WHERE id = ?').get('existing-run'),
+      { status: 'FAILED', accountId: 'a'.repeat(32), trigger: null });
+    assert.equal(db.prepare('SELECT accountId FROM "LogImportHistory" WHERE id = ?').get('unknown-run').accountId, null);
+    assert.deepEqual(db.prepare('SELECT runId, status, attempts, reason FROM "GatewayLogImportAttempt"').all(), [
+      { runId: 'existing-run', status: 'SKIPPED', attempts: 2, reason: 'Provider fetch failed' },
+    ]);
     assert.equal(db.prepare('SELECT title FROM "Notification" WHERE id = ?').get('existing-notification').title, 'Saved notification');
     assert.equal(db.prepare('SELECT count(*) AS count FROM "CloudflareHTTPLog"').get().count, 0);
     assert.ok(db.pragma('index_list(CloudflareHTTPLog)').some(index => index.name === 'CloudflareHTTPLog_request_id_key' && index.unique));

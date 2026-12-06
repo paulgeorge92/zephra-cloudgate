@@ -2,12 +2,13 @@ import { Prisma } from '@prisma/client';
 import type { PrismaService } from '../prisma.service';
 import {
   gatewayLogCategories, type GatewayLogAction, type GatewayLogAnalytics, type GatewayLogAnalyticsBucket,
-  type GatewayLogCategory, type GatewayLogRanking, type GatewayLogView,
+  type GatewayLogCategory, type GatewayLogFilters, type GatewayLogRanking, type GatewayLogView,
 } from '../shared/types';
 import { gatewayActionSql } from './gateway-log-actions';
 import { readHttpInsights } from './gateway-log-activity';
 import type { GatewayLogRange } from './gateway-log-range';
 import { gatewayLogTableNames } from './gateway-log-retention';
+import { gatewayLogFilterSql } from './gateway-log-filters';
 
 const rankingLimit = 5;
 
@@ -34,14 +35,16 @@ function coverage(from: number, to: number, windows: ImportCoverage[]): GatewayL
   return overlaps ? 'partial' : 'unknown';
 }
 
-async function trafficSeries(prisma: PrismaService, accountId: string, category: GatewayLogCategory, range: GatewayLogRange) {
+async function trafficSeries(
+  prisma: PrismaService, accountId: string, category: GatewayLogCategory, range: GatewayLogRange, filters?: GatewayLogFilters,
+) {
   const table = Prisma.raw(`"${gatewayLogTableNames[category]}"`);
   const { floor, start, end, step } = range;
   const rows = await prisma.$queryRaw<{ bucket: bigint; action: GatewayLogAction; count: bigint }[]>`
     SELECT CAST(("eventTimeMs" - ${BigInt(floor)}) / ${BigInt(step)} AS INTEGER) AS "bucket",
       ${gatewayActionSql(category)} AS "action", COUNT(*) AS "count"
     FROM ${table}
-    WHERE ${eventRange(accountId, range)}
+    WHERE ${eventRange(accountId, range)} ${gatewayLogFilterSql(category, filters)}
     GROUP BY "bucket", "action"
   `;
   const windows = await prisma.gatewayLogImportWindow.findMany({
@@ -75,6 +78,7 @@ const targetColumns = {
 
 async function trafficRankings(
   prisma: PrismaService, accountId: string, category: GatewayLogCategory, range: GatewayLogRange, overview: boolean,
+  filters?: GatewayLogFilters,
 ): Promise<GatewayLogRanking[]> {
   const table = Prisma.raw(`"${gatewayLogTableNames[category]}"`);
   const policy = category === 'dns' ? Prisma.sql`"policy_uuid"` : Prisma.sql`"rule_id"`;
@@ -99,7 +103,7 @@ async function trafficRankings(
       SELECT ${targetColumns[category]} AS target, ${gatewayActionSql(category)} AS decision,
         lower(trim("email")) AS email, lower(trim("device_id")) AS device,
         trim("src_country") AS country, lower(trim(${policy})) AS policy
-      FROM ${table} WHERE ${eventRange(accountId, range)}
+      FROM ${table} WHERE ${eventRange(accountId, range)} ${gatewayLogFilterSql(category, filters)}
     ), groups AS (${Prisma.join(groups, ' UNION ALL ')}), ranked AS (
       SELECT *, row_number() OVER (PARTITION BY "kind" ORDER BY "count" DESC, "value") AS "position" FROM groups
     )
@@ -113,6 +117,7 @@ async function trafficRankings(
 
 export async function readGatewayAnalytics(
   prisma: PrismaService, accountId: string, view: GatewayLogView, range: GatewayLogRange,
+  filters?: GatewayLogFilters,
 ): Promise<GatewayLogAnalytics> {
   const overview = view === 'overview';
   const categories = overview ? gatewayLogCategories : [view];
@@ -121,11 +126,11 @@ export async function readGatewayAnalytics(
   const series: GatewayLogAnalytics['series'] = [];
   const rankings: GatewayLogRanking[] = [];
   for (const category of categories) {
-    series.push(await trafficSeries(prisma, accountId, category, range));
-    rankings.push(...await trafficRankings(prisma, accountId, category, range, overview));
+    series.push(await trafficSeries(prisma, accountId, category, range, filters));
+    rankings.push(...await trafficRankings(prisma, accountId, category, range, overview, filters));
   }
   if (overview || view === 'http') {
-    const http = await readHttpInsights(prisma, accountId, { from, to, startMs: range.start, endMs: range.end });
+    const http = await readHttpInsights(prisma, accountId, { from, to, startMs: range.start, endMs: range.end }, undefined, filters);
     rankings.push({
       category: 'http', kind: 'uniqueHttpHosts',
       entries: http.users.slice(0, rankingLimit).map(({ email, uniqueHosts }) => ({ value: email, count: uniqueHosts })),

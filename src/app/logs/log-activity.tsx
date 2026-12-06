@@ -1,13 +1,14 @@
 'use client';
 
 import { Dialog } from '@base-ui/react/dialog';
-import { ChevronLeft, ChevronRight, Columns3, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { ArrowLeft, Columns3, X } from 'lucide-react';
+import { useCallback, useMemo, useState } from 'react';
 import { formatGatewayLogTime } from '@shared/gateway-log-time';
-import type { GatewayLogCategory, GatewayLogEvent, GatewayLogEventPage, GatewayLogRangeDays } from '@shared/types';
-import { getGatewayLogEvents } from '@/lib/api';
+import type { GatewayLogCategory, GatewayLogEvent, GatewayLogFilters, GatewayLogGroupMode, GatewayLogRangeDays } from '@shared/types';
+import { getGatewayLogEvents, getGatewayLogGroups } from '@/lib/api';
 import LogDetail from './log-detail';
-import { countryName, LogAction, LogError, LogPolicy, logLabels, type LogNames } from './log-ui';
+import { LogPager, useLogPager } from './log-pagination';
+import { countryName, LogAction, LogError, LogPolicy, logCounts, logLabels, type LogNames } from './log-ui';
 
 const columnLabels = {
   time: 'Time (IST)', query: 'Query', action: 'Action', policy: 'Policy', email: 'Email', device: 'Device Name',
@@ -110,27 +111,21 @@ function ColumnsPicker({ category, selected, onApply }: { category: GatewayLogCa
   </Dialog.Root>;
 }
 
-export default function LogActivity({ category, days, until, names }: {
-  category: GatewayLogCategory; days: GatewayLogRangeDays; until: number; names: LogNames;
+type ActivityProps = {
+  category: GatewayLogCategory; days: GatewayLogRangeDays; until: number; names: LogNames; filters: GatewayLogFilters;
+};
+
+function EventTable({ category, days, until, names, filters, group }: ActivityProps & {
+  group?: { mode: GatewayLogGroupMode; key: string };
 }) {
   const [additional, setAdditional] = useState(() => savedColumns(category));
-  const [cursors, setCursors] = useState<string[]>([]);
-  const [page, setPage] = useState<GatewayLogEventPage | 'error'>();
   const [event, setEvent] = useState<GatewayLogEvent>();
-  const [revision, setRevision] = useState(0);
-  const cursor = cursors.at(-1);
   const columns = [...defaultColumns[category], ...additional];
   const label = logLabels[category];
-
-  useEffect(() => {
-    const controller = new AbortController();
-    void getGatewayLogEvents(category, cursor, controller.signal, days, until).then(({ data }) => {
-      if (!controller.signal.aborted) setPage(data.success && data.result ? data.result : 'error');
-    }).catch(() => {
-      if (!controller.signal.aborted) setPage('error');
-    });
-    return () => controller.abort();
-  }, [category, cursor, days, until, revision]);
+  const load = useCallback((cursor: string | undefined, signal: AbortSignal) =>
+    getGatewayLogEvents(category, cursor, signal, days, until, filters, group), [category, days, until, filters, group]);
+  const paging = useLogPager(load);
+  const page = paging.page;
 
   function apply(columns: Column[]) {
     setAdditional(columns);
@@ -139,11 +134,13 @@ export default function LogActivity({ category, days, until, names }: {
 
   return <section aria-labelledby={`log-table-${category}`} className="glass-panel min-w-0 overflow-hidden">
     <header className="flex flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-5">
-      <h2 id={`log-table-${category}`} className="text-lg font-semibold text-white">{label} events</h2>
+      <div>
+        <h2 id={`log-table-${category}`} className="text-lg font-semibold text-white">{label} events</h2>
+        {group && <p className="mt-0.5 break-all text-xs text-slate-400">{group.key || 'Unidentified target'}</p>}
+      </div>
       <ColumnsPicker category={category} selected={additional} onApply={apply} />
     </header>
-    {page === 'error' ? <div className="px-4 pb-4"><LogError message={`CloudGate could not load ${label} events.`}
-      retry={() => { setPage(undefined); setRevision(value => value + 1); }} /></div> :
+    {page === 'error' ? <div className="px-4 pb-4"><LogError message={`CloudGate could not load ${label} events.`} retry={paging.retry} /></div> :
       !page ? <p role="status" className="px-4 pb-5 text-sm text-slate-400">Loading {label} events…</p> : <>
         {page.events.length ? (
           <div className="overflow-x-auto" role="region" aria-label={`${label} event table`} tabIndex={0}>
@@ -161,15 +158,75 @@ export default function LogActivity({ category, days, until, names }: {
             </table>
           </div>
         ) : <p className="px-4 pb-5 text-sm text-slate-400">No imported {label} events in this range.</p>}
-        {(cursors.length > 0 || page.nextCursor) && <nav aria-label={`${label} event pages`} className="flex flex-wrap items-center justify-end gap-2 border-t border-white/5 px-4 py-3">
-          <button type="button" disabled={!cursors.length} className="btn-ghost inline-flex items-center gap-1 px-2.5 py-1.5 text-xs disabled:opacity-40"
-            onClick={() => { setPage(undefined); setCursors(stack => stack.slice(0, -1)); }}><ChevronLeft aria-hidden size={14} /> Previous</button>
-          <button type="button" disabled={!page.nextCursor} className="btn-ghost inline-flex items-center gap-1 px-2.5 py-1.5 text-xs disabled:opacity-40"
-            onClick={() => { const next = page.nextCursor; if (next) { setPage(undefined); setCursors(stack => [...stack, next]); } }}>
-            Next <ChevronRight aria-hidden size={14} />
-          </button>
-        </nav>}
+        <LogPager label={`${label} event pages`} previous={paging.hasPrevious ? paging.previous : undefined}
+          next={page.nextCursor ? () => paging.next(page.nextCursor!) : undefined} />
       </>}
     {event && <LogDetail key={event.id} event={event} names={names} onClose={() => setEvent(undefined)} />}
   </section>;
+}
+
+function GroupTable({ category, days, until, filters, mode, onSelect }: Pick<ActivityProps, 'category' | 'days' | 'until' | 'filters'> & {
+  mode: GatewayLogGroupMode; onSelect: (key: string) => void;
+}) {
+  const load = useCallback((cursor: string | undefined, signal: AbortSignal) =>
+    getGatewayLogGroups(category, mode, cursor, signal, days, until, filters), [category, mode, days, until, filters]);
+  const paging = useLogPager(load);
+  const page = paging.page;
+  const title = mode === 'hostname' ? 'Hostname' : 'Domain';
+  return <section aria-labelledby={`log-groups-${category}`} className="glass-panel min-w-0 overflow-hidden">
+    <h2 id={`log-groups-${category}`} className="px-4 py-4 text-lg font-semibold text-white">{logLabels[category]} groups</h2>
+    {page === 'error' ? <div className="px-4 pb-4"><LogError message="CloudGate could not load the event groups." retry={paging.retry} /></div> :
+      !page ? <p role="status" className="px-4 pb-5 text-sm text-slate-400">Loading groups…</p> : <>
+        {page.groups.length ? <div className="overflow-x-auto" role="region" aria-label={`${logLabels[category]} groups table`} tabIndex={0}>
+          <table className="w-full text-left text-xs">
+            <thead className="border-y border-white/8 bg-white/3 text-slate-400">
+              <tr>{[title, 'Events', 'Blocked', 'Latest event (IST)'].map(label => <th key={label} scope="col"
+                className="whitespace-nowrap px-4 py-3 font-semibold">{label}</th>)}</tr>
+            </thead>
+            <tbody className="divide-y divide-white/5">
+              {page.groups.map(group => <tr key={group.key || 'unidentified:'} className="text-slate-300 hover:bg-white/4">
+                <td className="max-w-80 break-all px-4 py-3">
+                  <button type="button" onClick={() => onSelect(group.key)} className="text-left text-orange-300 underline-offset-4 hover:underline">
+                    {group.key || 'Unidentified target'}
+                  </button>
+                </td>
+                <td className="px-4 py-3 tabular-nums">{logCounts.format(group.count)}</td>
+                <td className="px-4 py-3 tabular-nums">{logCounts.format(group.blockedCount)}</td>
+                <td className="whitespace-nowrap px-4 py-3"><time dateTime={group.latestAt}>{formatGatewayLogTime(group.latestAt, true)}</time></td>
+              </tr>)}
+            </tbody>
+          </table>
+        </div> : <p className="px-4 pb-5 text-sm text-slate-400">No matching event groups in this range.</p>}
+        <LogPager label="Group pages" previous={paging.hasPrevious ? paging.previous : undefined}
+          next={page.nextCursor ? () => paging.next(page.nextCursor!) : undefined} />
+      </>}
+    </section>;
+}
+
+export default function LogActivity(props: ActivityProps & { dataKey: string }) {
+  const [mode, setMode] = useState<'events' | GatewayLogGroupMode>('events');
+  const [selected, setSelected] = useState<string>();
+  const group = useMemo(() => mode !== 'events' && selected !== undefined ? { mode, key: selected } : undefined, [mode, selected]);
+  return <div className="space-y-3">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <label className="flex items-center gap-2 text-xs text-slate-400">
+        Group events by
+        <select value={mode} className="input-dark min-h-9 py-1.5 text-xs [color-scheme:dark]" onChange={event => {
+          setMode(event.target.value as typeof mode);
+          setSelected(undefined);
+        }}>
+          <option value="events">Individual events</option>
+          <option value="hostname">Hostname</option>
+          <option value="domain">Domain</option>
+        </select>
+      </label>
+      {group && <button type="button" onClick={() => setSelected(undefined)} className="btn-ghost inline-flex items-center gap-2 px-3 py-2 text-xs">
+        <ArrowLeft aria-hidden size={15} /> Back to groups
+      </button>}
+    </div>
+    {mode !== 'events' && <div hidden={!!group}>
+      <GroupTable key={`group-list-${props.dataKey}-${mode}`} {...props} mode={mode} onSelect={setSelected} />
+    </div>}
+    {(mode === 'events' || group) && <EventTable key={`event-list-${props.dataKey}-${mode}-${selected ?? ''}`} {...props} group={group} />}
+  </div>;
 }

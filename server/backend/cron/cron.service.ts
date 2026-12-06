@@ -7,7 +7,7 @@ import { cronJobDefinitions } from './cron.jobs';
 import { GatewayLogPageError } from '../cloudflare/gateway-log-pagination';
 import { NotificationsService } from '../notifications/notifications.service';
 import { GatewayLogStorageError, saveDnsPage, saveHttpPage, saveNetworkPage, type LogWriteCounts } from './gateway-log-storage';
-import { claimGatewayLogWindow, completeGatewayLogWindow, failGatewayLogWindow, renewGatewayLogWindow, type ClaimedGatewayLogWindow } from './gateway-log-windows';
+import { claimGatewayLogWindow, completeGatewayLogWindow, failGatewayLogWindow, gatewayLogLeaseMs, renewGatewayLogWindow, type ClaimedGatewayLogWindow } from './gateway-log-windows';
 import { formatGatewayLogTime } from '../shared/gateway-log-time';
 import { gatewayLogTimeZone, type GatewayLogCategory, type GatewayLogRun, type GatewayLogSchedule } from '../shared/types';
 import { nextLogImportAt } from './log-import-schedule';
@@ -107,7 +107,7 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
     if (this.activeImport || this.stopped) return;
     const run = { id: randomUUID(), trigger, startedAt: new Date().toISOString() };
     this.runStatus = { ...run, status: 'running' };
-    this.activeImport = this.runCloudflare24HrLogs(cutoff, trigger === 'scheduled').then(outcome => {
+    this.activeImport = this.runCloudflare24HrLogs(cutoff, trigger === 'scheduled', run.id).then(outcome => {
       this.runStatus = { ...run, ...outcome };
     }).catch(() => {
       this.runStatus = { ...run, status: 'failed', message: 'CloudGate could not complete the Gateway log import.' };
@@ -159,7 +159,7 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
     }, wait);
   }
 
-  async runCloudflare24HrLogs(scheduledAt?: Date, retryPending = true) {
+  async runCloudflare24HrLogs(scheduledAt?: Date, retryPending = true, runId: string = randomUUID()) {
     const job = importJob.name;
     const startedAt = new Date();
     const cutoff = new Date(Math.floor((scheduledAt ?? startedAt).getTime() / 1000) * 1000);
@@ -168,9 +168,15 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
     const notes: string[] = [];
     const windows: ImportRun['windows'] = [];
     let historyId: string | undefined;
+    let account: string | null = null;
     try {
+      const configured = (await this.cloudflareService.getConfiguredAccountId()).trim().toLowerCase();
+      account = /^[0-9a-f]{32}$/.test(configured) ? configured : null;
       const history = await this.prisma.logImportHistory.create({
-        data: { job_name: job, started_at: startedAt, status: 'STARTED', message: 'Import started' },
+        data: {
+          id: runId, job_name: job, started_at: startedAt, status: 'STARTED', message: 'Import started',
+          accountId: account, trigger: retryPending ? 'scheduled' : 'manual', leaseUntil: new Date(startedAt.getTime() + gatewayLogLeaseMs),
+        },
       });
       historyId = history.id;
     } catch {
@@ -180,7 +186,8 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
     if (historyId) {
       try {
         const { accountId, dns, l4, http } = await this.cloudflareService.createGatewayLogReader();
-        const run = { accountId, runId: historyId, cutoff, retryPending, problems, notes, windows };
+        if (account !== accountId.trim().toLowerCase() || !account) throw new Error('The configured Gateway account changed.');
+        const run = { accountId: account, runId: historyId, cutoff, retryPending, problems, notes, windows };
         await this.importCategory('dns', run, dns, saveDnsPage, counts.dns);
         await this.importCategory('network', run, l4, saveNetworkPage, counts.l4);
         await this.importCategory('http', run, http, saveHttpPage, counts.http);
@@ -199,7 +206,7 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
         await this.prisma.logImportHistory.update({
           where: { id: historyId },
           data: {
-            completed_at: new Date(), status: problems.length ? 'FAILED' : 'SUCCESS',
+            completed_at: new Date(), status: problems.length ? 'FAILED' : 'SUCCESS', leaseUntil: null,
             message: [summary, ...problems, ...notes].join(' '),
           },
         });

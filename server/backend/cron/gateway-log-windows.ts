@@ -4,11 +4,12 @@ import type { GatewayLogCategory } from '../shared/types';
 import { saveGatewayLogCheckpoint } from './gateway-log-storage';
 
 const windowMs = 24 * 60 * 60 * 1000;
-const leaseMs = 3 * 60 * 1000;
+export const gatewayLogLeaseMs = 3 * 60 * 1000;
 const minuteMs = 60_000;
 
 export type ClaimedGatewayLogWindow = Pick<GatewayLogImportWindow, 'accountId' | 'windowStart' | 'windowEnd' | 'attempts' | 'runId'> & {
   category: GatewayLogCategory;
+  startedAt?: Date;
 };
 
 type ClaimResult =
@@ -35,7 +36,8 @@ export async function claimGatewayLogWindow(
   if (windowStart >= cutoff) return null;
   const windowEnd = new Date(Math.min(cutoff.getTime(), windowStart.getTime() + windowMs));
   const from = sqliteTimestamp(windowStart);
-  const until = sqliteTimestamp(new Date(Date.now() + leaseMs));
+  const startedAt = new Date();
+  const until = sqliteTimestamp(new Date(startedAt.getTime() + gatewayLogLeaseMs));
   // A single SQLite write protects the next boundary, even when two instances read an empty history.
   const inserted = await prisma.$executeRaw`
     INSERT INTO "GatewayLogImportWindow" ("accountId", "category", "windowStart", "windowEnd", "status", "attempts", "runId", "cycleAt", "leaseUntil")
@@ -47,7 +49,7 @@ export async function claimGatewayLogWindow(
     )
     ON CONFLICT ("accountId", "category", "windowStart") DO NOTHING
   `;
-  return inserted ? { status: 'claimed', window: { accountId, category, windowStart, windowEnd, runId, attempts: 1 } } : null;
+  return inserted ? { status: 'claimed', window: { accountId, category, windowStart, windowEnd, runId, attempts: 1, startedAt } } : null;
 }
 
 async function claimRetry(
@@ -58,25 +60,35 @@ async function claimRetry(
   const where = { ...ownedWindow(previous), status: previous.status, leaseUntil: previous.leaseUntil };
   if (previous.attempts >= 2) {
     const reason = 'The retry was interrupted before it finished.';
-    const { count } = await prisma.gatewayLogImportWindow.updateMany({
-      where, data: { status: 'SKIPPED', leaseUntil: null, finishedAt: now, lastError: reason },
+    return prisma.$transaction(async tx => {
+      const { count } = await tx.gatewayLogImportWindow.updateMany({
+        where, data: { status: 'SKIPPED', leaseUntil: null, finishedAt: now, lastError: reason },
+      });
+      if (!count) return null;
+      await recordAttempt(tx, previous, 'INTERRUPTED', reason, now);
+      await recordAttempt(tx, { ...previous, runId }, 'SKIPPED', reason, now);
+      return { status: 'skipped', window: previous, reason };
     });
-    return count ? { status: 'skipped', window: previous, reason } : null;
   }
   const attempts = previous.attempts + 1;
-  const { count } = await prisma.gatewayLogImportWindow.updateMany({
-    where,
-    data: { runId, cycleAt, status: 'RUNNING', attempts, leaseUntil: new Date(now.getTime() + leaseMs), finishedAt: null },
+  return prisma.$transaction(async tx => {
+    const { count } = await tx.gatewayLogImportWindow.updateMany({
+      where,
+      data: { runId, cycleAt, status: 'RUNNING', attempts, leaseUntil: new Date(now.getTime() + gatewayLogLeaseMs), finishedAt: null },
+    });
+    if (!count) return null;
+    if (previous.status === 'RUNNING') await recordAttempt(tx, previous, 'INTERRUPTED', 'The import window stopped before it finished.', now);
+    return { status: 'claimed', window: { ...previous, runId, attempts, startedAt: now } };
   });
-  return count ? { status: 'claimed', window: { ...previous, runId, attempts } } : null;
 }
 
 export async function renewGatewayLogWindow(prisma: PrismaService, window: ClaimedGatewayLogWindow) {
-  const { count } = await prisma.gatewayLogImportWindow.updateMany({
-    where: ownedWindow(window),
-    data: { leaseUntil: new Date(Date.now() + leaseMs) },
+  const leaseUntil = new Date(Date.now() + gatewayLogLeaseMs);
+  await prisma.$transaction(async tx => {
+    const { count } = await tx.gatewayLogImportWindow.updateMany({ where: ownedWindow(window), data: { leaseUntil } });
+    verifyWindowOwnership(count);
+    await tx.logImportHistory.updateMany({ where: { id: window.runId, status: 'STARTED' }, data: { leaseUntil } });
   });
-  verifyWindowOwnership(count);
 }
 
 export async function completeGatewayLogWindow(prisma: PrismaService, window: ClaimedGatewayLogWindow) {
@@ -88,17 +100,34 @@ export async function completeGatewayLogWindow(prisma: PrismaService, window: Cl
     });
     verifyWindowOwnership(count);
     await saveGatewayLogCheckpoint(tx, window.accountId, window.category, window.windowEnd, finishedAt);
+    await recordAttempt(tx, window, 'SUCCESS', null, finishedAt);
   });
 }
 
 export async function failGatewayLogWindow(prisma: PrismaService, window: ClaimedGatewayLogWindow, reason: string) {
   const status = window.attempts === 1 ? 'PENDING_RETRY' : 'SKIPPED';
-  const { count } = await prisma.gatewayLogImportWindow.updateMany({
-    where: ownedWindow(window),
-    data: { status, leaseUntil: null, lastError: reason, finishedAt: new Date() },
+  const finishedAt = new Date();
+  await prisma.$transaction(async tx => {
+    const { count } = await tx.gatewayLogImportWindow.updateMany({
+      where: ownedWindow(window),
+      data: { status, leaseUntil: null, lastError: reason, finishedAt },
+    });
+    verifyWindowOwnership(count);
+    await recordAttempt(tx, window, status, reason, finishedAt);
   });
-  verifyWindowOwnership(count);
   return status;
+}
+
+async function recordAttempt(
+  prisma: Pick<PrismaService, 'gatewayLogImportAttempt'>, window: ClaimedGatewayLogWindow,
+  status: 'SUCCESS' | 'PENDING_RETRY' | 'SKIPPED' | 'INTERRUPTED', reason: string | null, finishedAt: Date,
+) {
+  const { runId, category, windowStart, windowEnd, attempts, startedAt } = window;
+  await prisma.gatewayLogImportAttempt.upsert({
+    where: { runId_category_windowStart: { runId, category, windowStart } },
+    create: { runId, category, windowStart, windowEnd, attempts, startedAt, status, reason, finishedAt },
+    update: { status, reason, finishedAt },
+  });
 }
 
 function ownedWindow(window: ClaimedGatewayLogWindow) {
