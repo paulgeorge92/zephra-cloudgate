@@ -199,6 +199,8 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
 
     assert.equal((await request('POST', '/setup/complete', undefined, token)).data.success, false);
     assert.equal((await request('GET', '/users', undefined, token)).status, 403);
+    assert.equal((await request('GET', '/logs/events?category=dns', undefined, token)).status, 403);
+    assert.equal((await request('GET', '/logs/insights', undefined, token)).status, 403);
     verified = true;
     assert.equal((await request('POST', '/setup/verify', undefined, token)).data.success, true);
     assert.equal((await request('GET', '/users', undefined, token)).status, 403);
@@ -213,9 +215,11 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
     assert.equal((await request('GET', '/users')).status, 401);
   });
 
-  await t.test('log import status is authenticated, account-scoped, and returns UTC timestamps', async () => {
+  await t.test('Gateway log status, activity, and insights require management access and use the configured account', async () => {
     const route = '/logs/import-status';
     assert.equal((await request('GET', route)).status, 401);
+    assert.equal((await request('GET', '/logs/events?category=dns')).status, 401);
+    assert.equal((await request('GET', '/logs/insights')).status, 401);
     const logsDatabase = app.get(PrismaService);
     const windowEnd = new Date('2026-12-06T18:30:00.000Z');
     const lastSuccessfulFetchAt = new Date('2026-12-06T18:32:10.000Z');
@@ -229,6 +233,17 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
       { category: 'network', windowEnd: null, lastSuccessfulFetchAt: null },
       { category: 'http', windowEnd: null, lastSuccessfulFetchAt: null },
     ]);
+    const events = await fetch(base + '/logs/events?category=dns', { headers: { Authorization: 'Bearer ' + token } });
+    assert.equal(events.status, 200);
+    assert.equal(events.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await events.json(), { success: true, result: { events: [], nextCursor: null } });
+    assert.equal((await request('GET', '/logs/events?category=audit', undefined, token)).status, 400);
+    assert.deepEqual(requireResult(await request('GET', '/logs/insights', undefined, token)), {
+      dns: {
+        from: '2026-12-05T18:30:00.000Z', to: windowEnd.toISOString(), blockedQueries: 0, topNames: [],
+      },
+      http: null,
+    });
   });
 
   await t.test('device details require management access and validate the physical device identifier', async deviceTest => {

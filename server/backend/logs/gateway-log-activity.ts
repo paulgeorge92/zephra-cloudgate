@@ -1,0 +1,210 @@
+import { BadRequestException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import type { PrismaService } from '../prisma.service';
+import type { GatewayLogCategory, GatewayLogEvent, GatewayLogEventPage, GatewayLogInsights } from '../shared/types';
+import { gatewayLogRetentionCutoff, gatewayLogTableNames } from './gateway-log-retention';
+
+const eventPageSize = 50;
+const insightPageSize = 10;
+const dayMs = 86_400_000;
+const maxDateMs = 8_640_000_000_000_000n;
+
+function cursorData(cursor: string) {
+  if (typeof cursor !== 'string' || !/^[\w-]{1,640}$/.test(cursor)) throw new BadRequestException('Invalid log cursor.');
+  try {
+    return JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as unknown;
+  } catch {
+    throw new BadRequestException('Invalid log cursor.');
+  }
+}
+
+function encodeCursor(values: (string | number)[]) {
+  return Buffer.from(JSON.stringify(values)).toString('base64url');
+}
+
+function eventCursor(category: GatewayLogCategory, cursor: string) {
+  const values = cursorData(cursor);
+  if (!Array.isArray(values) || values.length !== 3 || values[0] !== category ||
+    typeof values[1] !== 'string' || !/^-?\d{1,16}$/.test(values[1]) ||
+    typeof values[2] !== 'string' || !/^[\w-]{1,128}$/.test(values[2])) {
+    throw new BadRequestException('Invalid Gateway event cursor.');
+  }
+  const time = BigInt(values[1]);
+  if (time < -maxDateMs || time > maxDateMs) throw new BadRequestException('Invalid Gateway event cursor.');
+  return { time, id: values[2] as string };
+}
+
+function userCursor(cursor: string, from: number, to: number) {
+  const values = cursorData(cursor);
+  if (!Array.isArray(values) || values.length !== 4 || values[0] !== from || values[1] !== to ||
+    !Number.isSafeInteger(values[2]) || values[2] < 1 || typeof values[3] !== 'string' ||
+    !values[3].length || values[3].length > 254) return null;
+  return { uniqueHosts: values[2] as number, email: values[3] as string };
+}
+
+const eventFields = {
+  dns: Prisma.sql`"query" AS "hostname", "query_type" AS "queryType", "protocol",
+    CASE WHEN "blocked" = 1 THEN 'Blocked' WHEN "overridden" = 1 THEN 'Overridden' ELSE "decision" END AS "decision"`,
+  network: Prisma.sql`"sni" AS "hostname", "transport" AS "protocol", "destination_ip" AS "destinationIp",
+    "destination_port" AS "destinationPort", "action_name" AS "decision"`,
+  http: Prisma.sql`"http_host" AS "hostname", "http_method_name" AS "method", "http_status_code" AS "status",
+    "action_name" AS "decision"`,
+};
+
+interface StoredEvent {
+  id: string;
+  eventTime: string;
+  email: string;
+  decision: string;
+  hostname: string;
+  queryType: string;
+  protocol: string;
+  destinationIp: string;
+  destinationPort: number;
+  method: string;
+  status: number;
+}
+
+function displayHost(value: string) {
+  const host = value.trim();
+  return /^[\p{L}\p{N}._:[\]-]{1,255}$/u.test(host) ? host : null;
+}
+
+function displayEvent(category: GatewayLogCategory, row: StoredEvent): GatewayLogEvent {
+  const event = {
+    id: row.id,
+    observedAt: new Date(Number(row.eventTime)).toISOString(),
+    email: row.email.trim() || null,
+    decision: row.decision.trim() || null,
+  };
+  const hostname = displayHost(row.hostname);
+  switch (category) {
+    case 'dns':
+      return { ...event, category, name: hostname, queryType: row.queryType.trim() || null, protocol: row.protocol.trim() || null };
+    case 'network':
+      return {
+        ...event, category, hostname, protocol: row.protocol.trim() || null,
+        destinationIp: row.destinationIp.trim() || null, destinationPort: row.destinationPort,
+      };
+    case 'http':
+      return { ...event, category, hostname, method: row.method.trim() || null, status: row.status || null };
+  }
+}
+
+export async function readGatewayEvents(
+  prisma: PrismaService, accountId: string, category: GatewayLogCategory, cursor?: string,
+): Promise<GatewayLogEventPage> {
+  const table = Prisma.raw(`"${gatewayLogTableNames[category]}"`);
+  const position = cursor === undefined ? null : eventCursor(category, cursor);
+  const pageFilter = position
+    ? Prisma.sql`AND ("eventTimeMs", "id") < (${position.time}, ${position.id})`
+    : Prisma.empty;
+  const rows = await prisma.$queryRaw<StoredEvent[]>`
+    SELECT "id", CAST("eventTimeMs" AS TEXT) AS "eventTime", "email", ${eventFields[category]}
+    FROM ${table}
+    WHERE "sourceAccountId" = ${accountId} AND "eventTimeMs" >= ${gatewayLogRetentionCutoff()}
+      AND "eventTimeMs" <= ${maxDateMs} ${pageFilter}
+    ORDER BY "eventTimeMs" DESC, "id" DESC
+    LIMIT ${eventPageSize + 1}
+  `;
+  const visible = rows.slice(0, eventPageSize);
+  const last = visible.at(-1);
+  return {
+    events: visible.map(row => displayEvent(category, row)),
+    nextCursor: rows.length > eventPageSize && last ? encodeCursor([category, last.eventTime, last.id]) : null,
+  };
+}
+
+function insightPeriod(end: Date | undefined, cutoff: bigint) {
+  if (!end || end.getTime() - dayMs < Number(cutoff)) return null;
+  const start = new Date(end.getTime() - dayMs);
+  return { from: start.toISOString(), to: end.toISOString(), startMs: start.getTime(), endMs: end.getTime() };
+}
+
+type Period = NonNullable<ReturnType<typeof insightPeriod>>;
+
+async function readDnsInsights(prisma: PrismaService, accountId: string, period: Period) {
+  const { from, to, startMs, endMs } = period;
+  const range = Prisma.sql`"sourceAccountId" = ${accountId}
+    AND "eventTimeMs" >= ${BigInt(startMs)} AND "eventTimeMs" < ${BigInt(endMs)}`;
+  const [blocked, names] = await prisma.$transaction([
+    prisma.$queryRaw<{ queries: bigint }[]>`
+      SELECT COUNT(*) AS "queries" FROM "CloudflareDNSLog" WHERE ${range} AND "blocked" = 1
+    `,
+    prisma.$queryRaw<{ name: string; queries: bigint }[]>`
+      WITH names AS (
+        SELECT CASE WHEN trim("query") = '.' THEN '.' ELSE lower(rtrim(trim("query"), '.')) END AS "name"
+        FROM "CloudflareDNSLog" WHERE ${range}
+      )
+      SELECT "name", COUNT(*) AS "queries" FROM names
+      WHERE length("name") BETWEEN 1 AND 253 AND "name" NOT GLOB '*[^a-z0-9_.-]*'
+      GROUP BY "name" ORDER BY "queries" DESC, "name" LIMIT 10
+    `,
+  ]);
+  return {
+    from, to, blockedQueries: Number(blocked[0].queries),
+    topNames: names.map(({ name, queries }) => ({ name, queries: Number(queries) })),
+  };
+}
+
+async function readHttpInsights(prisma: PrismaService, accountId: string, period: Period, cursor?: string) {
+  const { from, to, startMs, endMs } = period;
+  const position = cursor === undefined ? null : userCursor(cursor, startMs, endMs);
+  const pageFilter = position
+    ? Prisma.sql`WHERE "uniqueHosts" < ${position.uniqueHosts}
+      OR ("uniqueHosts" = ${position.uniqueHosts} AND "email" > ${position.email})`
+    : Prisma.empty;
+  const rows = await prisma.$queryRaw<{ email: string; uniqueHosts: bigint }[]>`
+    WITH requests AS (
+      SELECT lower(trim("email")) AS "email", lower(trim("http_host")) AS "authority"
+      FROM "CloudflareHTTPLog"
+      WHERE "sourceAccountId" = ${accountId}
+        AND "eventTimeMs" >= ${BigInt(startMs)} AND "eventTimeMs" < ${BigInt(endMs)}
+        AND lower(trim("action_name")) IN ('allow', 'allowed')
+    ), parts AS (
+      SELECT "email",
+        CASE
+          WHEN "authority" LIKE '[%]%' THEN instr("authority", ']')
+          WHEN instr("authority", ':') > 0 THEN instr("authority", ':') - 1
+          ELSE length("authority")
+        END AS "hostLength", "authority"
+      FROM requests
+      WHERE length("email") BETWEEN 1 AND 254
+    ), hosts AS (
+      SELECT "email", rtrim(substr("authority", 1, "hostLength"), '.') AS "host",
+        substr("authority", "hostLength" + 1) AS "port"
+      FROM parts
+    ), users AS (
+      SELECT "email", COUNT(DISTINCT "host") AS "uniqueHosts"
+      FROM hosts
+      WHERE length("host") BETWEEN 1 AND 253
+        AND ("host" NOT GLOB '*[^a-z0-9_.-]*' OR
+             ("host" LIKE '[%:%]' AND substr("host", 2, length("host") - 2) NOT GLOB '*[^0-9a-f:.]*'))
+        AND ("port" = '' OR ("port" LIKE ':_%' AND substr("port", 2) NOT GLOB '*[^0-9]*'))
+      GROUP BY "email"
+    )
+    SELECT "email", "uniqueHosts" FROM users ${pageFilter}
+    ORDER BY "uniqueHosts" DESC, "email" LIMIT ${insightPageSize + 1}
+  `;
+  const users = rows.slice(0, insightPageSize).map(row => ({ email: row.email, uniqueHosts: Number(row.uniqueHosts) }));
+  const last = users.at(-1);
+  return {
+    from, to, users,
+    nextCursor: rows.length > insightPageSize && last ? encodeCursor([startMs, endMs, last.uniqueHosts, last.email]) : null,
+  };
+}
+
+export async function readGatewayInsights(prisma: PrismaService, accountId: string, cursor?: string): Promise<GatewayLogInsights> {
+  const checkpoints = await prisma.gatewayLogCheckpoint.findMany({
+    where: { accountId, category: { in: ['dns', 'http'] } },
+    select: { category: true, windowEnd: true },
+  });
+  const cutoff = gatewayLogRetentionCutoff();
+  const dnsPeriod = insightPeriod(checkpoints.find(checkpoint => checkpoint.category === 'dns')?.windowEnd, cutoff);
+  const httpPeriod = insightPeriod(checkpoints.find(checkpoint => checkpoint.category === 'http')?.windowEnd, cutoff);
+  const [dns, http] = await Promise.all([
+    dnsPeriod ? readDnsInsights(prisma, accountId, dnsPeriod) : null,
+    httpPeriod ? readHttpInsights(prisma, accountId, httpPeriod, cursor) : null,
+  ]);
+  return { dns, http };
+}

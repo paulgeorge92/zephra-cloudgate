@@ -1,6 +1,6 @@
-import { Controller, Get, Query } from '@nestjs/common';
+import { Controller, Get, Header, Query } from '@nestjs/common';
 import { LogsService } from './logs.service';
-import type { GatewayLogImportStatus, RequestResponse } from '../shared/types';
+import type { GatewayLogEventPage, GatewayLogImportStatus, GatewayLogInsights, RequestResponse } from '../shared/types';
 
 @Controller('logs')
 export class LogsController {
@@ -9,6 +9,18 @@ export class LogsController {
   @Get('import-status')
   async getImportStatus(): Promise<RequestResponse<GatewayLogImportStatus[]>> {
     return { success: true, result: await this.logsService.getImportStatus() };
+  }
+
+  @Get('events')
+  @Header('Cache-Control', 'no-store')
+  async getEvents(@Query('category') category: string, @Query('cursor') cursor?: string): Promise<RequestResponse<GatewayLogEventPage>> {
+    return { success: true, result: await this.logsService.getEvents(category, cursor) };
+  }
+
+  @Get('insights')
+  @Header('Cache-Control', 'no-store')
+  async getInsights(@Query('cursor') cursor?: string): Promise<RequestResponse<GatewayLogInsights>> {
+    return { success: true, result: await this.logsService.getInsights(cursor) };
   }
 
   @Get('dns')

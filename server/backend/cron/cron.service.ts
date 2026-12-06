@@ -10,6 +10,7 @@ import { claimGatewayLogWindow, completeGatewayLogWindow, failGatewayLogWindow, 
 import { formatGatewayLogTime } from '../shared/gateway-log-time';
 import { gatewayLogTimeZone, type GatewayLogCategory } from '../shared/types';
 import { nextLogImportAt } from './log-import-schedule';
+import { pruneGatewayLogs } from '../logs/gateway-log-retention';
 
 const categoryLabels = { dns: 'DNS', network: 'Network', http: 'HTTP' };
 const maxTimerDelay = 2_147_483_647;
@@ -33,7 +34,7 @@ interface ImportRun {
 @Injectable()
 export class CronService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(CronService.name);
-  private timer?: NodeJS.Timeout;
+  private readonly timers = new Set<NodeJS.Timeout>();
   private stopped = false;
 
   constructor(
@@ -45,41 +46,51 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
 
   onModuleInit() {
     const definition = cronJobDefinitions.cloudflare24HrLogs;
-    this.scheduleNextImport(this.configService.get<string>(definition.envKey) || definition.defaultSchedule);
+    this.scheduleJob(
+      definition.envKey, this.configService.get<string>(definition.envKey) || definition.defaultSchedule,
+      date => this.runCloudflare24HrLogs(date),
+    );
+    this.scheduleJob('Gateway log retention', '0 0 * * *', async () => {
+      const removed = await pruneGatewayLogs(this.prisma);
+      this.logger.log(`Pruned ${removed} expired Gateway log events.`);
+    });
   }
 
   onModuleDestroy() {
     this.stopped = true;
-    clearTimeout(this.timer);
+    for (const timer of this.timers) clearTimeout(timer);
+    this.timers.clear();
   }
 
-  private scheduleNextImport(expression: string) {
+  private scheduleJob(label: string, expression: string, run: (date: Date) => Promise<void>) {
     if (this.stopped) return;
     const next = nextLogImportAt(expression);
     if (!next) {
-      this.logger.error(`${cronJobDefinitions.cloudflare24HrLogs.envKey} has no valid occurrence in ${gatewayLogTimeZone}.`);
+      this.logger.error(`${label} has no valid occurrence in ${gatewayLogTimeZone}.`);
       return;
     }
-    this.logger.log(`Scheduled Cloudflare logs import with ${expression} (${gatewayLogTimeZone}).`);
-    this.waitForImport(expression, next.getTime());
+    this.logger.log(`Scheduled ${label} with ${expression} (${gatewayLogTimeZone}).`);
+    this.waitForJob(label, expression, next.getTime(), run);
   }
 
-  private waitForImport(expression: string, dueAt: number) {
+  private waitForJob(label: string, expression: string, dueAt: number, run: (date: Date) => Promise<void>) {
     const wait = Math.min(maxTimerDelay, Math.max(0, dueAt - Date.now()));
-    this.timer = setTimeout(async () => {
+    const timer = setTimeout(async () => {
+      this.timers.delete(timer);
       if (this.stopped) return;
       if (Date.now() < dueAt) {
-        this.waitForImport(expression, dueAt);
+        this.waitForJob(label, expression, dueAt, run);
         return;
       }
       try {
-        await this.runCloudflare24HrLogs(new Date(dueAt));
+        await run(new Date(dueAt));
       } catch (error) {
-        this.logger.error('Cloudflare logs import failed.', error as Error);
+        this.logger.error(`${label} failed.`, error as Error);
       } finally {
-        this.scheduleNextImport(expression);
+        this.scheduleJob(label, expression, run);
       }
     }, wait);
+    this.timers.add(timer);
   }
 
   async runCloudflare24HrLogs(scheduledAt?: Date) {
@@ -114,6 +125,8 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
 
     const inserted = { dns: counts.dns.inserted, l4: counts.l4.inserted, http: counts.http.inserted };
     const duplicates = { dns: counts.dns.duplicates, l4: counts.l4.duplicates, http: counts.http.duplicates };
+    const expired = counts.dns.expired + counts.l4.expired + counts.http.expired;
+    if (expired) notes.push(`Skipped ${expired} events older than 365 days.`);
     const summary = `Saved ${inserted.dns} DNS, ${inserted.l4} Network, ${inserted.http} HTTP logs. Skipped ${duplicates.dns + duplicates.l4 + duplicates.http} duplicates.`;
     if (historyId) {
       try {
@@ -148,7 +161,7 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
     category: GatewayLogCategory,
     run: ImportRun,
     read: (from: number, to: number) => AsyncIterable<T[]>,
-    store: (prisma: PrismaService, page: T[]) => Promise<LogWriteCounts>,
+    store: (prisma: PrismaService, page: T[], accountId: string) => Promise<LogWriteCounts>,
     counts: LogWriteCounts,
   ) {
     const label = categoryLabels[category];
@@ -186,7 +199,7 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
   private async importWindow<T>(
     window: ClaimedGatewayLogWindow,
     read: (from: number, to: number) => AsyncIterable<T[]>,
-    store: (prisma: PrismaService, page: T[]) => Promise<LogWriteCounts>,
+    store: (prisma: PrismaService, page: T[], accountId: string) => Promise<LogWriteCounts>,
     counts: LogWriteCounts,
   ) {
     try {
@@ -194,9 +207,10 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
       const to = window.windowEnd.getTime() / 1000;
       for await (const page of read(from, to)) {
         await renewGatewayLogWindow(this.prisma, window);
-        const saved = await store(this.prisma, page);
+        const saved = await store(this.prisma, page, window.accountId);
         counts.inserted += saved.inserted;
         counts.duplicates += saved.duplicates;
+        counts.expired += saved.expired;
       }
     } catch (error) {
       if (error instanceof GatewayLogPageError || error instanceof GatewayLogStorageError) return error.message;
@@ -213,5 +227,5 @@ function describeWindow(window: ClaimedGatewayLogWindow) {
 }
 
 function emptyCounts(): LogWriteCounts {
-  return { inserted: 0, duplicates: 0 };
+  return { inserted: 0, duplicates: 0, expired: 0 };
 }

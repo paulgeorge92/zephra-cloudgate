@@ -145,16 +145,16 @@ Retain completed items and record validation or link to the relevant change befo
 - [x] **LOG-02** Import a fixed rolling 24-hour window of DNS, Network, and HTTP logs on a schedule. Read bounded pages, skip stored provider IDs, and record inserted counts, duplicates, and incomplete categories. Provision traffic, history, and notifications on fresh and existing SQLite databases. Verified with [pagination tests](../server/backend/cloudflare/gateway-log-pagination.spec.ts), [importer tests on SQLite](../server/backend/cron/cron.service.spec.ts), and [startup upgrade tests](../scripts/dev-watch.spec.js).
 - [x] **LOG-03** Schedule log imports in Indian Standard Time and display the last successful fetch in IST for DNS, Network, and HTTP on the Logs page. Store the per-account completion time and window end in SQLite. Verified with [scheduler tests](../server/backend/cron/log-import-schedule.spec.ts), [SQLite checkpoint tests](../server/backend/cron/cron.service.spec.ts), authenticated API coverage, and desktop and mobile Chromium.
 - [x] **LOG-04** Retry the exact failed account and category window on the next scheduled run. Record a skipped window on the second failure, preserve each category's last success, and catch up from its newest completed or skipped boundary in bounded windows. Verified with [SQLite retry, restart, and concurrency tests](../server/backend/cron/cron.service.spec.ts) and the production build.
-- [ ] **LOG-05** Keep traffic logs for one year and prune expired records. Confirm which sensitive fields the UI should expose.
-- [ ] **LOG-06** **Partial.** Replace the fixture Logs screen with operational DNS, network, and HTTP views using the existing proxy or persisted records as appropriate.
-- [ ] **LOG-07** Show top DNS names, blocked-query counts, and unique hosts accessed by users.
+- [x] **LOG-05** Retain Gateway traffic for 365 days from event time. Prune expired events in indexed batches at midnight IST, skip them during import, and limit new read APIs and the Logs page to approved fields. Verified with [retention and projection tests](../server/backend/cron/cron.service.spec.ts) and [SQLite upgrade tests](../scripts/dev-watch.spec.js).
+- [x] **LOG-06** Show configured-account DNS, Network, and HTTP events from SQLite in paginated tabs with IST timestamps. Verify ownership before showing legacy rows. Verified with [API authorization tests](../server/backend/auth/admin-account.spec.ts), [account and paging tests](../server/backend/cron/cron.service.spec.ts), and desktop and mobile Chromium.
+- [x] **LOG-07** Show top DNS names, blocked-query counts, and distinct HTTP hosts per user for allowed requests. Each category uses the 24 hours ending at its own last successful window. Verified with [SQLite insight tests](../server/backend/cron/cron.service.spec.ts) and desktop and mobile Chromium.
 - [ ] **LOG-08** Add allowed, blocked, and overridden status filters, user and date filters, and grouping by hostname or domain.
 - [ ] **LOG-09** **Partial.** Expose a job history and status view. SQLite tracks start, success, and failure. Show the timeline and include skipped windows.
 - [x] **NTF-01** Show unread notifications on the dashboard and mark them read when the notification table is available.
 - [ ] **NTF-02** **Partial.** Send job completion and failure emails. SMTP delivery and the Settings test action exist under APP-13. Connect job outcomes to email delivery and expose job-specific failure feedback.
 - [ ] **NTF-03** Add optional Telegram bot token and destination chat setup with a test action. Send notifications only when Telegram is configured.
 - [ ] **NTF-04** Send weekly DNS, network, and HTTP insights. Add service-down alerts as later work.
-- [ ] **NTF-05** **Needs decision.** Confirm the scope of traffic export, including allowed fields, date ranges, and data-size limits. The existing export button is a placeholder.
+- [ ] **NTF-05** **Needs decision.** Confirm the scope of traffic export, including allowed fields, date ranges, and data-size limits.
 
 ## Dashboard and experience
 

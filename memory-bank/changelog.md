@@ -45,6 +45,10 @@ This is the durable feature/change ledger requested for the memory bank. Dates r
 
 ### Added
 
+- Retain Gateway traffic for 365 days, exclude expired events from imports and reads, and prune expired events at midnight IST (`LOG-05`).
+- Browse configured-account DNS, Network, and HTTP activity from SQLite with cursor pagination, IST timestamps, and approved fields (`LOG-06`).
+- Show top DNS names, blocked DNS queries, and unique HTTP hosts per user in the latest checkpoint-based 24-hour periods (`LOG-07`).
+
 - Retry the exact failed Gateway log window on the next scheduled run, record skips, and catch up independently by category (`LOG-04`).
 - Schedule Gateway log imports in IST and display the persisted last successful fetch and window end by category (`LOG-03`).
 - Revoke a device's WARP access or delete its Cloudflare device record and associated registrations. Preview the affected enrollments and verify the outcome before reporting success (`DEV-03`).

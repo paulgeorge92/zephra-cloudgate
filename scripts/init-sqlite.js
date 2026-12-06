@@ -116,6 +116,20 @@ function initializeLegacyDatabase() {
   ]) {
     applyMigration(name, readMigration(name));
   }
+
+  const name = '20261206030000_index_gateway_log_activity';
+  const tables = ['CloudflareDNSLog', 'CloudflareNetworkLog', 'CloudflareHTTPLog'];
+  const columns = new Map(tables.map(table => [table, new Set(db.pragma(`table_info(${table})`).map(column => column.name))]));
+  const indexes = db.prepare("SELECT name FROM sqlite_master WHERE type = 'index'").all();
+  const indexNames = new Set(indexes.map(index => index.name));
+  if (tables.some(table => !columns.get(table).has('eventTimeMs') || !columns.get(table).has('sourceAccountId')
+    || !indexNames.has(`${table}_eventTimeMs_id_idx`) || !indexNames.has(`${table}_sourceAccountId_eventTimeMs_id_idx`))) {
+    const sql = readMigration(name).replace(
+      /^ALTER TABLE "(Cloudflare(?:DNS|Network|HTTP)Log)" ADD COLUMN "(sourceAccountId|eventTimeMs)" (?:TEXT|BIGINT);$/gm,
+      (statement, table, column) => columns.get(table).has(column) ? '' : statement,
+    );
+    applyMigration(name, sql);
+  }
 }
 
 try {

@@ -101,7 +101,7 @@ The Nest composition root imports global configuration and Prisma plus these act
 | `lists` | None | Gateway list CRUD |
 | `domains` / `dns` | None | Zone reads and DNS mutation |
 | `firewall` | None | Gateway rule CRUD and UI metadata |
-| `logs` | None | Live Gateway analytics proxy |
+| `logs` | Imported traffic tables and `GatewayLogCheckpoint` | Live Gateway analytics proxy and account-scoped activity, insights, and import status from SQLite |
 | `cron` | Log tables/history/notifications | Scheduled 24-hour traffic-log import |
 | `r2` | None | R2 bucket/object/domain proxy |
 | `notifications` | `Notification` | Unread list, create, mark read |
@@ -138,10 +138,8 @@ An additional `server/backend/import/` feature contains manual range/data-import
 
 ## 10. Current architectural gaps
 
-- `db:init` initializes `LocalAdmin`, `User`, `Application`, and `Configuration`. Traffic logs and import history require the full migration chain, and `Notification` still needs its own migration.
 - No formal Prisma relations exist. IDs connecting applications to Cloudflare resources and notification users are plain strings.
 - `Configuration.name` is not unique at the database level; services deduplicate rows in application code.
-- The logs page displays hard-coded example events and does not consume the live or persisted log data.
 - R2 is implemented as Cloudflare v4 HTTP paths through the same adapter; verify endpoint support and binary-body handling before production reliance.
 - Test coverage is effectively one scaffold controller test and no configured `test` script.
 - `server/backend/main.ts` and `src/app/api/config` are legacy entry points outside the normal typed API path.

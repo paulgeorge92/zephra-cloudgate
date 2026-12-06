@@ -3,15 +3,18 @@ import { Prisma } from '@prisma/client';
 import type { CloudflareDNSLog, CloudflareHTTPLog, CloudflareNetworkLog } from '../cloudflare/cloudflare.types';
 import type { PrismaService } from '../prisma.service';
 import type { GatewayLogCategory } from '../shared/types';
+import { gatewayLogRetentionCutoff, gatewayLogTableNames } from '../logs/gateway-log-retention';
 
 export interface LogWriteCounts {
   inserted: number;
   duplicates: number;
+  expired: number;
 }
 
 export class GatewayLogStorageError extends Error {}
 
-type LogRow = Record<string, string | number | boolean | Date | null | undefined>;
+type LogRow = Record<string, string | number | bigint | boolean | Date | null | undefined>;
+type DatedLogRow = LogRow & { datetime: Date };
 const maxSqlParameters = 900;
 
 export async function saveGatewayLogCheckpoint(
@@ -32,20 +35,28 @@ export async function saveGatewayLogCheckpoint(
   }
 }
 
-export function saveDnsPage(prisma: PrismaService, logs: CloudflareDNSLog[]) {
-  return insertLogs(prisma, 'CloudflareDNSLog', 'query_id', logs.map(dnsRow));
+export function saveDnsPage(prisma: PrismaService, logs: CloudflareDNSLog[], accountId: string) {
+  return insertLogs(prisma, gatewayLogTableNames.dns, 'query_id', logs.map(dnsRow), accountId);
 }
 
-export function saveNetworkPage(prisma: PrismaService, logs: CloudflareNetworkLog[]) {
-  return insertLogs(prisma, 'CloudflareNetworkLog', 'session_id', logs.map(networkRow));
+export function saveNetworkPage(prisma: PrismaService, logs: CloudflareNetworkLog[], accountId: string) {
+  return insertLogs(prisma, gatewayLogTableNames.network, 'session_id', logs.map(networkRow), accountId);
 }
 
-export function saveHttpPage(prisma: PrismaService, logs: CloudflareHTTPLog[]) {
-  return insertLogs(prisma, 'CloudflareHTTPLog', 'request_id', logs.map(httpRow));
+export function saveHttpPage(prisma: PrismaService, logs: CloudflareHTTPLog[], accountId: string) {
+  return insertLogs(prisma, gatewayLogTableNames.http, 'request_id', logs.map(httpRow), accountId);
 }
 
-async function insertLogs(prisma: PrismaService, table: string, eventKey: string, rows: LogRow[]): Promise<LogWriteCounts> {
-  if (!rows.length) return { inserted: 0, duplicates: 0 };
+async function insertLogs(
+  prisma: PrismaService, table: string, eventKey: string, sourceRows: DatedLogRow[], accountId: string,
+): Promise<LogWriteCounts> {
+  const cutoff = gatewayLogRetentionCutoff();
+  const sourceAccountId = accountId.toLowerCase();
+  const rows: LogRow[] = sourceRows.map(row => ({
+    ...row, sourceAccountId, eventTimeMs: BigInt(row.datetime.getTime()),
+  })).filter(row => row.eventTimeMs >= cutoff);
+  const expired = sourceRows.length - rows.length;
+  if (!rows.length) return { inserted: 0, duplicates: 0, expired };
   // Column names come from the fixed mappings below. Provider values are always bound parameters.
   const fields = ['id', ...Object.keys(rows[0])];
   const columns = Prisma.join(fields.map(identifier));
@@ -75,7 +86,7 @@ async function insertLogs(prisma: PrismaService, table: string, eventKey: string
     if (error instanceof GatewayLogStorageError) throw error;
     throw new GatewayLogStorageError('SQLite could not save this log page.');
   }
-  return { inserted, duplicates: rows.length - inserted };
+  return { inserted, duplicates: rows.length - inserted, expired };
 }
 
 function identifier(name: string) {
@@ -86,7 +97,8 @@ function identifier(name: string) {
 function sqliteValue(value: LogRow[string], field: string) {
   if (value instanceof Date) return value.toISOString();
   if (typeof value === 'boolean') return Number(value);
-  if (value == null || typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value))) return value ?? null;
+  if (value == null || typeof value === 'string' || typeof value === 'bigint' ||
+      (typeof value === 'number' && Number.isFinite(value))) return value ?? null;
   throw new GatewayLogStorageError(`A log entry has an invalid ${field} value.`);
 }
 

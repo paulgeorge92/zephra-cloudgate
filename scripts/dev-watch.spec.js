@@ -62,6 +62,21 @@ test('the development runtime prevents Node watch messages from reaching Next.js
   assert.doesNotMatch(result.stderr, /Unexpected response from worker/);
 });
 
+function seedTraffic(db, table, datetime, accountId) {
+  const columns = db.pragma(`table_info(${table})`);
+  const values = columns.map(({ name, type }) => {
+    if (name === 'datetime') return datetime;
+    if (name === 'account_id' || name === 'tenant_configuration_account_id') return accountId;
+    if (name === 'id') return table;
+    if (type === 'DATETIME') return '2026-12-06T09:00:00.000Z';
+    if (type === 'BOOLEAN' || type === 'INTEGER' || type === 'REAL') return 0;
+    if (type.startsWith('JSON')) return '[]';
+    return 'fixture';
+  });
+  db.prepare(`INSERT INTO "${table}" (${columns.map(({ name }) => `"${name}"`).join(', ')})
+    VALUES (${columns.map(() => '?').join(', ')})`).run(...values);
+}
+
 function prismaDatabaseFixture(t) {
   const root = path.join(__dirname, '..');
   const fixture = mkdtempSync(path.join(tmpdir(), 'cloudgate-prisma-upgrade-'));
@@ -105,6 +120,9 @@ function prismaDatabaseFixture(t) {
       INSERT INTO "Configuration" (id, name, value) VALUES ('config-1', 'configured', 'test-value');
       INSERT INTO "LogImportHistory" (id, job_name, started_at, status) VALUES ('job-1', 'Cloudflare logs', CURRENT_TIMESTAMP, 'SUCCESS');
     `);
+    seedTraffic(db, 'CloudflareDNSLog', '2026-12-06T09:00:00.123+00:00', 'a'.repeat(32));
+    seedTraffic(db, 'CloudflareNetworkLog', 1_780_000_000, 'A'.repeat(32));
+    seedTraffic(db, 'CloudflareHTTPLog', 1_780_000_000_123, 'unverified');
   });
   const run = () => spawnSync(process.execPath, [initializer], { cwd: fixture, env, encoding: 'utf8', timeout: 10000 });
   return { inspect, run, pending, upgrade, initializer, env, cwd: fixture };
@@ -141,6 +159,15 @@ test('dev SQLite initialization preserves existing records and records the upgra
     assert.equal(db.prepare('SELECT count(*) AS count FROM "Notification"').get().count, 0);
     assert.equal(db.prepare('SELECT count(*) AS count FROM "GatewayLogCheckpoint"').get().count, 0);
     assert.equal(db.prepare('SELECT count(*) AS count FROM "GatewayLogImportWindow"').get().count, 0);
+    assert.deepEqual(db.prepare('SELECT datetime, sourceAccountId, eventTimeMs FROM "CloudflareDNSLog"').get(), {
+      datetime: '2026-12-06T09:00:00.123+00:00', sourceAccountId: null, eventTimeMs: Date.parse('2026-12-06T09:00:00.123Z'),
+    });
+    assert.deepEqual(db.prepare('SELECT datetime, sourceAccountId, eventTimeMs FROM "CloudflareNetworkLog"').get(), {
+      datetime: 1_780_000_000, sourceAccountId: 'a'.repeat(32), eventTimeMs: 1_780_000_000_000,
+    });
+    assert.deepEqual(db.prepare('SELECT datetime, sourceAccountId, eventTimeMs FROM "CloudflareHTTPLog"').get(), {
+      datetime: 1_780_000_000_123, sourceAccountId: null, eventTimeMs: 1_780_000_000_123,
+    });
   });
 });
 
@@ -171,7 +198,12 @@ test('SQLite startup provisions traffic tables on fresh and legacy databases wit
       INSERT INTO "LogImportHistory" (id, job_name, started_at, status) VALUES ('existing-run', 'Cloudflare logs', CURRENT_TIMESTAMP, 'SUCCESS');
       INSERT INTO "Notification" (id, title, message) VALUES ('existing-notification', 'Saved notification', 'Test');
       DROP TABLE "CloudflareHTTPLog";
+      DROP INDEX "CloudflareDNSLog_sourceAccountId_eventTimeMs_id_idx";
+      DROP INDEX "CloudflareDNSLog_eventTimeMs_id_idx";
+      ALTER TABLE "CloudflareDNSLog" DROP COLUMN "sourceAccountId";
+      ALTER TABLE "CloudflareDNSLog" DROP COLUMN "eventTimeMs";
     `);
+    seedTraffic(db, 'CloudflareDNSLog', '2026-12-06T09:00:00.123Z', 'b'.repeat(32));
   });
   copyFileSync(fresh, legacy);
   run(legacy);
@@ -182,6 +214,10 @@ test('SQLite startup provisions traffic tables on fresh and legacy databases wit
     assert.equal(db.prepare('SELECT title FROM "Notification" WHERE id = ?').get('existing-notification').title, 'Saved notification');
     assert.equal(db.prepare('SELECT count(*) AS count FROM "CloudflareHTTPLog"').get().count, 0);
     assert.ok(db.pragma('index_list(CloudflareHTTPLog)').some(index => index.name === 'CloudflareHTTPLog_request_id_key' && index.unique));
+    assert.ok(db.pragma('index_list(CloudflareDNSLog)').some(index => index.name === 'CloudflareDNSLog_sourceAccountId_eventTimeMs_id_idx'));
+    assert.deepEqual(db.prepare('SELECT datetime, eventTimeMs, sourceAccountId FROM "CloudflareDNSLog"').get(), {
+      datetime: '2026-12-06T09:00:00.123Z', eventTimeMs: Date.parse('2026-12-06T09:00:00.123Z'), sourceAccountId: null,
+    });
   });
 });
 

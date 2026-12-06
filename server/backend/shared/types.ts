@@ -15,6 +15,40 @@ export interface GatewayLogImportStatus {
   windowEnd: string | null;
 }
 
+interface GatewayLogEventBase {
+  id: string;
+  observedAt: string;
+  email: string | null;
+  decision: string | null;
+}
+
+export type GatewayLogEvent = GatewayLogEventBase & (
+  | { category: 'dns'; name: string | null; queryType: string | null; protocol: string | null }
+  | { category: 'network'; hostname: string | null; protocol: string | null; destinationIp: string | null; destinationPort: number }
+  | { category: 'http'; hostname: string | null; method: string | null; status: number | null }
+);
+
+export interface GatewayLogEventPage {
+  events: GatewayLogEvent[];
+  nextCursor: string | null;
+}
+
+interface GatewayLogInsightPeriod {
+  from: string;
+  to: string;
+}
+
+export interface GatewayLogInsights {
+  dns: (GatewayLogInsightPeriod & {
+    blockedQueries: number;
+    topNames: { name: string; queries: number }[];
+  }) | null;
+  http: (GatewayLogInsightPeriod & {
+    users: { email: string; uniqueHosts: number }[];
+    nextCursor: string | null;
+  }) | null;
+}
+
 export enum ApplicationExposureTypeEnum {
   LOCAL = 'LOCAL',
   PUBLIC = 'PUBLIC',

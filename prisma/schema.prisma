@@ -85,6 +85,8 @@ model Configuration {
 
 model CloudflareDNSLog {
   id                          String   @id @default(uuid())
+  sourceAccountId             String?
+  eventTimeMs                 BigInt?
   query                       String
   query_type                  String
   policy_uuid                 String
@@ -136,10 +138,15 @@ model CloudflareDNSLog {
   query_application_ids       Json?
   matched_tunnel_type         Int
   response_time_ms            Int
+
+  @@index([sourceAccountId, eventTimeMs, id])
+  @@index([eventTimeMs, id])
 }
 
 model CloudflareNetworkLog {
   id                 String   @id @default(uuid())
+  sourceAccountId    String?
+  eventTimeMs        BigInt?
   session_id         String   @unique
   datetime           DateTime
   account_id         String
@@ -173,10 +180,15 @@ model CloudflareNetworkLog {
   category_ids       Json
   redirect_target_uri String
   registration_id    String
+
+  @@index([sourceAccountId, eventTimeMs, id])
+  @@index([eventTimeMs, id])
 }
 
 model CloudflareHTTPLog {
   id                                 String   @id @default(uuid())
+  sourceAccountId                    String?
+  eventTimeMs                        BigInt?
   session_id                         String
   datetime                           DateTime
   request_id                         String   @unique
@@ -248,6 +260,9 @@ model CloudflareHTTPLog {
   download_matched_dlp_data_tags     Json
   upload_matched_dlp_sensitivity_levels Json
   download_matched_dlp_sensitivity_levels Json
+
+  @@index([sourceAccountId, eventTimeMs, id])
+  @@index([eventTimeMs, id])
 }
 
 model LogImportHistory {

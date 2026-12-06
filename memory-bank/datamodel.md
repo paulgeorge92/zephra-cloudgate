@@ -82,6 +82,8 @@ Persists L4/network sessions. `session_id` is unique. It includes account/user/d
 
 Persists HTTP Gateway activity. `request_id` is unique; `session_id` is not. It includes identity/rule/action data, host/method/version/status/URL, source/destination, uploads/downloads and DLP matches, file/block metadata, headers, AV/quarantine state, geography, Access app, application/category IDs, certificate/isolation/forensic fields, redirect/registration, generative-AI fields, app control/status, and DLP data classes/tags/sensitivity levels.
 
+Each traffic table has nullable `sourceAccountId` and `eventTimeMs` columns. Imports fill them from the account-bound reader and the provider event timestamp. Legacy Network and HTTP events use a valid recorded account ID. Legacy DNS ownership stays unset. A normalized integer timestamp allows reliable comparison across legacy SQLite date formats. The indexes on `(sourceAccountId, eventTimeMs, id)` and `(eventTimeMs, id)` support scoped reads and bounded pruning.
+
 ### `LogImportHistory`
 
 | Field | Meaning |
@@ -161,6 +163,8 @@ WARP application records store the configured origin and tunnel and can optional
 
 The scheduled importer creates a history record and works from each category's latest completed or skipped boundary to the scheduled cutoff. It reads windows of up to 24 hours, with up to seven per category per run. Each page is transactional. Inserts skip conflicts on `query_id`, `session_id`, or `request_id`. A failed first attempt is retried on a later scheduled run for the same UTC range. A second failure marks the window skipped and leaves the previous successful checkpoint in place. Earlier saved pages remain available.
 
+Traffic retention uses event time. The importer and scoped read APIs exclude events older than 365 days. A midnight IST job deletes expired rows in batches of 1,000. Rows with an unparseable legacy timestamp stay outside time-based reads and deletion. New activity endpoints project category-specific fields. Insights aggregate the 24 hours ending at each category's last successful checkpoint.
+
 ## 6. Schema/migration/initializer state
 
 Committed migrations currently contain:
@@ -171,6 +175,8 @@ Committed migrations currently contain:
 4. `20261130000000_separate_application_access_identity` adds the optional `accessAppId` and backfills legacy records from their existing IDs.
 
 `20261206000000_provision_notifications` creates the `Notification` table. `20261206010000_track_gateway_log_checkpoints` adds per-account category checkpoints. `20261206020000_track_gateway_log_windows` adds import window history and retry state. The standalone initializer applies these additive migrations on fresh and legacy databases. Prisma-managed databases apply pending committed migrations transactionally through the initializer.
+
+`20261206030000_index_gateway_log_activity` adds the activity columns and indexes and backfills available timestamps and account IDs without deleting rows during initialization.
 
 Validate each schema change against a disposable empty SQLite file and an existing database. Check both the startup initializer and the Prisma migration schema.
 

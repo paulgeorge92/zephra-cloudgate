@@ -6,6 +6,10 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Added
 
+- Retain imported Gateway traffic for 365 days from event time and prune expired records daily.
+- Browse imported DNS, Network, and HTTP activity for the configured account in paginated tabs with IST timestamps and approved fields.
+- View top DNS names, blocked DNS query counts, and distinct HTTP hosts per user for allowed requests.
+
 - Retry failed Gateway log windows on the next scheduled run, report skipped windows after a second failure, and resume collection by category after downtime.
 - Schedule Gateway log imports in Indian Standard Time and show the last successful fetch separately for DNS, Network, and HTTP.
 - Revoke WARP access for a physical device or delete the device and its registrations from Device Details. Review the affected enrollments before confirming.

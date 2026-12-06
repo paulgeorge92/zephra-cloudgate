@@ -7,12 +7,13 @@ import { test, type TestContext } from 'node:test';
 import { ConfigService } from '@nestjs/config';
 import axios from 'axios';
 import { CloudflareService } from '../cloudflare/cloudflare.service';
-import type { CloudflareDNSLog, CloudflareHTTPLog } from '../cloudflare/cloudflare.types';
+import type { CloudflareDNSLog, CloudflareHTTPLog, CloudflareNetworkLog } from '../cloudflare/cloudflare.types';
 import { LogsService } from '../logs/logs.service';
+import { gatewayLogRetentionCutoff, pruneGatewayLogs } from '../logs/gateway-log-retention';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma.service';
 import { CronService } from './cron.service';
-import { saveDnsPage, saveGatewayLogCheckpoint, saveHttpPage } from './gateway-log-storage';
+import { saveDnsPage, saveGatewayLogCheckpoint, saveHttpPage, saveNetworkPage } from './gateway-log-storage';
 import { claimGatewayLogWindow, completeGatewayLogWindow, renewGatewayLogWindow } from './gateway-log-windows';
 
 const epoch = 1_780_000_000;
@@ -65,7 +66,7 @@ async function fixture(t: TestContext) {
 async function exampleLog(prisma: PrismaService, category: LogCategory, sourceId: string) {
   // Supply realistic empty values for required provider fields outside the assertions.
   const columns = await prisma.$queryRawUnsafe<{ name: string; type: string }[]>(`PRAGMA table_info("${tables[category]}")`);
-  const fields = columns.filter(({ name }) => name !== 'id').map(({ name, type }) => {
+  const fields = columns.filter(({ name }) => !['id', 'sourceAccountId', 'eventTimeMs'].includes(name)).map(({ name, type }) => {
     const value = type === 'DATETIME' ? epoch : type.startsWith('JSON') ? [] : type === 'BOOLEAN' ? false :
       type === 'INTEGER' ? 0 : '';
     return [name, value];
@@ -360,9 +361,164 @@ test('a database failure rolls back every SQL batch of its log page and concurre
   await prisma.$executeRaw`CREATE TRIGGER abort_log BEFORE INSERT ON CloudflareHTTPLog
     WHEN NEW.request_id = 'request-19' BEGIN SELECT RAISE(ABORT, 'blocked row'); END`;
   const page = Array.from({ length: 20 }, (_, index) => ({ ...http, request_id: `request-${index}` })) as unknown as CloudflareHTTPLog[];
-  await assert.rejects(saveHttpPage(prisma, page), /SQLite could not save this log page/);
+  await assert.rejects(saveHttpPage(prisma, page, accountId), /SQLite could not save this log page/);
   assert.equal(await prisma.cloudflareHTTPLog.count(), 0);
-  const writes = await Promise.all([saveDnsPage(prisma, [dns]), saveDnsPage(prisma, [dns])]);
+  const writes = await Promise.all([saveDnsPage(prisma, [dns], accountId), saveDnsPage(prisma, [dns], accountId)]);
   assert.equal(writes.reduce((sum, write) => sum + write.inserted, 0), 1);
   assert.equal(writes.reduce((sum, write) => sum + write.duplicates, 0), 1);
+});
+
+test('retention runs at midnight IST even when the import schedule is invalid', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: new Date('2026-12-06T18:29:59.990Z') });
+  const config = new ConfigService();
+  t.mock.method(config, 'get', () => 'invalid');
+  const prisma = { $executeRaw: async () => 0 };
+  const remove = t.mock.method(prisma, '$executeRaw');
+  const cron = new CronService(config, {} as CloudflareService, prisma as unknown as PrismaService, {} as NotificationsService);
+  t.after(() => cron.onModuleDestroy());
+  cron.onModuleInit();
+  t.mock.timers.tick(9);
+  assert.equal(remove.mock.callCount(), 0);
+  t.mock.timers.tick(1);
+  for (let i = 0; i < 6; i += 1) await Promise.resolve();
+  assert.equal(remove.mock.callCount(), 3);
+});
+
+test('retention keeps the exact 365-day boundary, rejects expired imports, and prunes all three tables in batches', async t => {
+  const { prisma } = await fixture(t);
+  t.mock.timers.enable({ apis: ['Date'], now: firstCutoff });
+  const cutoffMs = gatewayLogRetentionCutoff();
+  const boundary = Number(cutoffMs) / 1000;
+  const dns = { ...await exampleLog(prisma, 'dns', 'boundary-dns'), datetime: boundary } as unknown as CloudflareDNSLog;
+  const http = { ...await exampleLog(prisma, 'http', 'boundary-http'), datetime: boundary } as unknown as CloudflareHTTPLog;
+  const network = { ...await exampleLog(prisma, 'l4', 'boundary-network'), datetime: boundary } as unknown as CloudflareNetworkLog;
+  assert.deepEqual(await saveDnsPage(prisma, [
+    { ...dns, query_id: 'expired-before-save', datetime: boundary - 1 }, dns,
+  ], accountId), { inserted: 1, duplicates: 0, expired: 1 });
+  await saveHttpPage(prisma, [http, { ...http, request_id: 'expired-http' }], accountId);
+  await saveNetworkPage(prisma, [network, { ...network, session_id: 'expired-network' }], accountId);
+  await saveDnsPage(prisma, Array.from({ length: 1001 }, (_, index) => ({ ...dns, query_id: `expired-dns-${index}` })), accountId);
+  await saveDnsPage(prisma, [{ ...dns, query_id: 'legacy-unknown-date' }], accountId);
+  const past = cutoffMs - 1n;
+  await prisma.cloudflareDNSLog.updateMany({ where: { query_id: { startsWith: 'expired-dns-' } }, data: { eventTimeMs: past, sourceAccountId: null } });
+  await prisma.cloudflareDNSLog.update({ where: { query_id: 'legacy-unknown-date' }, data: { eventTimeMs: null, sourceAccountId: null } });
+  await prisma.cloudflareHTTPLog.update({ where: { request_id: 'expired-http' }, data: { eventTimeMs: past } });
+  await prisma.cloudflareNetworkLog.update({ where: { session_id: 'expired-network' }, data: { eventTimeMs: past } });
+
+  const logs = new LogsService(new CloudflareService(prisma), prisma);
+  assert.equal((await logs.getEvents('dns')).events.length, 1);
+  assert.equal(await pruneGatewayLogs(prisma), 1003);
+  assert.equal(await pruneGatewayLogs(prisma), 0);
+  assert.deepEqual((await prisma.cloudflareDNSLog.findMany({ orderBy: { query_id: 'asc' } })).map(row => row.query_id), [
+    'boundary-dns', 'legacy-unknown-date',
+  ]);
+  assert.equal((await prisma.cloudflareHTTPLog.findFirst())?.request_id, 'boundary-http');
+  assert.equal((await prisma.cloudflareNetworkLog.findFirst())?.session_id, 'boundary-network');
+  assert.equal((await prisma.cloudflareNetworkLog.findFirst())?.eventTimeMs, cutoffMs);
+});
+
+test('activity reads distinct pages across tied timestamps and returns only approved fields for the configured account', async t => {
+  const { prisma } = await fixture(t);
+  t.mock.timers.enable({ apis: ['Date'], now: firstCutoff });
+  const time = firstEnd - 1;
+  const dns = {
+    ...await exampleLog(prisma, 'dns', 'dns'), datetime: time, query: 'example.test',
+    query_type: 'AAAA', protocol: 'DOH', blocked: true, email: 'test@example.test', source_ip: 'secret-source',
+  } as unknown as CloudflareDNSLog;
+  const http = {
+    ...await exampleLog(prisma, 'http', 'http'), datetime: time, http_host: 'example.test:444',
+    http_method_name: 'GET', http_status_code: 200, action_name: 'allow',
+    source_ip: 'secret-source', url: 'https://example.test/private', added_headers: ['secret-header'],
+    uploaded_file_names: ['secret-file'], dlp_match_context: 'secret-dlp', gen_ai_prompt_request: 'secret-prompt',
+  } as unknown as CloudflareHTTPLog;
+  const network = {
+    ...await exampleLog(prisma, 'l4', 'network'), datetime: time, sni: 'network.example.test',
+    destination_ip: '192.0.2.42', destination_port: 443, source_ip: 'secret-source', transport: 'tcp', action_name: 'block',
+  } as unknown as CloudflareNetworkLog;
+  await saveDnsPage(prisma, Array.from({ length: 53 }, (_, index) => ({ ...dns, query_id: `dns-${index}` })), accountId);
+  await saveDnsPage(prisma, [{ ...dns, query_id: 'other-dns', query: 'other-account.test' }], 'b'.repeat(32));
+  await saveDnsPage(prisma, [{ ...dns, query_id: 'legacy-dns', query: 'legacy.test' }], accountId);
+  await prisma.cloudflareDNSLog.update({ where: { query_id: 'legacy-dns' }, data: { sourceAccountId: null } });
+  await saveNetworkPage(prisma, [network], accountId);
+  await saveHttpPage(prisma, [http, { ...http, request_id: 'invalid-host', http_host: http.url as string }], accountId);
+
+  const logs = new LogsService(new CloudflareService(prisma), prisma);
+  const first = await logs.getEvents('dns');
+  assert.equal(first.events.length, 50);
+  assert.ok(first.nextCursor);
+  const second = await logs.getEvents('dns', first.nextCursor);
+  assert.equal(second.events.length, 3);
+  assert.equal(second.nextCursor, null);
+  const events = [...first.events, ...second.events];
+  assert.equal(new Set(events.map(event => event.id)).size, 53);
+  assert.ok(events.every(event => event.category === 'dns' && event.name === 'example.test' && event.decision === 'Blocked'));
+  assert.equal(events[0].observedAt, new Date(time * 1000).toISOString());
+  assert.doesNotMatch(JSON.stringify(events), /secret|legacy|other-account/);
+  const [networkEvent] = (await logs.getEvents('network')).events;
+  assert.deepEqual({ ...networkEvent, id: 'ignored' }, {
+    id: 'ignored', category: 'network', observedAt: events[0].observedAt, email: null, decision: 'block',
+    hostname: 'network.example.test', destinationIp: '192.0.2.42', destinationPort: 443, protocol: 'tcp',
+  });
+  const { events: httpEvents } = await logs.getEvents('http');
+  assert.deepEqual(httpEvents.map(event => event.category === 'http' && event.hostname).sort(), ['example.test:444', null]);
+  assert.doesNotMatch(JSON.stringify(httpEvents), /secret|private|source_ip|url|dlp/i);
+  await assert.rejects(logs.getEvents('audit'), /Choose DNS, Network, or HTTP/);
+  await assert.rejects(logs.getEvents('http', first.nextCursor), /Invalid Gateway event cursor/);
+  await assert.rejects(logs.getEvents('dns', 'invalid'), /Invalid log cursor/);
+  await prisma.configuration.updateMany({ where: { name: 'cf_account_id' }, data: { value: 'b'.repeat(32) } });
+  assert.equal((await logs.getEvents('dns')).events.length, 1);
+  assert.equal((await logs.getEvents('network')).events.length, 0);
+});
+
+test('insights use retained account-scoped checkpoint windows and count allowed distinct HTTP hosts by user', async t => {
+  const { prisma } = await fixture(t);
+  t.mock.timers.enable({ apis: ['Date'], now: firstCutoff });
+  const start = firstEnd - daySeconds;
+  const httpEnd = firstEnd - 3600;
+  const dns = { ...await exampleLog(prisma, 'dns', 'dns'), datetime: start, query: 'EXAMPLE.test.', blocked: true } as unknown as CloudflareDNSLog;
+  const http = {
+    ...await exampleLog(prisma, 'http', 'base-http'), datetime: httpEnd - 1,
+    email: ' Admin@Example.test ', http_host: 'Example.Test.:443', action_name: 'allow',
+  } as unknown as CloudflareHTTPLog;
+  const logs = new LogsService(new CloudflareService(prisma), prisma);
+  assert.deepEqual(await logs.getInsights(), { dns: null, http: null });
+  await saveGatewayLogCheckpoint(prisma, accountId, 'dns', firstCutoff, firstCutoff);
+  const httpWindowEnd = new Date(httpEnd * 1000);
+  await saveGatewayLogCheckpoint(prisma, accountId, 'http', httpWindowEnd, firstCutoff);
+  assert.equal((await logs.getInsights()).dns?.blockedQueries, 0);
+  await saveDnsPage(prisma, [
+    dns,
+    { ...dns, query_id: 'dns-2', query: 'example.test', blocked: false },
+    { ...dns, query_id: 'dns-3', query: 'another.test' },
+    { ...dns, query_id: 'dns-4', datetime: start - 1 },
+    { ...dns, query_id: 'dns-5', datetime: firstEnd },
+  ], accountId);
+  await saveDnsPage(prisma, [{ ...dns, query_id: 'other-account-dns' }], 'b'.repeat(32));
+  await saveHttpPage(prisma, [
+    http,
+    { ...http, request_id: 'same-host', http_host: 'example.test:8443' },
+    { ...http, request_id: 'different-host', http_host: 'another.test' },
+    { ...http, request_id: 'ipv6', http_host: '[2001:db8::5]:80' },
+    { ...http, request_id: 'ipv6-other-port', http_host: '[2001:db8::5]:443' },
+    { ...http, request_id: 'blocked-host', http_host: 'blocked.test', action_name: 'block' },
+    { ...http, request_id: 'malformed-host', http_host: 'https://private.test/secret' },
+    { ...http, request_id: 'empty-user', email: '', http_host: 'guest.test' },
+    { ...http, request_id: 'after-window', datetime: httpEnd, http_host: 'outside.test' },
+    ...Array.from({ length: 11 }, (_, index) => ({ ...http, request_id: `other-${index}`, email: `user-${index}@example.test` })),
+  ], accountId);
+  await saveHttpPage(prisma, [{ ...http, request_id: 'other-account-host', http_host: 'other-account.test' }], 'b'.repeat(32));
+
+  const overview = await logs.getInsights();
+  assert.deepEqual(overview.dns, {
+    from: new Date(start * 1000).toISOString(), to: firstCutoff.toISOString(), blockedQueries: 2,
+    topNames: [{ name: 'example.test', queries: 2 }, { name: 'another.test', queries: 1 }],
+  });
+  assert.equal(overview.http?.to, httpWindowEnd.toISOString());
+  assert.deepEqual(overview.http?.users[0], { email: 'admin@example.test', uniqueHosts: 3 });
+  assert.equal(overview.http?.users.length, 10);
+  assert.ok(overview.http?.nextCursor);
+  const next = await logs.getInsights(overview.http.nextCursor);
+  assert.equal(next.http?.users.length, 2);
+  assert.equal(next.http?.nextCursor, null);
+  assert.equal(new Set([...overview.http.users, ...next.http.users].map(user => user.email)).size, 12);
 });

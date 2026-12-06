@@ -63,7 +63,7 @@ Server branding is stored as a JSON `ServerProfile` and used by setup, login, an
 | `/lists/[id]` | Edit metadata/items and delete | Cloudflare |
 | `/buckets` | R2 bucket cards, create/delete | Cloudflare |
 | `/buckets/[bucket]` | Object browser, folders, upload, preview, download/delete, public URL | Cloudflare |
-| `/logs` | Audit-log table shell | Currently hard-coded sample data |
+| `/logs` | Traffic overview, last-success status, and paginated DNS, Network, and HTTP tabs. Timestamps and insight windows display in IST. | Configured-account Gateway events and checkpoints in SQLite |
 | `/settings` | Server profile/logo, admin account, Cloudflare, import, SMTP | SQLite and Cloudflare import |
 
 ## 5. Core user flows
