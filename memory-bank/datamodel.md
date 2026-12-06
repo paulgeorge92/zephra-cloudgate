@@ -163,7 +163,7 @@ WARP application records store the configured origin and tunnel and can optional
 
 The scheduled importer creates a history record and works from each category's latest completed or skipped boundary to the scheduled cutoff. It reads windows of up to 24 hours, with up to seven per category per run. Each page is transactional. Inserts skip conflicts on `query_id`, `session_id`, or `request_id`. A failed first attempt is retried on a later scheduled run for the same UTC range. A second failure marks the window skipped and leaves the previous successful checkpoint in place. Earlier saved pages remain available.
 
-Traffic retention uses event time. The importer and scoped read APIs exclude events older than 365 days. A midnight IST job deletes expired rows in batches of 1,000. Rows with an unparseable legacy timestamp stay outside time-based reads and deletion. New activity endpoints project category-specific fields. Insights aggregate the 24 hours ending at each category's last successful checkpoint.
+Traffic retention uses event time. The importer and scoped read APIs exclude events older than 365 days. A midnight IST job deletes expired rows in batches of 1,000. Rows with an unparseable legacy timestamp stay outside time-based reads and deletion. Date-filtered tables and analytics query the account and event time index. Analytics uses completed import windows to mark coverage. Table payloads project category-specific fields and strip HTTP query strings. The admin details endpoint reads a single retained account event when opened.
 
 ## 6. Schema/migration/initializer state
 

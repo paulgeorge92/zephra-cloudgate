@@ -219,6 +219,9 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
     const route = '/logs/import-status';
     assert.equal((await request('GET', route)).status, 401);
     assert.equal((await request('GET', '/logs/events?category=dns')).status, 401);
+    assert.equal((await request('GET', '/logs/events/example-id?category=http')).status, 401);
+    assert.equal((await request('GET', '/logs/analytics?view=overview')).status, 401);
+    assert.equal((await request('GET', '/logs/labels')).status, 401);
     assert.equal((await request('GET', '/logs/insights')).status, 401);
     assert.equal((await request('GET', '/logs/schedule')).status, 401);
     assert.equal((await request('PATCH', '/logs/schedule', { expression: '0 12 * * *' })).status, 401);
@@ -242,6 +245,10 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
     assert.equal(events.headers.get('cache-control'), 'no-store');
     assert.deepEqual(await events.json(), { success: true, result: { events: [], nextCursor: null } });
     assert.equal((await request('GET', '/logs/events?category=audit', undefined, token)).status, 400);
+    const missingDetail = await fetch(base + '/logs/events/example-id?category=http', { headers: { Authorization: 'Bearer ' + token } });
+    assert.equal(missingDetail.status, 404);
+    assert.equal(missingDetail.headers.get('cache-control'), 'no-store');
+    assert.equal((await request('GET', '/logs/analytics?view=overview&days=400', undefined, token)).status, 400);
     assert.deepEqual(requireResult(await request('GET', '/logs/insights', undefined, token)), {
       dns: {
         from: '2026-12-05T18:30:00.000Z', to: windowEnd.toISOString(), blockedQueries: 0, topNames: [],

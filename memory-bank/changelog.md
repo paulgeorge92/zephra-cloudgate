@@ -45,6 +45,8 @@ This is the durable feature/change ledger requested for the memory bank. Dates r
 
 ### Added
 
+- Redesign Logs with an IST Overview, category charts and tables, session-scoped additional columns, policy and device names, normalized actions, and on-demand event details (`LOG-12`).
+
 - Trigger an immediate Gateway log import from Logs and refresh the views when it finishes (`LOG-10`).
 - Save the Gateway import schedule in Settings, apply it immediately, and show the next run in IST (`LOG-11`).
 

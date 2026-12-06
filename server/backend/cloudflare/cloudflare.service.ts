@@ -995,6 +995,17 @@ export class CloudflareService {
     };
   }
 
+  async createGatewayLogLabelReader(accountId: string) {
+    const client = await this.getClient();
+    if (client.accountId.trim().toLowerCase() !== accountId) throw new Error('The configured log account changed.');
+    const scope = `/accounts/${encodeURIComponent(client.accountId)}`;
+    return {
+      rules: () => this.apiRequest<CloudflareGatewayRule[]>('GET', `${scope}/gateway/rules`, undefined, undefined, client),
+      devices: (cursor?: string) => this.apiRequest<CloudflareDevice[]>('GET', `${scope}/devices/physical-devices`, undefined,
+        { per_page: 100, cursor }, client),
+    };
+  }
+
   async getTrafficLogs(dnsQuery: string, l4Query: string, httpQuery: string): Promise<CloudflareResponse<{ dns: CloudflareDNSLog[]; l4: CloudflareNetworkLog[]; http: CloudflareHTTPLog[] }>> {
     try {
       const reader = this.logPageReader(await this.getClient());

@@ -6,6 +6,10 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Added
 
+- Browse Gateway traffic charts and ranked insights with a shared IST date range, and add table columns for the current browser tab session.
+- Open any Gateway event to view its stored details. HTTP URLs show scheme, host, and path in the table. The selected event's sidebar shows the full URL and query parameters.
+- Show matched policy names, device names, and normalized Allow and Block labels in Gateway activity.
+
 - Start a Gateway log import from Logs and see progress and the outcome. Activity and insights refresh when it finishes.
 - Set the Gateway import schedule in Settings with a daily time or cron expression and see the next run in IST.
 

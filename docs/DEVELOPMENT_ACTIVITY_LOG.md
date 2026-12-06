@@ -452,3 +452,11 @@ This is an append-only operational record for meaningful repository work. It com
 - Committed the previous Gateway Logs work as `9b1abab`. Added Fetch now, import progress and outcome toasts, and automatic refresh of the Logs screen on completion. Manual imports use existing checkpoints and defer pending retries to the scheduler.
 - Added Gateway Logs in Settings with a daily time, an optional cron expression, and the next occurrence in IST. Schedule updates persist in Configuration and replace the pending timer. The environment schedule remains the fallback.
 - Verified the production build, lint for changed files, 183 backend and launcher tests, and desktop and mobile Chromium with mocked Cloudflare data. Repository-wide lint reports six existing errors.
+
+## 2026-12-06 — Redesign Gateway log analytics and event details (LOG-12)
+
+- Committed Fetch now and schedule settings as `fca3d08` before starting this work. Added the requested DNS, Network, and HTTP table columns and a per-tab column picker stored in browser session storage.
+- Added a shared IST date selector, Gateway totals and block rate, an overview traffic trend, per-category action charts, and rankings calculated from retained SQLite events. Completed import windows distinguish verified zero counts from incomplete coverage.
+- Added account-scoped policy and device names and normalized Cloudflare decision labels in the charts and tables. The authenticated event sidebar reads a single selected event, displays raw actions and the full HTTP URL and query parameters, and keeps sensitive fields in a collapsed section.
+- The production build, lint for changed files, 185 backend and launcher tests, and desktop and mobile Chromium checks with mocked Cloudflare data passed. Repository-wide lint reports six existing errors.
+- Give the analytics, import status, and event table siblings distinct React keys while preserving their shared date and refresh inputs.

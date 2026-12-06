@@ -1,7 +1,10 @@
 import axios from 'axios';
 import type { AccessGrantEmailHistory } from '@shared/types';
 import type { CloudflareAccountContext } from '@shared/types';
-import type { GatewayLogCategory, GatewayLogEventPage, GatewayLogImportStatus, GatewayLogInsights, GatewayLogRun, GatewayLogSchedule } from '@shared/types';
+import type {
+  GatewayLogAnalytics, GatewayLogCategory, GatewayLogEventDetail, GatewayLogEventPage, GatewayLogImportStatus,
+  GatewayLogInsights, GatewayLogLabels, GatewayLogRangeDays, GatewayLogRun, GatewayLogSchedule, GatewayLogView,
+} from '@shared/types';
 import type { ConfirmReusableListChange, CreateReusableList, ReusableListChange, ReusableListChangePreview, ReusableListMetadata } from '@shared/types';
 import type { ApplicationDeletionPreview, ApplicationRecovery, ConfirmApplicationDeletion } from '@shared/types';
 import type { AccessPolicy, AccessPolicyDefinition, AccessSelectorOption, ApplicationPolicySettings } from '@shared/types';
@@ -104,8 +107,14 @@ export const getWeather = (lat?: number, lon?: number) => {
 
 export const getGatewayLogImportStatus = (signal?: AbortSignal) =>
   api.get<RequestResponse<GatewayLogImportStatus[]>>('/api/v1/logs/import-status', { signal });
-export const getGatewayLogEvents = (category: GatewayLogCategory, cursor: string | undefined, signal: AbortSignal) =>
-  api.get<RequestResponse<GatewayLogEventPage>>('/api/v1/logs/events', { params: { category, cursor }, signal });
+export const getGatewayLogEvents = (category: GatewayLogCategory, cursor: string | undefined, signal: AbortSignal, days: GatewayLogRangeDays, until: number) =>
+  api.get<RequestResponse<GatewayLogEventPage>>('/api/v1/logs/events', { params: { category, cursor, days, until }, signal });
+export const getGatewayLogEventDetail = (category: GatewayLogCategory, id: string, signal: AbortSignal) =>
+  api.get<RequestResponse<GatewayLogEventDetail>>(`/api/v1/logs/events/${encodeURIComponent(id)}`, { params: { category }, signal });
+export const getGatewayLogAnalytics = (view: GatewayLogView, days: GatewayLogRangeDays, until: number, signal: AbortSignal) =>
+  api.get<RequestResponse<GatewayLogAnalytics>>('/api/v1/logs/analytics', { params: { view, days, until }, signal });
+export const getGatewayLogLabels = (signal: AbortSignal) =>
+  api.get<RequestResponse<GatewayLogLabels>>('/api/v1/logs/labels', { signal });
 export const getGatewayLogInsights = (cursor: string | undefined, signal: AbortSignal) =>
   api.get<RequestResponse<GatewayLogInsights>>('/api/v1/logs/insights', { params: { cursor }, signal });
 export const getGatewayLogSchedule = (signal?: AbortSignal) =>

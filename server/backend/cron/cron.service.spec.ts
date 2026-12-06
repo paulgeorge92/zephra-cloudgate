@@ -480,12 +480,13 @@ test('activity reads distinct pages across tied timestamps and returns only appr
   const http = {
     ...await exampleLog(prisma, 'http', 'http'), datetime: time, http_host: 'example.test:444',
     http_method_name: 'GET', http_status_code: 200, action_name: 'allow',
-    source_ip: 'secret-source', url: 'https://example.test/private', added_headers: ['secret-header'],
+    source_ip: 'secret-source', url: 'https://name:password@example.test/private?token=secret-token&tag=1#secret-fragment', added_headers: ['secret-header'],
     uploaded_file_names: ['secret-file'], dlp_match_context: 'secret-dlp', gen_ai_prompt_request: 'secret-prompt',
   } as unknown as CloudflareHTTPLog;
   const network = {
     ...await exampleLog(prisma, 'l4', 'network'), datetime: time, sni: 'network.example.test',
     destination_ip: '192.0.2.42', destination_port: 443, source_ip: 'secret-source', transport: 'tcp', action_name: 'block',
+    detected_protocol: 'TLS', rule_id: 'network-policy', device_id: 'test-device',
   } as unknown as CloudflareNetworkLog;
   await saveDnsPage(prisma, Array.from({ length: 53 }, (_, index) => ({ ...dns, query_id: `dns-${index}` })), accountId);
   await saveDnsPage(prisma, [{ ...dns, query_id: 'other-dns', query: 'other-account.test' }], 'b'.repeat(32));
@@ -503,23 +504,119 @@ test('activity reads distinct pages across tied timestamps and returns only appr
   assert.equal(second.nextCursor, null);
   const events = [...first.events, ...second.events];
   assert.equal(new Set(events.map(event => event.id)).size, 53);
-  assert.ok(events.every(event => event.category === 'dns' && event.name === 'example.test' && event.decision === 'Blocked'));
+  assert.ok(events.every(event => event.category === 'dns' && event.name === 'example.test' && event.decision === 'Block'));
   assert.equal(events[0].observedAt, new Date(time * 1000).toISOString());
   assert.doesNotMatch(JSON.stringify(events), /secret|legacy|other-account/);
   const [networkEvent] = (await logs.getEvents('network')).events;
   assert.deepEqual({ ...networkEvent, id: 'ignored' }, {
-    id: 'ignored', category: 'network', observedAt: events[0].observedAt, email: null, decision: 'block',
-    hostname: 'network.example.test', destinationIp: '192.0.2.42', destinationPort: 443, protocol: 'tcp',
+    id: 'ignored', category: 'network', observedAt: events[0].observedAt, email: null, decision: 'Block',
+    policyId: 'network-policy', deviceId: 'test-device', country: null,
+    hostname: 'network.example.test', destinationIp: '192.0.2.42', destinationPort: 443, protocol: 'tcp', detectedProtocol: 'TLS',
   });
   const { events: httpEvents } = await logs.getEvents('http');
   assert.deepEqual(httpEvents.map(event => event.category === 'http' && event.hostname).sort(), ['example.test:444', null]);
-  assert.doesNotMatch(JSON.stringify(httpEvents), /secret|private|source_ip|url|dlp/i);
+  assert.ok(httpEvents.every(event => event.category === 'http' && event.url === 'https://example.test/private'));
+  assert.doesNotMatch(JSON.stringify(httpEvents), /secret|password|token|source_ip|dlp/i);
+  const detail = await logs.getEventDetail('http', httpEvents[0].id);
+  assert.equal(detail.fields.url, http.url);
+  assert.equal(detail.fields.source_ip, 'secret-source');
+  assert.equal(detail.fields.gen_ai_prompt_request, 'secret-prompt');
+  assert.equal(detail.fields.dlp_match_context, 'secret-dlp');
+  assert.equal((await logs.getEventDetail('network', networkEvent.id)).fields.detected_protocol, 'TLS');
+  assert.equal((await logs.getEventDetail('dns', events[0].id)).fields.query, 'example.test');
+  await assert.rejects(logs.getEventDetail('dns', httpEvents[0].id), /unavailable/);
   await assert.rejects(logs.getEvents('audit'), /Choose DNS, Network, or HTTP/);
   await assert.rejects(logs.getEvents('http', first.nextCursor), /Invalid Gateway event cursor/);
   await assert.rejects(logs.getEvents('dns', 'invalid'), /Invalid log cursor/);
   await prisma.configuration.updateMany({ where: { name: 'cf_account_id' }, data: { value: 'b'.repeat(32) } });
   assert.equal((await logs.getEvents('dns')).events.length, 1);
   assert.equal((await logs.getEvents('network')).events.length, 0);
+  await assert.rejects(logs.getEventDetail('http', httpEvents[0].id), /unavailable/);
+});
+
+test('date ranges scope the activity and analytics, normalize provider actions, and mark incomplete coverage', async t => {
+  const { prisma } = await fixture(t);
+  t.mock.timers.enable({ apis: ['Date'], now: firstCutoff });
+  const end = Date.parse('2026-12-06T04:30:00.000Z');
+  const start = end - dayMs;
+  const hour = 3_600_000;
+  const row = {
+    ...await exampleLog(prisma, 'dns', 'base'), email: 'Example@Example.test', policy_uuid: 'dns-policy',
+    query: 'Example.test.', src_country: 'IN', device_id: 'device-id',
+  } as unknown as CloudflareDNSLog;
+  const dns = (id: string, time: number, decision: string) => ({ ...row, query_id: id, datetime: time / 1000, decision });
+  await saveDnsPage(prisma, [
+    dns('allow-0', start, 'allowedOnNoPolicyMatch'),
+    dns('allow-1', start + 1000, 'allowedRule'),
+    dns('block-0', start + hour, 'blockedRule'),
+    dns('override-0', start + hour + 2000, 'overrideApplied'),
+    dns('safe-search-0', start + hour + 3000, 'overrideForSafeSearch'),
+    dns('after-end', end, 'blockedRule'),
+    dns('before-start', start - 1000, 'blockedRule'),
+  ], accountId);
+  await saveDnsPage(prisma, [dns('other-account', start + 3000, 'blockedRule')], 'b'.repeat(32));
+  await prisma.gatewayLogImportWindow.createMany({ data: [
+    { accountId, category: 'dns', status: 'SUCCESS', attempts: 1, runId: 'first', cycleAt: new Date(end),
+      windowStart: new Date(start), windowEnd: new Date(start + hour + hour / 2) },
+    { accountId, category: 'dns', status: 'SKIPPED', attempts: 2, runId: 'failed', cycleAt: new Date(end),
+      windowStart: new Date(start + hour + hour / 2), windowEnd: new Date(start + hour * 2) },
+    { accountId, category: 'dns', status: 'SUCCESS', attempts: 1, runId: 'empty', cycleAt: new Date(end),
+      windowStart: new Date(start + hour * 2), windowEnd: new Date(start + hour * 3) },
+    { accountId: 'b'.repeat(32), category: 'dns', status: 'SUCCESS', attempts: 1, runId: 'other', cycleAt: new Date(end),
+      windowStart: new Date(start + hour * 3), windowEnd: new Date(end) },
+  ] });
+
+  const logs = new LogsService(new CloudflareService(prisma), prisma);
+  const result = await logs.getAnalytics('dns', '1', String(end));
+  assert.equal(result.series[0].total, 5);
+  const buckets = result.series[0].buckets;
+  assert.equal(buckets.length, 24);
+  assert.equal(buckets[0].from, new Date(start).toISOString());
+  assert.deepEqual(buckets.slice(0, 4).map(bucket => [bucket.coverage, bucket.actions]), [
+    ['complete', { Allow: 2 }],
+    ['partial', { Block: 1, Override: 1, 'Safe Search': 1 }],
+    ['complete', {}],
+    ['unknown', {}],
+  ]);
+  assert.deepEqual(result.rankings.find(row => row.kind === 'blockedTarget')?.entries, [{ value: 'example.test', count: 1 }]);
+  assert.deepEqual(result.rankings.find(row => row.kind === 'blockedUser')?.entries, [{ value: 'example@example.test', count: 1 }]);
+  assert.deepEqual(result.rankings.find(row => row.kind === 'device')?.entries, [{ value: 'device-id', count: 5 }]);
+  assert.deepEqual((await logs.getEvents('dns', undefined, '1', String(end))).events.map(item => item.decision),
+    ['Safe Search', 'Override', 'Block', 'Allow', 'Allow']);
+  const overview = await logs.getAnalytics('overview', '1', String(end));
+  assert.deepEqual(overview.series.map(item => [item.category, item.total]), [['dns', 5], ['network', 0], ['http', 0]]);
+  await assert.rejects(logs.getAnalytics('dns', '400', String(end)), /Invalid Gateway log date range/);
+  await assert.rejects(logs.getEvents('dns', undefined, '1', 'NaN'), /Invalid Gateway log end time/);
+});
+
+test('policy and device labels follow paginated provider inventory and are cached per account', async t => {
+  const { prisma } = await fixture(t);
+  const cloudflare = new CloudflareService(prisma);
+  const original = axios.defaults.adapter;
+  t.after(() => { axios.defaults.adapter = original; });
+  let requested = 0;
+  axios.defaults.adapter = async config => {
+    requested += 1;
+    const url = config.url ?? '';
+    const scope = url.includes('/accounts/' + accountId + '/') ? accountId : 'b'.repeat(32);
+    const cursor = (config.params as { cursor?: string })?.cursor;
+    const isRule = url.endsWith('/gateway/rules');
+    return { config, status: 200, statusText: 'OK', headers: {}, data: {
+      success: true,
+      result: isRule ? [{ id: 'RULE-1', name: scope.slice(0, 1) + ' rule' }] : cursor ? [{ id: 'device-2', name: 'Device Two' }] :
+        [{ id: 'DEVICE-1', name: 'Device One' }],
+      result_info: isRule || cursor ? {} : { cursor: 'second-page' },
+    } };
+  };
+  const logs = new LogsService(cloudflare, prisma);
+  const labels = await logs.getLabels();
+  assert.deepEqual(labels.policies, [{ id: 'rule-1', name: 'a rule' }]);
+  assert.deepEqual(labels.devices, [{ id: 'device-1', name: 'Device One' }, { id: 'device-2', name: 'Device Two' }]);
+  assert.deepEqual(await logs.getLabels(), labels);
+  assert.equal(requested, 3);
+  await prisma.configuration.updateMany({ where: { name: 'cf_account_id' }, data: { value: 'b'.repeat(32) } });
+  assert.deepEqual((await logs.getLabels()).policies, [{ id: 'rule-1', name: 'b rule' }]);
+  assert.equal(requested, 6);
 });
 
 test('insights use retained account-scoped checkpoint windows and count allowed distinct HTTP hosts by user', async t => {

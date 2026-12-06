@@ -1,7 +1,10 @@
-import { Body, Controller, Get, Header, HttpCode, HttpStatus, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Header, HttpCode, HttpStatus, Param, Patch, Post, Query } from '@nestjs/common';
 import { CronService } from '../cron/cron.service';
 import { LogsService } from './logs.service';
-import type { GatewayLogEventPage, GatewayLogImportStatus, GatewayLogInsights, GatewayLogRun, GatewayLogSchedule, RequestResponse } from '../shared/types';
+import type {
+  GatewayLogAnalytics, GatewayLogEventDetail, GatewayLogEventPage, GatewayLogImportStatus, GatewayLogInsights,
+  GatewayLogLabels, GatewayLogRun, GatewayLogSchedule, RequestResponse,
+} from '../shared/types';
 
 @Controller('logs')
 export class LogsController {
@@ -35,8 +38,30 @@ export class LogsController {
 
   @Get('events')
   @Header('Cache-Control', 'no-store')
-  async getEvents(@Query('category') category: string, @Query('cursor') cursor?: string): Promise<RequestResponse<GatewayLogEventPage>> {
-    return { success: true, result: await this.logsService.getEvents(category, cursor) };
+  async getEvents(
+    @Query('category') category: string, @Query('cursor') cursor?: string, @Query('days') days?: string, @Query('until') until?: string,
+  ): Promise<RequestResponse<GatewayLogEventPage>> {
+    return { success: true, result: await this.logsService.getEvents(category, cursor, days, until) };
+  }
+
+  @Get('events/:id')
+  @Header('Cache-Control', 'no-store')
+  async getEventDetail(@Param('id') id: string, @Query('category') category: string): Promise<RequestResponse<GatewayLogEventDetail>> {
+    return { success: true, result: await this.logsService.getEventDetail(category, id) };
+  }
+
+  @Get('analytics')
+  @Header('Cache-Control', 'no-store')
+  async getAnalytics(
+    @Query('view') view: string, @Query('days') days?: string, @Query('until') until?: string,
+  ): Promise<RequestResponse<GatewayLogAnalytics>> {
+    return { success: true, result: await this.logsService.getAnalytics(view, days, until) };
+  }
+
+  @Get('labels')
+  @Header('Cache-Control', 'no-store')
+  async getLabels(): Promise<RequestResponse<GatewayLogLabels>> {
+    return { success: true, result: await this.logsService.getLabels() };
   }
 
   @Get('insights')

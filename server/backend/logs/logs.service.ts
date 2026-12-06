@@ -1,18 +1,50 @@
 import { BadRequestException, Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { CloudflareService } from '../cloudflare/cloudflare.service';
 import { PrismaService } from '../prisma.service';
-import { gatewayLogCategories, type GatewayLogCategory, type GatewayLogImportStatus } from '../shared/types';
-import { readGatewayEvents, readGatewayInsights } from './gateway-log-activity';
+import { gatewayLogCategories, type GatewayLogCategory, type GatewayLogImportStatus, type GatewayLogLabels } from '../shared/types';
+import { readGatewayEventDetail, readGatewayEvents, readGatewayInsights } from './gateway-log-activity';
+import { readGatewayAnalytics } from './gateway-log-analytics';
+import { readGatewayLogLabels } from './gateway-log-labels';
+import { gatewayLogRange } from './gateway-log-range';
 
 @Injectable()
 export class LogsService {
+  private labelCache?: { accountId: string; expiresAt: number; data: Promise<GatewayLogLabels> };
+
   constructor(private readonly cloudflareService: CloudflareService, private readonly prisma: PrismaService) {}
 
-  async getEvents(category: string, cursor?: string) {
+  private activityCategory(category: string) {
     if (!gatewayLogCategories.includes(category as GatewayLogCategory)) {
       throw new BadRequestException('Choose DNS, Network, or HTTP Gateway logs.');
     }
-    return readGatewayEvents(this.prisma, await this.activityAccountId(), category as GatewayLogCategory, cursor);
+    return category as GatewayLogCategory;
+  }
+
+  async getEvents(category: string, cursor?: string, days?: string, until?: string) {
+    const selected = this.activityCategory(category);
+    const range = days === undefined && until === undefined ? undefined : gatewayLogRange(days, until);
+    return readGatewayEvents(this.prisma, await this.activityAccountId(), selected, cursor, range);
+  }
+
+  async getEventDetail(category: string, id: string) {
+    const selected = this.activityCategory(category);
+    return readGatewayEventDetail(this.prisma, await this.activityAccountId(), selected, id);
+  }
+
+  async getAnalytics(view: string, days?: string, until?: string) {
+    const selected = view === 'overview' ? view : this.activityCategory(view);
+    const range = gatewayLogRange(days, until);
+    return readGatewayAnalytics(this.prisma, await this.activityAccountId(), selected, range);
+  }
+
+  async getLabels() {
+    const accountId = await this.activityAccountId();
+    if (this.labelCache?.accountId === accountId && this.labelCache.expiresAt > Date.now()) {
+      return this.labelCache.data;
+    }
+    const data = readGatewayLogLabels(this.cloudflareService, accountId).catch(() => ({ policies: [], devices: [] }));
+    this.labelCache = { accountId, data, expiresAt: Date.now() + 120_000 };
+    return data;
   }
 
   async getInsights(cursor?: string) {

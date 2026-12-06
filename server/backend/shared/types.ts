@@ -30,18 +30,65 @@ export type GatewayLogRun = {
   | { status: 'success' | 'failed'; message: string }
 );
 
+export const gatewayLogActions = ['Allow', 'Block', 'Override', 'Safe Search', 'Authenticate', 'Audit SSH', 'Do not inspect', 'Isolate', 'Other'] as const;
+export type GatewayLogAction = typeof gatewayLogActions[number];
+export const gatewayLogRangeDays = [1, 7, 30, 90, 365] as const;
+export type GatewayLogRangeDays = typeof gatewayLogRangeDays[number];
+export type GatewayLogView = 'overview' | GatewayLogCategory;
+
 interface GatewayLogEventBase {
   id: string;
   observedAt: string;
   email: string | null;
-  decision: string | null;
+  decision: GatewayLogAction;
+  policyId: string | null;
+  deviceId: string | null;
+  country: string | null;
 }
 
 export type GatewayLogEvent = GatewayLogEventBase & (
-  | { category: 'dns'; name: string | null; queryType: string | null; protocol: string | null }
-  | { category: 'network'; hostname: string | null; protocol: string | null; destinationIp: string | null; destinationPort: number }
-  | { category: 'http'; hostname: string | null; method: string | null; status: number | null }
+  | { category: 'dns'; name: string | null; queryType: string | null; protocol: string | null; responseCode: number }
+  | { category: 'network'; hostname: string | null; protocol: string | null; detectedProtocol: string | null; destinationIp: string | null; destinationPort: number }
+  | { category: 'http'; hostname: string | null; url: string | null; method: string | null; status: number | null; version: string | null }
 );
+
+export type GatewayLogDetailValue = string | number | boolean | null | GatewayLogDetailValue[] | { [key: string]: GatewayLogDetailValue };
+
+export interface GatewayLogEventDetail {
+  event: GatewayLogEvent;
+  fields: Record<string, GatewayLogDetailValue>;
+}
+
+export interface GatewayLogLabels {
+  policies: { id: string; name: string }[];
+  devices: { id: string; name: string }[];
+}
+
+export interface GatewayLogAnalyticsBucket {
+  from: string;
+  to: string;
+  coverage: 'complete' | 'partial' | 'unknown';
+  actions: Partial<Record<GatewayLogAction, number>>;
+}
+
+export interface GatewayLogCategoryAnalytics {
+  category: GatewayLogCategory;
+  total: number;
+  buckets: GatewayLogAnalyticsBucket[];
+}
+
+export interface GatewayLogRanking {
+  kind: 'target' | 'blockedTarget' | 'blockedUser' | 'device' | 'country' | 'policy' | 'uniqueHttpHosts';
+  category: GatewayLogCategory;
+  entries: { value: string; count: number }[];
+}
+
+export interface GatewayLogAnalytics {
+  from: string;
+  to: string;
+  series: GatewayLogCategoryAnalytics[];
+  rankings: GatewayLogRanking[];
+}
 
 export interface GatewayLogEventPage {
   events: GatewayLogEvent[];
