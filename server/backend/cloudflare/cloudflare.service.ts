@@ -984,9 +984,10 @@ export class CloudflareService {
   }
 
   async createGatewayLogReader(from: number, to: number) {
-    const reader = this.logPageReader(await this.getClient());
+    const client = await this.getClient();
+    const reader = this.logPageReader(client);
     const query = `from=${from}&to=${to}`;
-    return { dns: reader.dns(query), l4: reader.l4(query), http: reader.http(query) };
+    return { accountId: client.accountId, dns: reader.dns(query), l4: reader.l4(query), http: reader.http(query) };
   }
 
   async getTrafficLogs(dnsQuery: string, l4Query: string, httpQuery: string): Promise<CloudflareResponse<{ dns: CloudflareDNSLog[]; l4: CloudflareNetworkLog[]; http: CloudflareHTTPLog[] }>> {

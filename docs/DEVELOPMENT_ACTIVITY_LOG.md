@@ -427,3 +427,9 @@ This is an append-only operational record for meaningful repository work. It com
 - Scheduled Gateway log imports use one rolling 24-hour interval and process DNS, Network, and HTTP pages with bounded pagination and request timeouts. SQLite keeps existing events, reports duplicate IDs separately, and rolls back a failing page while preserving earlier commits.
 - The SQLite initializer provisions traffic and history tables using the existing migration definitions. An additive notification migration covers fresh, legacy, and Prisma-managed databases.
 - Validated the production build, changed-file lint, and 167 backend and launcher tests. A disposable SQLite database initialized through `db:init` and another initialized through `prisma migrate deploy` both matched the Prisma schema. Cloudflare traffic responses were mocked. Repository-wide lint reports six existing errors.
+
+## 2026-12-06 — Schedule and display Gateway log imports in IST (LOG-03)
+
+- Committed LOG-02 as `ea941a7` before starting LOG-03. Gateway imports now evaluate the configured schedule in `Asia/Kolkata`. The scheduler reports invalid expressions without blocking startup and clears pending timers on shutdown.
+- Added an additive SQLite migration for per-account and per-category checkpoints. A category advances after a fully successful fetch, including empty windows. Failed and older windows preserve the current checkpoint. The authenticated Logs status endpoint returns UTC timestamps, which the Logs page displays in IST.
+- Verified the production build, changed-file lint, and 173 backend and launcher tests. A disposable database initialized with `db:init` matched the Prisma schema, and upgrade tests preserved existing records. Chromium verified IST formatting in different browser time zones and the mobile layout with mocked API data. Repository-wide lint reports six existing errors.

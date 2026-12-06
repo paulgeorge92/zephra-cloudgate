@@ -143,7 +143,7 @@ Retain completed items and record validation or link to the relevant change befo
 
 - [x] **LOG-01** Expose guarded Cloudflare DNS, network, and HTTP traffic proxy endpoints and a combined 24-hour fetch.
 - [x] **LOG-02** Import a fixed rolling 24-hour window of DNS, Network, and HTTP logs on a schedule. Read bounded pages, skip stored provider IDs, and record inserted counts, duplicates, and incomplete categories. Provision traffic, history, and notifications on fresh and existing SQLite databases. Verified with [pagination tests](../server/backend/cloudflare/gateway-log-pagination.spec.ts), [importer tests on SQLite](../server/backend/cron/cron.service.spec.ts), and [startup upgrade tests](../scripts/dev-watch.spec.js).
-- [ ] **LOG-03** Use Indian Standard Time for scheduling and log displays. Track the last successful fetch separately for DNS, network, and HTTP.
+- [x] **LOG-03** Schedule log imports in Indian Standard Time and display the last successful fetch in IST for DNS, Network, and HTTP on the Logs page. Store the per-account completion time and window end in SQLite. Verified with [scheduler tests](../server/backend/cron/log-import-schedule.spec.ts), [SQLite checkpoint tests](../server/backend/cron/cron.service.spec.ts), authenticated API coverage, and desktop and mobile Chromium.
 - [ ] **LOG-04** Retry a failed time window on the next run. Record a skipped window on the second failure and preserve successful categories.
 - [ ] **LOG-05** Keep traffic logs for one year and prune expired records. Confirm which sensitive fields the UI should expose.
 - [ ] **LOG-06** **Partial.** Replace the fixture Logs screen with operational DNS, network, and HTTP views using the existing proxy or persisted records as appropriate.

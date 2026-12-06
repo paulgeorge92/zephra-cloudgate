@@ -139,6 +139,7 @@ test('dev SQLite initialization preserves existing records and records the upgra
     assert.equal(db.prepare('SELECT count(*) AS count FROM "ApplicationRollback"').get().count, 0);
     assert.equal(db.prepare('SELECT count(*) AS count FROM "AccessGrantEmail"').get().count, 0);
     assert.equal(db.prepare('SELECT count(*) AS count FROM "Notification"').get().count, 0);
+    assert.equal(db.prepare('SELECT count(*) AS count FROM "GatewayLogCheckpoint"').get().count, 0);
   });
 });
 
@@ -155,7 +156,7 @@ test('SQLite startup provisions traffic tables on fresh and legacy databases wit
   };
   const fresh = path.join(fixture, 'fresh.db');
   const legacy = path.join(fixture, 'legacy.db');
-  const tables = ['CloudflareDNSLog', 'CloudflareNetworkLog', 'CloudflareHTTPLog', 'LogImportHistory', 'Notification'];
+  const tables = ['CloudflareDNSLog', 'CloudflareNetworkLog', 'CloudflareHTTPLog', 'LogImportHistory', 'Notification', 'GatewayLogCheckpoint'];
   const inspect = (dbPath, check) => {
     const db = new Database(dbPath);
     try { check(db); } finally { db.close(); }

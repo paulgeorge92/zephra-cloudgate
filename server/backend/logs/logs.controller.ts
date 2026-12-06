@@ -1,10 +1,15 @@
 import { Controller, Get, Query } from '@nestjs/common';
 import { LogsService } from './logs.service';
-import { RequestResponse } from '../shared/types';
+import type { GatewayLogImportStatus, RequestResponse } from '../shared/types';
 
 @Controller('logs')
 export class LogsController {
   constructor(private readonly logsService: LogsService) {}
+
+  @Get('import-status')
+  async getImportStatus(): Promise<RequestResponse<GatewayLogImportStatus[]>> {
+    return { success: true, result: await this.logsService.getImportStatus() };
+  }
 
   @Get('dns')
   async getDNSLogs(@Query('query') query: string): Promise<RequestResponse<any>> {

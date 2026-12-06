@@ -18,7 +18,7 @@ There are no Prisma relations or foreign keys in the current schema. Connections
 | Setup and secrets | SQLite | `Configuration` key/value rows |
 | Tunnels, DNS, policies, lists, devices, firewall, R2 | Cloudflare | Fetched on demand; mostly not persisted |
 | Traffic logs | Cloudflare, then imported | Three local immutable log tables |
-| Import runs | SQLite | `LogImportHistory` |
+| Import runs and per-category checkpoints | SQLite | `LogImportHistory`, `GatewayLogCheckpoint` |
 | UI notifications | SQLite | `Notification` |
 | Access grant email delivery | SQLite | `AccessGrantEmail` |
 
@@ -92,6 +92,10 @@ Persists HTTP Gateway activity. `request_id` is unique; `session_id` is not. It 
 | `status` | `STARTED`, `SUCCESS`, or `FAILED` by convention |
 | `message` | Human-readable outcome |
 
+### `GatewayLogCheckpoint`
+
+The composite primary key is `accountId` and `category`. The category is DNS, Network, or HTTP. `windowEnd` records the end of the last completed window and `lastSuccessfulFetchAt` records its completion time. Both are stored in UTC. The first fully successful fetch creates a checkpoint for that category, including when Cloudflare returns an empty window.
+
 ### `Notification`
 
 | Field | Meaning |
@@ -162,7 +166,7 @@ Committed migrations currently contain:
 3. `20261129000000_separate_local_admin_and_directory`: moves the administrator into `LocalAdmin`, separates its Cloudflare membership if present, and enforces unique directory emails and provider membership IDs.
 4. `20261130000000_separate_application_access_identity` adds the optional `accessAppId` and backfills legacy records from their existing IDs.
 
-`20261206000000_provision_notifications` creates the `Notification` table additively. The standalone initializer reuses the original traffic and history table definitions on fresh and legacy databases and applies the notification migration. Prisma-managed databases apply pending committed migrations transactionally through the initializer.
+`20261206000000_provision_notifications` creates the `Notification` table. `20261206010000_track_gateway_log_checkpoints` adds per-account category checkpoints. The standalone initializer applies both additive migrations on fresh and legacy databases. Prisma-managed databases apply pending committed migrations transactionally through the initializer.
 
 Validate each schema change against a disposable empty SQLite file and an existing database. Check both the startup initializer and the Prisma migration schema.
 

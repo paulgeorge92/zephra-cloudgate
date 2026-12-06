@@ -109,8 +109,9 @@ function initializeLegacyDatabase() {
   for (const [, name] of pending) {
     applyMigration(name, readMigration(name));
   }
-  const notifications = '20261206000000_provision_notifications';
-  applyMigration(notifications, readMigration(notifications));
+  for (const name of ['20261206000000_provision_notifications', '20261206010000_track_gateway_log_checkpoints']) {
+    applyMigration(name, readMigration(name));
+  }
 }
 
 try {

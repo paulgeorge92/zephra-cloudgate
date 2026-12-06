@@ -259,6 +259,15 @@ model LogImportHistory {
   message       String?
 }
 
+model GatewayLogCheckpoint {
+  accountId             String
+  category              String
+  lastSuccessfulFetchAt DateTime
+  windowEnd             DateTime
+
+  @@id([accountId, category])
+}
+
 model Notification {
   id        String   @id @default(uuid())
   title     String

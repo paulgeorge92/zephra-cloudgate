@@ -1,16 +1,22 @@
-import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { CloudflareService } from '../cloudflare/cloudflare.service';
 import { PrismaService } from '../prisma.service';
 import { cronJobDefinitions } from './cron.jobs';
 import { GatewayLogPageError } from '../cloudflare/gateway-log-pagination';
 import { NotificationsService } from '../notifications/notifications.service';
-import { GatewayLogStorageError, saveDnsPage, saveHttpPage, saveNetworkPage, type LogWriteCounts } from './gateway-log-storage';
+import { GatewayLogStorageError, saveDnsPage, saveGatewayLogCheckpoint, saveHttpPage, saveNetworkPage, type LogWriteCounts } from './gateway-log-storage';
+import { gatewayLogTimeZone, type GatewayLogCategory } from '../shared/types';
+import { nextLogImportAt } from './log-import-schedule';
+
+const categoryLabels = { dns: 'DNS', network: 'Network', http: 'HTTP' };
+const maxTimerDelay = 2_147_483_647;
 
 @Injectable()
-export class CronService implements OnModuleInit {
+export class CronService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(CronService.name);
-  private cronJobs: { [name: string]: NodeJS.Timeout } = {};
+  private timer?: NodeJS.Timeout;
+  private stopped = false;
 
   constructor(
     private readonly configService: ConfigService,
@@ -20,73 +26,42 @@ export class CronService implements OnModuleInit {
   ) {}
 
   onModuleInit() {
-    this.scheduleCronJob(cronJobDefinitions.cloudflare24HrLogs.name, this.configService.get<string>(cronJobDefinitions.cloudflare24HrLogs.envKey) || cronJobDefinitions.cloudflare24HrLogs.defaultSchedule, async () => {
-      await this.runCloudflare24HrLogs();
-    });
+    const definition = cronJobDefinitions.cloudflare24HrLogs;
+    this.scheduleNextImport(this.configService.get<string>(definition.envKey) || definition.defaultSchedule);
   }
 
-  private scheduleCronJob(name: string, cronExpression: string, callback: () => Promise<void>) {
-    const intervalMs = this.getNextCronDelayMs(cronExpression);
+  onModuleDestroy() {
+    this.stopped = true;
+    clearTimeout(this.timer);
+  }
 
-    if (intervalMs === null) {
-      this.logger.error(`Invalid cron expression for job ${name}: ${cronExpression}`);
+  private scheduleNextImport(expression: string) {
+    if (this.stopped) return;
+    const next = nextLogImportAt(expression);
+    if (!next) {
+      this.logger.error(`${cronJobDefinitions.cloudflare24HrLogs.envKey} has no valid occurrence in ${gatewayLogTimeZone}.`);
       return;
     }
+    this.logger.log(`Scheduled Cloudflare logs import with ${expression} (${gatewayLogTimeZone}).`);
+    this.waitForImport(expression, next.getTime());
+  }
 
-    this.logger.log(`Scheduling cron job ${name} to run at: ${cronExpression}`);
-    this.cronJobs[name] = setTimeout(async () => {
+  private waitForImport(expression: string, dueAt: number) {
+    const wait = Math.min(maxTimerDelay, Math.max(0, dueAt - Date.now()));
+    this.timer = setTimeout(async () => {
+      if (this.stopped) return;
+      if (Date.now() < dueAt) {
+        this.waitForImport(expression, dueAt);
+        return;
+      }
       try {
-        await callback();
+        await this.runCloudflare24HrLogs();
       } catch (error) {
-        this.logger.error(`Cron job ${name} failed`, error as Error);
+        this.logger.error('Cloudflare logs import failed.', error as Error);
       } finally {
-        this.scheduleCronJob(name, cronExpression, callback);
+        this.scheduleNextImport(expression);
       }
-    }, intervalMs);
-  }
-
-  private getNextCronDelayMs(cronExpression: string): number | null {
-    const parts = cronExpression.trim().split(' ');
-    if (parts.length !== 5) {
-      return null;
-    }
-
-    const [minute, hour, dayOfMonth, month, dayOfWeek] = parts;
-    const now = new Date();
-    const next = new Date(now.getTime() + 60 * 1000);
-
-    while (true) {
-      if (this.matchCronField(next.getMinutes(), minute) && this.matchCronField(next.getHours(), hour) && this.matchCronField(next.getDate(), dayOfMonth) && this.matchCronField(next.getMonth() + 1, month) && this.matchCronField(next.getDay(), dayOfWeek)) {
-        return next.getTime() - now.getTime();
-      }
-      next.setTime(next.getTime() + 60 * 1000);
-    }
-  }
-
-  private matchCronField(value: number, field: string): boolean {
-    if (field === '*') {
-      return true;
-    }
-    if (field.includes(',')) {
-      return field.split(',').some((part) => this.matchCronField(value, part));
-    }
-    if (field.includes('/')) {
-      const [range, step] = field.split('/');
-      const stepValue = Number(step);
-      if (Number.isNaN(stepValue) || stepValue <= 0) {
-        return false;
-      }
-      if (range === '*') {
-        return value % stepValue === 0;
-      }
-      const [start, end] = range.split('-').map(Number);
-      return value >= start && value <= end && (value - start) % stepValue === 0;
-    }
-    if (field.includes('-')) {
-      const [start, end] = field.split('-').map(Number);
-      return value >= start && value <= end;
-    }
-    return Number(field) === value;
+    }, wait);
   }
 
   async runCloudflare24HrLogs() {
@@ -108,10 +83,11 @@ export class CronService implements OnModuleInit {
 
     if (historyId) {
       try {
-        const { dns, l4, http } = await this.cloudflareService.createGatewayLogReader(from, to);
-        await this.importCategory('DNS', dns, saveDnsPage, counts.dns, problems);
-        await this.importCategory('Network', l4, saveNetworkPage, counts.l4, problems);
-        await this.importCategory('HTTP', http, saveHttpPage, counts.http, problems);
+        const { accountId, dns, l4, http } = await this.cloudflareService.createGatewayLogReader(from, to);
+        const window = { accountId, windowEnd: new Date(to * 1000) };
+        await this.importCategory('dns', window, dns, saveDnsPage, counts.dns, problems);
+        await this.importCategory('network', window, l4, saveNetworkPage, counts.l4, problems);
+        await this.importCategory('http', window, http, saveHttpPage, counts.http, problems);
       } catch {
         problems.push('CloudGate could not open a log reader for the configured Cloudflare account.');
       }
@@ -150,7 +126,8 @@ export class CronService implements OnModuleInit {
   }
 
   private async importCategory<T>(
-    label: string,
+    category: GatewayLogCategory,
+    window: { accountId: string; windowEnd: Date },
     pages: AsyncIterable<T[]>,
     store: (prisma: PrismaService, page: T[]) => Promise<LogWriteCounts>,
     counts: LogWriteCounts,
@@ -162,7 +139,9 @@ export class CronService implements OnModuleInit {
         counts.inserted += saved.inserted;
         counts.duplicates += saved.duplicates;
       }
+      await saveGatewayLogCheckpoint(this.prisma, window.accountId, category, window.windowEnd, new Date());
     } catch (error) {
+      const label = categoryLabels[category];
       if (error instanceof GatewayLogPageError) problems.push(error.message);
       else if (error instanceof GatewayLogStorageError) problems.push(`${label} logs. ${error.message}`);
       else problems.push(`CloudGate could not import ${label} logs.`);

@@ -1,6 +1,7 @@
 import axios from 'axios';
 import type { AccessGrantEmailHistory } from '@shared/types';
 import type { CloudflareAccountContext } from '@shared/types';
+import type { GatewayLogImportStatus } from '@shared/types';
 import type { ConfirmReusableListChange, CreateReusableList, ReusableListChange, ReusableListChangePreview, ReusableListMetadata } from '@shared/types';
 import type { ApplicationDeletionPreview, ApplicationRecovery, ConfirmApplicationDeletion } from '@shared/types';
 import type { AccessPolicy, AccessPolicyDefinition, AccessSelectorOption, ApplicationPolicySettings } from '@shared/types';
@@ -100,6 +101,9 @@ export const getWeather = (lat?: number, lon?: number) => {
   const query = lat !== undefined && lon !== undefined ? `?lat=${lat}&lon=${lon}` : '';
   return api.get<RequestResponse<WeatherStats>>(`/api/v1/dashboard/weather${query}`);
 };
+
+export const getGatewayLogImportStatus = (signal?: AbortSignal) =>
+  api.get<RequestResponse<GatewayLogImportStatus[]>>('/api/v1/logs/import-status', { signal });
 
 // Notifications API
 export const getUnreadNotifications = () => api.get<RequestResponse<any[]>>('/api/v1/notifications/unread');

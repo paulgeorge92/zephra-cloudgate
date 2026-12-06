@@ -19,8 +19,9 @@ import { ListsModule } from '../lists/lists.module';
 import { FirewallModule } from '../firewall/firewall.module';
 import { DevicesModule } from '../devices/devices.module';
 import { DeviceProfilesModule } from '../device-profiles/device-profiles.module';
+import { LogsModule } from '../logs/logs.module';
 import { DeviceProfilesService } from '../device-profiles/device-profiles.service';
-import type { DeviceDetail } from '../shared/types';
+import type { DeviceDetail, GatewayLogImportStatus } from '../shared/types';
 import { CloudflareRequestError, CloudflareService } from '../cloudflare/cloudflare.service';
 import type { CloudflareAccessApplication, CloudflareAccessPolicy, CloudflareDNSRecord, CloudflareGatewayRule, CloudflareResponse, CloudflareTunnel, CloudflareTunnelConfig } from '../cloudflare/cloudflare.types';
 import { PrismaService } from '../prisma.service';
@@ -43,7 +44,7 @@ function requireResult<T>({ data }: { data: RequestResponse<T> }): T {
   return data.result;
 }
 
-@Module({ imports: [ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true }), ApiAccessModule, ApplicationsModule, DnsModule, UsersModule, TunnelsModule, PoliciesModule, ListsModule, FirewallModule, DevicesModule, DeviceProfilesModule] })
+@Module({ imports: [ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true }), ApiAccessModule, ApplicationsModule, DnsModule, UsersModule, TunnelsModule, PoliciesModule, ListsModule, FirewallModule, DevicesModule, DeviceProfilesModule, LogsModule] })
 class AdminTestModule {}
 
 test('identity migration preserves legacy admin credentials and separates an imported membership', () => {
@@ -210,6 +211,24 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
     assert.deepEqual(requireResult(await request('GET', '/cloudflare/account', undefined, token)), { accountId: 'a'.repeat(32) });
     assert.equal((await request('GET', '/setup/smtp', undefined, token)).status, 200);
     assert.equal((await request('GET', '/users')).status, 401);
+  });
+
+  await t.test('log import status is authenticated, account-scoped, and returns UTC timestamps', async () => {
+    const route = '/logs/import-status';
+    assert.equal((await request('GET', route)).status, 401);
+    const logsDatabase = app.get(PrismaService);
+    const windowEnd = new Date('2026-12-06T18:30:00.000Z');
+    const lastSuccessfulFetchAt = new Date('2026-12-06T18:32:10.000Z');
+    await logsDatabase.gatewayLogCheckpoint.createMany({ data: [
+      { accountId: 'a'.repeat(32), category: 'dns', windowEnd, lastSuccessfulFetchAt },
+      { accountId: 'b'.repeat(32), category: 'network', windowEnd, lastSuccessfulFetchAt },
+    ] });
+    const status = requireResult(await request<GatewayLogImportStatus[]>('GET', route, undefined, token));
+    assert.deepEqual(status, [
+      { category: 'dns', windowEnd: windowEnd.toISOString(), lastSuccessfulFetchAt: lastSuccessfulFetchAt.toISOString() },
+      { category: 'network', windowEnd: null, lastSuccessfulFetchAt: null },
+      { category: 'http', windowEnd: null, lastSuccessfulFetchAt: null },
+    ]);
   });
 
   await t.test('device details require management access and validate the physical device identifier', async deviceTest => {

@@ -8,12 +8,14 @@ import { ConfigService } from '@nestjs/config';
 import axios from 'axios';
 import { CloudflareService } from '../cloudflare/cloudflare.service';
 import type { CloudflareDNSLog, CloudflareHTTPLog } from '../cloudflare/cloudflare.types';
+import { LogsService } from '../logs/logs.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma.service';
 import { CronService } from './cron.service';
-import { saveDnsPage, saveHttpPage } from './gateway-log-storage';
+import { saveDnsPage, saveGatewayLogCheckpoint, saveHttpPage } from './gateway-log-storage';
 
 const epoch = 1_780_000_000;
+const accountId = 'a'.repeat(32);
 const tables = { dns: 'CloudflareDNSLog', l4: 'CloudflareNetworkLog', http: 'CloudflareHTTPLog' } as const;
 const keys = { dns: 'query_id', l4: 'session_id', http: 'request_id' } as const;
 type LogCategory = keyof typeof tables;
@@ -30,11 +32,16 @@ async function fixture(t: TestContext) {
     assert.equal(init.status, 0, init.stderr);
   };
   initialize();
-  const previousUrl = process.env.DATABASE_URL;
-  process.env.DATABASE_URL = databaseUrl;
-  const prisma = new PrismaService();
-  if (previousUrl === undefined) delete process.env.DATABASE_URL;
-  else process.env.DATABASE_URL = previousUrl;
+  function openDatabase() {
+    const previousUrl = process.env.DATABASE_URL;
+    process.env.DATABASE_URL = databaseUrl;
+    try { return new PrismaService(); }
+    finally {
+      if (previousUrl === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = previousUrl;
+    }
+  }
+  const prisma = openDatabase();
   await prisma.$connect();
   t.after(async () => {
     await prisma.$disconnect();
@@ -44,10 +51,10 @@ async function fixture(t: TestContext) {
   const notifications = new NotificationsService(prisma);
   const service = new CronService(config, new CloudflareService(prisma), prisma, notifications);
   await prisma.configuration.createMany({ data: [
-    { name: 'cf_account_id', value: 'a'.repeat(32) }, { name: 'cf_email', value: 'admin@example.test' },
+    { name: 'cf_account_id', value: accountId }, { name: 'cf_email', value: 'admin@example.test' },
     { name: 'cf_global_api_key', value: 'test-only' },
   ] });
-  return { prisma, service, initialize };
+  return { prisma, service, initialize, openDatabase };
 }
 
 async function exampleLog(prisma: PrismaService, category: LogCategory, sourceId: string) {
@@ -60,6 +67,23 @@ async function exampleLog(prisma: PrismaService, category: LogCategory, sourceId
   });
   return { ...Object.fromEntries(fields), [keys[category]]: sourceId };
 }
+
+test('the scheduled job fires on the IST minute and stops when its module closes', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: new Date('2026-12-06T11:05:59.500Z') });
+  const config = new ConfigService();
+  t.mock.method(config, 'get', () => undefined);
+  const cron = new CronService(config, {} as CloudflareService, {} as PrismaService, {} as NotificationsService);
+  const run = t.mock.method(cron, 'runCloudflare24HrLogs', async () => {});
+  cron.onModuleInit();
+  t.mock.timers.tick(499);
+  assert.equal(run.mock.callCount(), 0);
+  t.mock.timers.tick(1);
+  assert.equal(run.mock.callCount(), 1);
+  await Promise.resolve();
+  cron.onModuleDestroy();
+  t.mock.timers.tick(86_400_000);
+  assert.equal(run.mock.callCount(), 1);
+});
 
 test('scheduled traffic windows persist each page and deduplicate across pages and repeated runs', async t => {
   const { prisma, service, initialize } = await fixture(t);
@@ -105,6 +129,10 @@ test('scheduled traffic windows persist each page and deduplicate across pages a
 
 test('failed log pages preserve earlier rows and other categories while the run reports a failure', async t => {
   const { prisma, service } = await fixture(t);
+  const previousWindow = new Date('2026-05-01T00:00:00.000Z');
+  const previousFetch = new Date('2026-05-01T00:02:00.000Z');
+  await saveGatewayLogCheckpoint(prisma, accountId, 'dns', previousWindow, previousFetch);
+  await saveGatewayLogCheckpoint(prisma, accountId, 'network', previousWindow, previousFetch);
   const dns = await exampleLog(prisma, 'dns', 'query-a');
   const http = await exampleLog(prisma, 'http', 'request-a');
   const original = axios.defaults.adapter;
@@ -125,6 +153,43 @@ test('failed log pages preserve earlier rows and other categories while the run 
   assert.match(history?.message ?? '', /DNS logs, page 2.*repeated.*Network logs, page 1.*incomplete/);
   assert.equal((await prisma.notification.findFirst())?.message, history?.message);
   assert.doesNotMatch(history?.message ?? '', /sensitive diagnostic/);
+  const getCheckpoint = (category: string) => prisma.gatewayLogCheckpoint.findUnique({
+    where: { accountId_category: { accountId, category } },
+  });
+  assert.deepEqual((await getCheckpoint('dns'))?.windowEnd, previousWindow);
+  assert.deepEqual((await getCheckpoint('network'))?.lastSuccessfulFetchAt, previousFetch);
+  const httpCheckpoint = await getCheckpoint('http');
+  assert.ok(httpCheckpoint && httpCheckpoint.windowEnd > previousWindow && httpCheckpoint.lastSuccessfulFetchAt >= httpCheckpoint.windowEnd);
+});
+
+test('empty successful fetches persist separate account checkpoints through restart and older windows cannot overwrite them', async t => {
+  const { prisma, service, initialize, openDatabase } = await fixture(t);
+  const otherAccount = 'b'.repeat(32);
+  const old = new Date('2026-05-01T00:00:00.000Z');
+  await saveGatewayLogCheckpoint(prisma, otherAccount, 'dns', old, old);
+  const logs = new LogsService(new CloudflareService(prisma), prisma);
+  assert.deepEqual((await logs.getImportStatus()).map(status => status.lastSuccessfulFetchAt), [null, null, null]);
+  const original = axios.defaults.adapter;
+  t.after(() => { axios.defaults.adapter = original; });
+  axios.defaults.adapter = async config => ({
+    config, status: 200, statusText: 'OK', headers: {}, data: { success: true, result: { logs: [] } },
+  });
+  await service.runCloudflare24HrLogs();
+  const beforeRestart = await logs.getImportStatus();
+  assert.deepEqual(beforeRestart.map(status => status.category), ['dns', 'network', 'http']);
+  assert.ok(beforeRestart.every(status => status.windowEnd && status.lastSuccessfulFetchAt));
+  assert.equal(new Set(beforeRestart.map(status => status.windowEnd)).size, 1);
+
+  await saveGatewayLogCheckpoint(prisma, accountId, 'dns', old, new Date('2099-06-01T00:00:00.000Z'));
+  initialize();
+  const restarted = openDatabase();
+  try {
+    const reloaded = new LogsService(new CloudflareService(restarted), restarted);
+    assert.deepEqual(await reloaded.getImportStatus(), beforeRestart);
+    assert.equal(await restarted.gatewayLogCheckpoint.count(), 4);
+  } finally {
+    await restarted.$disconnect();
+  }
 });
 
 test('a database failure rolls back every SQL batch of its log page and concurrent duplicate writes remain safe', async t => {

@@ -21,7 +21,7 @@ Persist `UPLOADS_DIR` alongside SQLite so uploaded branding survives redeploymen
 | `UPLOADS_DIR` | Writable upload directory, preferably `./data/uploads` |
 | `JWT_SECRET` | Strong random secret; never use the fallback |
 | `ENCRYPTION_KEY` | Exactly 32 bytes; must remain stable for encrypted configuration |
-| `CRON_CLOUDFLARE_24HR_LOGS` | Optional five-field schedule; default `36 16 * * *` |
+| `CRON_CLOUDFLARE_24HR_LOGS` | Optional five-field schedule in `Asia/Kolkata`. The default `36 16 * * *` runs daily at 16:36 IST. |
 
 `.env.example` is a placeholder only. Never commit the deployed `.env`.
 

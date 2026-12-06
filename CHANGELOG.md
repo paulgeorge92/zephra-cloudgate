@@ -6,6 +6,7 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Added
 
+- Schedule Gateway log imports in Indian Standard Time and show the last successful fetch separately for DNS, Network, and HTTP.
 - Revoke WARP access for a physical device or delete the device and its registrations from Device Details. Review the affected enrollments before confirming.
 - Edit Cloudflare posture checks after reviewing affected Access and Gateway resources. Edit and filter device tags, review a profile assignment for a selected device, and revoke an individual WARP registration.
 - Manage Cloudflare WARP and Browser Extension profiles from Devices. Search and view profiles, review targeting and precedence, edit Split Tunnels and Local Domain Fallback, and preview dependencies before deleting custom profiles.

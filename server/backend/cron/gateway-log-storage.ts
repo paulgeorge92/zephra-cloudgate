@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import type { CloudflareDNSLog, CloudflareHTTPLog, CloudflareNetworkLog } from '../cloudflare/cloudflare.types';
 import type { PrismaService } from '../prisma.service';
+import type { GatewayLogCategory } from '../shared/types';
 
 export interface LogWriteCounts {
   inserted: number;
@@ -12,6 +13,24 @@ export class GatewayLogStorageError extends Error {}
 
 type LogRow = Record<string, string | number | boolean | Date | null | undefined>;
 const maxSqlParameters = 900;
+
+export async function saveGatewayLogCheckpoint(
+  prisma: PrismaService, accountId: string, category: GatewayLogCategory, windowEnd: Date, completedAt: Date,
+) {
+  try {
+    await prisma.$executeRaw`
+      INSERT INTO "GatewayLogCheckpoint" ("accountId", "category", "windowEnd", "lastSuccessfulFetchAt")
+      VALUES (${accountId.toLowerCase()}, ${category}, ${windowEnd.toISOString()}, ${completedAt.toISOString()})
+      ON CONFLICT ("accountId", "category") DO UPDATE SET
+        "windowEnd" = excluded."windowEnd", "lastSuccessfulFetchAt" = excluded."lastSuccessfulFetchAt"
+      WHERE excluded."windowEnd" > "GatewayLogCheckpoint"."windowEnd"
+         OR (excluded."windowEnd" = "GatewayLogCheckpoint"."windowEnd"
+             AND excluded."lastSuccessfulFetchAt" > "GatewayLogCheckpoint"."lastSuccessfulFetchAt")
+    `;
+  } catch {
+    throw new GatewayLogStorageError('SQLite could not record the successful import checkpoint.');
+  }
+}
 
 export function saveDnsPage(prisma: PrismaService, logs: CloudflareDNSLog[]) {
   return insertLogs(prisma, 'CloudflareDNSLog', 'query_id', logs.map(dnsRow));

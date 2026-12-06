@@ -1,7 +1,8 @@
 'use client';
 
 import AppLayout from '@/components/layout/AppLayout';
-import { Activity, Shield, Key, AlertTriangle, Search, Filter, Download } from 'lucide-react';
+import { Activity, Shield, Key, Filter, Download } from 'lucide-react';
+import LogImportStatus from './log-import-status';
 
 export default function LogsPage() {
   const logs = [
@@ -15,8 +16,8 @@ export default function LogsPage() {
     <AppLayout>
       <div className="flex justify-between items-center mb-8">
         <div>
-          <h1 className="text-3xl font-bold text-white mb-2">Audit Logs</h1>
-          <p className="text-slate-400 text-sm">Comprehensive activity and security event monitoring.</p>
+          <h1 className="text-3xl font-bold text-white mb-2">Logs</h1>
+          <p className="text-slate-400 text-sm">Cloudflare Gateway log imports.</p>
         </div>
         <div className="flex gap-3">
           <button className="btn-ghost !border-white/10 text-xs px-3 py-2 flex items-center gap-2">
@@ -28,7 +29,9 @@ export default function LogsPage() {
         </div>
       </div>
 
+      <LogImportStatus />
       <div className="glass-panel overflow-hidden">
+        <h2 className="border-b border-white/5 px-6 py-3 text-sm font-semibold text-slate-300">Sample events</h2>
         <table className="w-full text-left">
           <thead>
             <tr className="border-b border-white/5 bg-white/[0.02]">
@@ -66,9 +69,6 @@ export default function LogsPage() {
             ))}
           </tbody>
         </table>
-        <div className="p-4 bg-white/[0.02] border-t border-white/5 text-center text-[10px] text-slate-600 font-medium">
-          Showing latest security events • Zephra CloudGate Internal Audit System
-        </div>
       </div>
     </AppLayout>
   );

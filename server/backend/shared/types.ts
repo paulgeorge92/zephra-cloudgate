@@ -5,6 +5,16 @@
 
 export type UserRole = 'ADMIN' | 'MEMBER' | 'GUEST' | 'CLOUDFLARE ADMIN';
 
+export const gatewayLogTimeZone = 'Asia/Kolkata';
+export const gatewayLogCategories = ['dns', 'network', 'http'] as const;
+export type GatewayLogCategory = typeof gatewayLogCategories[number];
+
+export interface GatewayLogImportStatus {
+  category: GatewayLogCategory;
+  lastSuccessfulFetchAt: string | null;
+  windowEnd: string | null;
+}
+
 export enum ApplicationExposureTypeEnum {
   LOCAL = 'LOCAL',
   PUBLIC = 'PUBLIC',
