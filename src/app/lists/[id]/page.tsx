@@ -154,10 +154,7 @@ export default function ListDetailPage() {
 
   const formatDate = (dateStr: string) => {
     if (!dateStr) return 'N/A';
-    return new Date(dateStr).toLocaleString(undefined, {
-      dateStyle: 'medium',
-      timeStyle: 'short'
-    });
+    return new Date(dateStr).toLocaleString('en-in',{dateStyle: 'medium', timeStyle: 'short', hour12: false});
   };
 
   const getListConfig = (type: string) => {
@@ -310,7 +307,7 @@ export default function ListDetailPage() {
             </div>
           </div>
 
-          <div className="glass-panel p-6 bg-gradient-to-br from-blue-500/5 to-transparent">
+          <div className="glass-panel p-6 bg-linear-to-br from-blue-500/5 to-transparent">
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-sm font-bold text-white uppercase tracking-wider">Entries</h3>
               <span className="px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-400 text-[10px] font-bold font-mono">
@@ -348,7 +345,7 @@ export default function ListDetailPage() {
           <div className="glass-panel overflow-hidden">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="border-b border-white/10 bg-white/[0.02]">
+                <tr className="border-b border-white/10 bg-white/2">
                   <th className="px-6 py-3 text-[10px] font-bold text-slate-500 uppercase tracking-widest">Value</th>
                   <th className="px-6 py-3 text-[10px] font-bold text-slate-500 uppercase tracking-widest">Entry Item Description</th>
                   <th className="px-6 py-3 text-[10px] font-bold text-slate-500 uppercase tracking-widest">Added</th>
@@ -358,7 +355,7 @@ export default function ListDetailPage() {
               <tbody className="divide-y divide-white/5">
                 {filteredItems.length > 0 ? (
                   filteredItems.map(item => (
-                    <tr key={item.value} className="group hover:bg-white/[0.02] transition-colors">
+                    <tr key={item.value} className="group hover:bg-white/2 transition-colors">
                       <td className="px-6 py-4">
                         <span className="inline-flex items-center px-3 py-1.5 rounded-lg bg-blue-500/10 border border-blue-500/20 text-sm font-medium text-blue-400">
                           {item.value}

@@ -82,10 +82,7 @@ export default function PolicyDetailPage() {
 
   const formatDate = (dateStr: string) => {
     if (!dateStr) return 'N/A';
-    return new Date(dateStr).toLocaleString(undefined, {
-      dateStyle: 'medium',
-      timeStyle: 'short'
-    });
+    return new Date(dateStr).toLocaleString('en-in',{dateStyle: 'medium', timeStyle: 'short', hour12: false});
   };
 
   const getUniqueTypeCount = (rules: AccessCondition[]) => {
@@ -179,7 +176,7 @@ export default function PolicyDetailPage() {
               <h2 className="text-lg font-bold text-white">Context Details</h2>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <div className="p-4 rounded-xl border border-white/5 bg-white/[0.01]">
+              <div className="p-4 rounded-xl border border-white/5 bg-white/1">
                 <div className="text-xs font-bold text-slate-500 uppercase mb-3">Connection Rules</div>
                 {policy.connection_rules ? (
                   <pre className="text-xs text-slate-400 overflow-auto max-h-40">{JSON.stringify(policy.connection_rules, null, 2)}</pre>
@@ -187,7 +184,7 @@ export default function PolicyDetailPage() {
                   <p className="text-sm text-slate-600 italic">No specific connection rules configured.</p>
                 )}
               </div>
-              <div className="p-4 rounded-xl border border-white/5 bg-white/[0.01]">
+              <div className="p-4 rounded-xl border border-white/5 bg-white/1">
                 <div className="text-xs font-bold text-slate-500 uppercase mb-3">Service Token Settings</div>
                 <p className="text-sm text-slate-300">
                   {policy.include?.some(rule => rule.service_token || rule.service_token_tag || rule.any_valid_service_token) ? "Service Token Authentication is enabled for this policy." : "No service tokens assigned to this policy."}
@@ -218,7 +215,7 @@ export default function PolicyDetailPage() {
                       href={app.type === 'self_hosted' ? `https://${app.domain}` : undefined}
                       target="_blank"
                       rel="noreferrer"
-                      className={`group flex items-center justify-between p-3.5 rounded-2xl border border-white/5 bg-white/[0.02] hover:bg-white/[0.05] hover:border-white/10 transition-all duration-300 ${app.type === 'self_hosted' ? 'cursor-pointer' : 'cursor-default'}`}
+                      className={`group flex items-center justify-between p-3.5 rounded-2xl border border-white/5 bg-white/2 hover:bg-white/5 hover:border-white/10 transition-all duration-300 ${app.type === 'self_hosted' ? 'cursor-pointer' : 'cursor-default'}`}
                     >
                       <div className="flex items-center gap-4">
                         <div className="relative">
@@ -322,11 +319,11 @@ function DetailRow({ label, value, highlight }: any) {
 
 function RuleSegment({ title, items, options }: { title: string; items: AccessCondition[]; options: PolicySelectorOptions }) {
   return (
-    <div className="space-y-3 rounded-2xl border border-white/5 bg-white/[0.01] p-5">
+    <div className="space-y-3 rounded-2xl border border-white/5 bg-white/1 p-5">
       <h3 className="text-sm font-bold uppercase tracking-widest text-white">{title}</h3>
       <ul className="space-y-2">
         {items.map((condition, index) => (
-          <li key={index} className="rounded-xl border border-white/5 bg-white/[0.03] p-3">
+          <li key={index} className="rounded-xl border border-white/5 bg-white/3 p-3">
             <PolicyConditionSummary condition={condition} options={options} />
           </li>
         ))}

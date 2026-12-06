@@ -22,7 +22,7 @@ export function DonutChart({ value, color, label, sublabel }: DonutChartProps) {
           className="transition-all duration-700 ease-out"
           d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
       </svg>
-      <div className="absolute inset-x-0 top-[30px] flex flex-col items-center">
+      <div className="absolute inset-x-0 top-7.5 flex flex-col items-center">
         <span className="text-xl font-bold text-white transition-all duration-700">{clamped}%</span>
         <span className="text-[9px] text-slate-400 mt-0.5">{label}</span>
       </div>

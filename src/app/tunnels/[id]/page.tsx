@@ -140,7 +140,7 @@ export default function TunnelDetailPage({ params }: { params: Promise<{ id: str
 
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-4">
-            <div className={`w-12 h-12 rounded-2xl flex items-center justify-center bg-gradient-to-br from-white/10 to-transparent border border-white/10 ${tunnel.status === 'CONNECTED' ? 'shadow-[0_0_20px_rgba(16,185,129,0.15)]' : ''}`}>
+            <div className={`w-12 h-12 rounded-2xl flex items-center justify-center bg-linear-to-br from-white/10 to-transparent border border-white/10 ${tunnel.status === 'CONNECTED' ? 'shadow-[0_0_20px_rgba(16,185,129,0.15)]' : ''}`}>
               <Server className={`w-6 h-6 ${tunnel.status === 'CONNECTED' ? 'text-emerald-400' : 'text-slate-400'}`} />
             </div>
             <div>
@@ -188,12 +188,12 @@ export default function TunnelDetailPage({ params }: { params: Promise<{ id: str
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
                   <div>
                     <label className="text-xs font-bold text-slate-500 uppercase tracking-widest block mb-1">Created At</label>
-                    <p className="text-white font-medium">{tunnel.createdAt ? new Date(tunnel.createdAt).toLocaleString() : '—'}</p>
+                    <p className="text-white font-medium">{tunnel.createdAt ? new Date(tunnel.createdAt).toLocaleString('en-in',{dateStyle: 'medium', timeStyle: 'short', hour12: false}) : '—'}</p>
                   </div>
                   <div>
                     <label className="text-xs font-bold text-slate-500 uppercase tracking-widest block mb-1">Last seen</label>
                     <p className="text-white font-medium">
-                      {tunnel.conns_active_at ? new Date(tunnel.conns_active_at).toLocaleString() : 'N/A'}
+                      {tunnel.conns_active_at ? new Date(tunnel.conns_active_at).toLocaleString('en-in',{dateStyle: 'medium', timeStyle: 'short', hour12: false}) : 'N/A'}
                     </p>
                   </div>
                   <div>
@@ -269,7 +269,7 @@ export default function TunnelDetailPage({ params }: { params: Promise<{ id: str
 
         {activeTab === 'routes' && (
           <div className="glass-panel overflow-hidden">
-            <div className="p-6 border-b border-white/5 flex justify-between items-center bg-white/[0.02]">
+            <div className="p-6 border-b border-white/5 flex justify-between items-center bg-white/2">
               <div>
                 <h3 className="text-lg font-bold text-white">CIDR Routes</h3>
                 <p className="text-sm text-slate-500 mt-1">Manage private network routes for this tunnel</p>
@@ -294,7 +294,7 @@ export default function TunnelDetailPage({ params }: { params: Promise<{ id: str
                     <td colSpan={4} className="px-6 py-12 text-center text-slate-500 italic">No network routes configured</td>
                   </tr>
                 ) : tunnel.routes.map((r) => (
-                  <tr key={r.id} className="hover:bg-white/[0.01] transition-colors group/row">
+                  <tr key={r.id} className="hover:bg-white/1 transition-colors group/row">
                     <td className="px-6 py-4">
                       <code className="text-emerald-400 font-bold bg-emerald-500/5 px-2 py-1 rounded-lg border border-emerald-500/10">{r.network}</code>
                     </td>
@@ -317,7 +317,7 @@ export default function TunnelDetailPage({ params }: { params: Promise<{ id: str
 
         {activeTab === 'apps' && (
           <div className="glass-panel overflow-hidden">
-            <div className="p-6 border-b border-white/5 flex justify-between items-center bg-white/[0.02]">
+            <div className="p-6 border-b border-white/5 flex justify-between items-center bg-white/2">
               <div>
                 <h3 className="text-lg font-bold text-white">Published Applications</h3>
                 <p className="text-sm text-slate-500 mt-1">Ingress rules from Cloudflare Tunnel configuration</p>
@@ -334,7 +334,7 @@ export default function TunnelDetailPage({ params }: { params: Promise<{ id: str
               {!tunnel.config?.ingress?.length ? (
                 <div className="p-12 text-center text-slate-500 italic">No published applications found</div>
               ) : tunnel?.config?.ingress?.map((rule, idx) => (
-                <div key={idx} className={`p-6 flex justify-between items-center hover:bg-white/[0.01] transition-colors group/rule ${!rule.hostname ? 'bg-black/20 opacity-50' : ''}`}>
+                <div key={idx} className={`p-6 flex justify-between items-center hover:bg-white/1 transition-colors group/rule ${!rule.hostname ? 'bg-black/20 opacity-50' : ''}`}>
                   <div className="flex items-center gap-4">
                     <div className="w-10 h-10 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center">
                       {rule.hostname ? <Globe className="w-5 h-5 text-blue-400" /> : <AlertTriangle className="w-5 h-5 text-slate-600" />}

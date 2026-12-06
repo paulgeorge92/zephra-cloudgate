@@ -1,6 +1,6 @@
-@import "tailwindcss";
-@import "tw-animate-css";
-@import "shadcn/tailwind.css";
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import 'shadcn/tailwind.css';
 
 @custom-variant dark (&:is(.dark *));
 
@@ -104,30 +104,40 @@
 }
 
 @layer base {
-  * { @apply border-border outline-ring/50; }
+  * {
+    @apply border-border outline-ring/50;
+  }
   body {
     @apply bg-background text-foreground antialiased;
     font-family: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
-    background-image:
-      radial-gradient(circle at top right, rgba(243, 128, 32, 0.07), transparent 40%),
-      radial-gradient(circle at bottom left, rgba(30, 115, 232, 0.07), transparent 40%);
+    background-image: radial-gradient(circle at top right, rgba(243, 128, 32, 0.07), transparent 40%), radial-gradient(circle at bottom left, rgba(30, 115, 232, 0.07), transparent 40%);
     background-attachment: fixed;
+    height: 100vh;
+    overflow: hidden;
   }
-  html { @apply font-sans; }
-  button { @apply cursor-pointer; }
+  html {
+    @apply font-sans;
+  }
+  button {
+    @apply cursor-pointer;
+  }
+  main {
+    height: 100vh;
+    -webkit-overflow-scrolling: touch;
+  }
 }
 
 @layer components {
   /* Glass panel utility */
   .glass-panel {
-    @apply bg-white/[0.02] backdrop-blur-xl border border-white/[0.06] rounded-xl shadow-[0_4px_24px_-1px_rgba(0,0,0,0.25)] transition-all duration-300;
+    @apply bg-white/2 backdrop-blur-xl border border-white/6 rounded-xl shadow-[0_4px_24px_-1px_rgba(0,0,0,0.25)] transition-all duration-300;
   }
   .glass-panel:hover {
-    @apply border-white/[0.12] shadow-[0_10px_40px_-10px_rgba(0,0,0,0.5)] -translate-y-0.5;
+    @apply border-white/12 shadow-[0_10px_40px_-10px_rgba(0,0,0,0.5)] -translate-y-0.5;
   }
 
   .input-glass {
-    @apply bg-white/[0.03] border border-white/[0.10] rounded-lg px-4 py-3 text-white w-full outline-none transition-all duration-200 focus:border-[#f38020] focus:shadow-[0_0_0_1px_#f38020,0_0_15px_rgba(243,128,32,0.2)] focus:bg-white/[0.05];
+    @apply bg-white/3 border border-white/10 rounded-lg px-4 py-3 text-white w-full outline-none transition-all duration-200 focus:border-[#f38020] focus:shadow-[0_0_0_1px_#f38020,0_0_15px_rgba(243,128,32,0.2)] focus:bg-white/5;
   }
 
   .btn-orange {
@@ -135,10 +145,10 @@
   }
 
   .btn-ghost {
-    @apply bg-transparent text-slate-300 border border-white/[0.12] rounded-lg px-6 py-2.5 transition-all duration-200 hover:bg-white/[0.05] hover:text-white hover:border-white/30 cursor-pointer;
+    @apply bg-transparent text-slate-300 border border-white/12 rounded-lg px-6 py-2.5 transition-all duration-200 hover:bg-white/5 hover:text-white hover:border-white/30 cursor-pointer;
   }
 
-  .btn-secondary{
+  .btn-secondary {
     @apply px-6 py-2.5 transition-all duration-200 cursor-pointer;
   }
 }

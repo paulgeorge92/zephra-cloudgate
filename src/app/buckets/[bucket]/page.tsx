@@ -5,9 +5,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import AppLayout from '@/components/layout/AppLayout';
 import { Modal } from '@/components/ui/Modal';
-import { createR2Object, deleteR2Object, getR2BucketObjects, getR2BucketDomain, previewR2Object, getR2Bucket, getCloudflareConfig } from '@/lib/api';
+import { createR2Object, deleteR2Object, getR2BucketObjects, getR2BucketDomain, previewR2Object, getR2Bucket } from '@/lib/api';
 import { R2Bucket, R2Object } from '@shared/types';
-import { ArrowLeft, Upload, Trash2, RefreshCw, File, AlertTriangle, HardDrive, Folder, ChevronRight, Eye, Download, Copy, FileImage, FileText, Archive, ExternalLink } from 'lucide-react';
+import { ArrowLeft, Upload, Trash2, RefreshCw, File, AlertTriangle, Folder, ChevronRight, Eye, Download, Copy, FileImage, FileText, Archive } from 'lucide-react';
 import ManageInCloudflare, { useCloudflareAccountId } from '@/components/cloudflare/ManageInCloudflare';
 interface TreeNode {
   name: string;
@@ -391,7 +391,7 @@ export default function BucketDetailPage() {
           <div className="grid gap-4 md:grid-cols-4">
             <div className="rounded-lg border border-white/10 bg-black/20 p-3">
               <p className="text-[11px] uppercase tracking-[0.2em] text-slate-500">Created</p>
-              <p className="mt-1 text-sm text-white">{bucket.creation_date ? new Date(bucket.creation_date).toLocaleString() : '—'}</p>
+              <p className="mt-1 text-sm text-white">{bucket.creation_date ? new Date(bucket.creation_date).toLocaleString('en-in',{dateStyle: 'medium', timeStyle: 'short', hour12: false}) : '—'}</p>
             </div>
             <div className="rounded-lg border border-white/10 bg-black/20 p-3">
               <p className="text-[11px] uppercase tracking-[0.2em] text-slate-500">Storage class</p>
@@ -577,7 +577,7 @@ export default function BucketDetailPage() {
           ) : previewContent && previewItem?.contentType?.startsWith('image/') ? (
             <img src={previewContent} className="max-h-[60vh] w-full rounded-lg object-contain" alt={previewItem.name} />
           ) : previewContent ? (
-            <pre className="whitespace-pre-wrap break-words text-sm text-slate-300">{previewContent}</pre>
+            <pre className="whitespace-pre-wrap wrap-break-word text-sm text-slate-300">{previewContent}</pre>
           ) : (
             <p className="text-slate-400">This file cannot be previewed in the browser.</p>
           )}

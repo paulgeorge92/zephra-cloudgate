@@ -248,7 +248,7 @@ export default function ApplicationDetailPage() {
                         key={url}
                         href={/^https?:\/\//i.test(url) ? url : `https://${url}`}
                         target="_blank"
-                        className="flex items-center justify-between gap-3 rounded-lg border border-white/10 bg-white/[0.02] px-4 py-3 text-sm text-slate-200 hover:border-[#f38020]/30 hover:text-[#f38020] transition-all"
+                        className="flex items-center justify-between gap-3 rounded-lg border border-white/10 bg-white/2 px-4 py-3 text-sm text-slate-200 hover:border-[#f38020]/30 hover:text-[#f38020] transition-all"
                       >
                         <span className="font-mono truncate">{url}</span>
                         <ExternalLink className="w-4 h-4 shrink-0" />
@@ -281,7 +281,7 @@ export default function ApplicationDetailPage() {
                 </div>
                 {app.accessAppId && <p className="mb-3 text-sm text-slate-300">Linked Access application <span className="font-medium text-white">{app.accessName || app.accessAppId}</span></p>}
                 {app.accessUnavailable ? <p className="text-sm text-amber-300">The linked Access application could not be loaded.</p> : policy && (
-                  <div className="rounded-lg border border-white/10 bg-white/[0.02] p-4">
+                  <div className="rounded-lg border border-white/10 bg-white/2 p-4">
                     <p className={`text-sm font-semibold ${policy.tone}`}>{policy.title}</p>
                     <p className="text-xs text-slate-500 mt-2">{policy.detail}</p>
                   </div>

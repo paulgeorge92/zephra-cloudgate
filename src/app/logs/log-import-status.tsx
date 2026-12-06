@@ -4,7 +4,7 @@ import { Clock3, RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { GatewayLogImportStatus } from '@shared/types';
 import { getGatewayLogImportStatus } from '@/lib/api';
-import { formatGatewayLogTime } from '@/lib/gateway-log-time';
+import { formatGatewayLogTime } from '@shared/gateway-log-time';
 
 const categoryLabels = { dns: 'DNS', network: 'Network', http: 'HTTP' };
 

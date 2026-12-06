@@ -190,8 +190,8 @@ export default function FirewallDetailPage({ params }: { params: Promise<{ id: s
 
         <div className="flex flex-wrap items-end justify-between gap-4 border-b border-white/5 pb-8">
           <div className="flex items-center gap-6">
-            <div className="w-16 h-16 rounded-[2rem] flex items-center justify-center bg-gradient-to-br from-white/10 to-transparent border border-white/10 shadow-xl relative group overflow-hidden">
-              <div className="absolute inset-0 bg-gradient-to-tr from-[#f38020]/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500" />
+            <div className="w-16 h-16 rounded-4xl flex items-center justify-center bg-linear-to-br from-white/10 to-transparent border border-white/10 shadow-xl relative group overflow-hidden">
+              <div className="absolute inset-0 bg-linear-to-tr from-[#f38020]/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500" />
               {policy.type === 'DNS' && <Globe className="w-8 h-8 text-blue-400 relative z-10" />}
               {policy.type === 'NETWORK' && <Activity className="w-8 h-8 text-orange-400 relative z-10" />}
               {policy.type === 'HTTP' && <Shield className="w-8 h-8 text-purple-400 relative z-10" />}
@@ -235,7 +235,7 @@ export default function FirewallDetailPage({ params }: { params: Promise<{ id: s
                 <span className="text-xs font-black text-[#f38020]">IF</span>
               </div>
               <h3 className="text-xl font-bold text-white tracking-tight">Scope & Conditions</h3>
-              <div className="h-px flex-1 bg-gradient-to-r from-white/10 to-transparent ml-4" />
+              <div className="h-px flex-1 bg-linear-to-r from-white/10 to-transparent ml-4" />
             </div>
 
             <div className="space-y-6">
@@ -307,7 +307,7 @@ export default function FirewallDetailPage({ params }: { params: Promise<{ id: s
             <div className="glass-panel p-8 border-emerald-500/10 space-y-8">
               <div className="space-y-2 text-sm text-slate-300">
                 <p><strong className="text-white">Precedence</strong> {policy.precedence}</p>
-                {policy.expiration?.expires_at && <p><strong className="text-white">Expires</strong> {new Date(policy.expiration.expires_at).toLocaleString()}</p>}
+                {policy.expiration?.expires_at && <p><strong className="text-white">Expires</strong> {new Date(policy.expiration.expires_at).toLocaleString('en-in',{dateStyle: 'medium', timeStyle: 'short', hour12: false})}</p>}
                 {policy.schedule && <details><summary className="cursor-pointer font-semibold text-white">DNS schedule</summary>
                   <dl className="mt-2 space-y-1">{Object.entries(policy.schedule).map(([day, hours]) => <div className="flex gap-2" key={day}>
                     <dt className="capitalize text-slate-400">{day.replaceAll('_', ' ')}</dt><dd>{hours}</dd>
@@ -388,7 +388,7 @@ export default function FirewallDetailPage({ params }: { params: Promise<{ id: s
                   </div>
                   <div>
                     <span className="text-[9px] font-bold text-slate-500 uppercase block">Last Synchronized</span>
-                    <span className="text-sm text-white font-medium">{policy.updated_at ? new Date(policy.updated_at).toLocaleString() : 'Never'}</span>
+                    <span className="text-sm text-white font-medium">{policy.updated_at ? new Date(policy.updated_at).toLocaleString('en-in',{dateStyle: 'medium', timeStyle: 'short', hour12: false}) : 'Never'}</span>
                   </div>
                 </div>
               </div>
