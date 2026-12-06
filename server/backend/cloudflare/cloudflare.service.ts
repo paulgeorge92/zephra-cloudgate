@@ -983,11 +983,16 @@ export class CloudflareService {
     };
   }
 
-  async createGatewayLogReader(from: number, to: number) {
+  async createGatewayLogReader() {
     const client = await this.getClient();
     const reader = this.logPageReader(client);
-    const query = `from=${from}&to=${to}`;
-    return { accountId: client.accountId, dns: reader.dns(query), l4: reader.l4(query), http: reader.http(query) };
+    const query = (from: number, to: number) => `from=${from}&to=${to}`;
+    return {
+      accountId: client.accountId,
+      dns: (from: number, to: number) => reader.dns(query(from, to)),
+      l4: (from: number, to: number) => reader.l4(query(from, to)),
+      http: (from: number, to: number) => reader.http(query(from, to)),
+    };
   }
 
   async getTrafficLogs(dnsQuery: string, l4Query: string, httpQuery: string): Promise<CloudflareResponse<{ dns: CloudflareDNSLog[]; l4: CloudflareNetworkLog[]; http: CloudflareHTTPLog[] }>> {

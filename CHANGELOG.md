@@ -6,6 +6,7 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Added
 
+- Retry failed Gateway log windows on the next scheduled run, report skipped windows after a second failure, and resume collection by category after downtime.
 - Schedule Gateway log imports in Indian Standard Time and show the last successful fetch separately for DNS, Network, and HTTP.
 - Revoke WARP access for a physical device or delete the device and its registrations from Device Details. Review the affected enrollments before confirming.
 - Edit Cloudflare posture checks after reviewing affected Access and Gateway resources. Edit and filter device tags, review a profile assignment for a selected device, and revoke an individual WARP registration.

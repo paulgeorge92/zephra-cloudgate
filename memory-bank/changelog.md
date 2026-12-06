@@ -45,6 +45,7 @@ This is the durable feature/change ledger requested for the memory bank. Dates r
 
 ### Added
 
+- Retry the exact failed Gateway log window on the next scheduled run, record skips, and catch up independently by category (`LOG-04`).
 - Schedule Gateway log imports in IST and display the persisted last successful fetch and window end by category (`LOG-03`).
 - Revoke a device's WARP access or delete its Cloudflare device record and associated registrations. Preview the affected enrollments and verify the outcome before reporting success (`DEV-03`).
 - Edit existing device posture checks with an Access and Gateway impact review, find devices by tag, request an individual profile through Cloudflare targeting, and revoke a selected WARP registration (`DEV-03`).

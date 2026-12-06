@@ -433,3 +433,9 @@ This is an append-only operational record for meaningful repository work. It com
 - Committed LOG-02 as `ea941a7` before starting LOG-03. Gateway imports now evaluate the configured schedule in `Asia/Kolkata`. The scheduler reports invalid expressions without blocking startup and clears pending timers on shutdown.
 - Added an additive SQLite migration for per-account and per-category checkpoints. A category advances after a fully successful fetch, including empty windows. Failed and older windows preserve the current checkpoint. The authenticated Logs status endpoint returns UTC timestamps, which the Logs page displays in IST.
 - Verified the production build, changed-file lint, and 173 backend and launcher tests. A disposable database initialized with `db:init` matched the Prisma schema, and upgrade tests preserved existing records. Chromium verified IST formatting in different browser time zones and the mobile layout with mocked API data. Repository-wide lint reports six existing errors.
+
+## 2026-12-06 — Retry and skip Gateway log windows (LOG-04)
+
+- Committed LOG-03 as `a4b9bd4` before starting LOG-04. Added an additive SQLite migration to persist exact windows and attempt state by account and log category.
+- Retry a failed window on a later scheduled occurrence. A second failure marks the window skipped and advances collection past it. A skipped window preserves the last-success checkpoint. Catch-up processes up to seven windows of at most 24 hours per category per run. In-app notifications identify failed and skipped windows in IST.
+- Verified the production build, changed-file lint, 177 backend and launcher tests, and desktop and mobile Chromium rendering of the import-status panel. SQLite checks included restart recovery, overlapping claims, upgrade preservation, and schema alignment after both `db:init` and `prisma migrate deploy`. Cloudflare responses were mocked. Repository-wide lint still reports six existing errors.

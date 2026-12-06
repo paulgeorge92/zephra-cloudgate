@@ -18,7 +18,7 @@ There are no Prisma relations or foreign keys in the current schema. Connections
 | Setup and secrets | SQLite | `Configuration` key/value rows |
 | Tunnels, DNS, policies, lists, devices, firewall, R2 | Cloudflare | Fetched on demand; mostly not persisted |
 | Traffic logs | Cloudflare, then imported | Three local immutable log tables |
-| Import runs and per-category checkpoints | SQLite | `LogImportHistory`, `GatewayLogCheckpoint` |
+| Import runs, category checkpoints, and window attempts | SQLite | `LogImportHistory`, `GatewayLogCheckpoint`, `GatewayLogImportWindow` |
 | UI notifications | SQLite | `Notification` |
 | Access grant email delivery | SQLite | `AccessGrantEmail` |
 
@@ -96,6 +96,10 @@ Persists HTTP Gateway activity. `request_id` is unique; `session_id` is not. It 
 
 The composite primary key is `accountId` and `category`. The category is DNS, Network, or HTTP. `windowEnd` records the end of the last completed window and `lastSuccessfulFetchAt` records its completion time. Both are stored in UTC. The first fully successful fetch creates a checkpoint for that category, including when Cloudflare returns an empty window.
 
+### `GatewayLogImportWindow`
+
+The composite key is `accountId`, `category`, and `windowStart`. It stores the exact UTC start and end, attempts, retry state, scheduled occurrence, owning run, lease expiration, and last error. A successful or skipped window advances the collection boundary. A successful window updates `GatewayLogCheckpoint` in the same transaction.
+
 ### `Notification`
 
 | Field | Meaning |
@@ -155,7 +159,7 @@ WARP application records store the configured origin and tunnel and can optional
 
 ### Scheduled log import
 
-The scheduled importer creates a history record and reads one rolling 24-hour window from Cloudflare in bounded pages. It stores event timestamps as UTC and encodes structured fields once as SQLite JSON. Each page is transactional. Inserts skip conflicts on `query_id`, `session_id`, or `request_id` and preserve existing events. A failed page leaves earlier pages and successful categories available, and the run records the failed category and inserted and duplicate counts. Earlier rows keep their original JSON representation.
+The scheduled importer creates a history record and works from each category's latest completed or skipped boundary to the scheduled cutoff. It reads windows of up to 24 hours, with up to seven per category per run. Each page is transactional. Inserts skip conflicts on `query_id`, `session_id`, or `request_id`. A failed first attempt is retried on a later scheduled run for the same UTC range. A second failure marks the window skipped and leaves the previous successful checkpoint in place. Earlier saved pages remain available.
 
 ## 6. Schema/migration/initializer state
 
@@ -166,7 +170,7 @@ Committed migrations currently contain:
 3. `20261129000000_separate_local_admin_and_directory`: moves the administrator into `LocalAdmin`, separates its Cloudflare membership if present, and enforces unique directory emails and provider membership IDs.
 4. `20261130000000_separate_application_access_identity` adds the optional `accessAppId` and backfills legacy records from their existing IDs.
 
-`20261206000000_provision_notifications` creates the `Notification` table. `20261206010000_track_gateway_log_checkpoints` adds per-account category checkpoints. The standalone initializer applies both additive migrations on fresh and legacy databases. Prisma-managed databases apply pending committed migrations transactionally through the initializer.
+`20261206000000_provision_notifications` creates the `Notification` table. `20261206010000_track_gateway_log_checkpoints` adds per-account category checkpoints. `20261206020000_track_gateway_log_windows` adds import window history and retry state. The standalone initializer applies these additive migrations on fresh and legacy databases. Prisma-managed databases apply pending committed migrations transactionally through the initializer.
 
 Validate each schema change against a disposable empty SQLite file and an existing database. Check both the startup initializer and the Prisma migration schema.
 

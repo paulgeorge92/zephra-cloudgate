@@ -268,6 +268,22 @@ model GatewayLogCheckpoint {
   @@id([accountId, category])
 }
 
+model GatewayLogImportWindow {
+  accountId   String
+  category    String
+  windowStart DateTime
+  windowEnd   DateTime
+  status      String
+  attempts    Int
+  runId       String
+  cycleAt     DateTime
+  leaseUntil  DateTime?
+  finishedAt  DateTime?
+  lastError   String?
+
+  @@id([accountId, category, windowStart])
+}
+
 model Notification {
   id        String   @id @default(uuid())
   title     String

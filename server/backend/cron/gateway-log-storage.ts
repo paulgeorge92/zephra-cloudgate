@@ -15,7 +15,7 @@ type LogRow = Record<string, string | number | boolean | Date | null | undefined
 const maxSqlParameters = 900;
 
 export async function saveGatewayLogCheckpoint(
-  prisma: PrismaService, accountId: string, category: GatewayLogCategory, windowEnd: Date, completedAt: Date,
+  prisma: Pick<PrismaService, '$executeRaw'>, accountId: string, category: GatewayLogCategory, windowEnd: Date, completedAt: Date,
 ) {
   try {
     await prisma.$executeRaw`
