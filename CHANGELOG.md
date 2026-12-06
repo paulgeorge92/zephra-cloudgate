@@ -40,6 +40,7 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Fixed
 
+- Save scheduled Gateway traffic logs a page at a time, skip events already stored, and report incomplete windows. Initialize traffic logs, import history, and notifications on new and upgraded SQLite databases.
 - Verify edited posture settings after Cloudflare normalizes values or briefly returns an older version. Show a single save error with the affected settings and a reload action if verification still fails.
 - Edit device profile targeting as visual conditions and individual values, with Advanced Wirefilter available for complex expressions.
 - Decode device profile targeting rules into readable conditions and individual values in profile details and save review.

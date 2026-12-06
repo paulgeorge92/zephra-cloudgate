@@ -142,7 +142,7 @@ Retain completed items and record validation or link to the relevant change befo
 [Logs screen](../src/app/logs/page.tsx), [live proxy](../server/backend/logs), [cron importer](../server/backend/cron/cron.service.ts), [notifications](../server/backend/notifications), [schema](../prisma/schema.prisma).
 
 - [x] **LOG-01** Expose guarded Cloudflare DNS, network, and HTTP traffic proxy endpoints and a combined 24-hour fetch.
-- [ ] **LOG-02** **Partial.** Import logs to SQLite on a schedule. A rolling 24-hour importer and storage models exist. Add bounded pagination, idempotent ingestion, and reliable database provisioning.
+- [x] **LOG-02** Import a fixed rolling 24-hour window of DNS, Network, and HTTP logs on a schedule. Read bounded pages, skip stored provider IDs, and record inserted counts, duplicates, and incomplete categories. Provision traffic, history, and notifications on fresh and existing SQLite databases. Verified with [pagination tests](../server/backend/cloudflare/gateway-log-pagination.spec.ts), [importer tests on SQLite](../server/backend/cron/cron.service.spec.ts), and [startup upgrade tests](../scripts/dev-watch.spec.js).
 - [ ] **LOG-03** Use Indian Standard Time for scheduling and log displays. Track the last successful fetch separately for DNS, network, and HTTP.
 - [ ] **LOG-04** Retry a failed time window on the next run. Record a skipped window on the second failure and preserve successful categories.
 - [ ] **LOG-05** Keep traffic logs for one year and prune expired records. Confirm which sensitive fields the UI should expose.

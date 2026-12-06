@@ -138,6 +138,48 @@ test('dev SQLite initialization preserves existing records and records the upgra
     assert.ok(history[0].finished_at);
     assert.equal(db.prepare('SELECT count(*) AS count FROM "ApplicationRollback"').get().count, 0);
     assert.equal(db.prepare('SELECT count(*) AS count FROM "AccessGrantEmail"').get().count, 0);
+    assert.equal(db.prepare('SELECT count(*) AS count FROM "Notification"').get().count, 0);
+  });
+});
+
+test('SQLite startup provisions traffic tables on fresh and legacy databases without replacing existing rows', t => {
+  const fixture = mkdtempSync(path.join(tmpdir(), 'cloudgate-log-tables-'));
+  t.after(() => rmSync(fixture, { recursive: true, force: true }));
+  const root = path.join(__dirname, '..');
+  const initializer = path.join(__dirname, 'init-sqlite.js');
+  const run = dbPath => {
+    const env = { ...process.env, DATABASE_URL: 'file:' + dbPath };
+    delete env.NODE_OPTIONS;
+    const result = spawnSync(process.execPath, [initializer], { cwd: root, env, encoding: 'utf8', timeout: 10000 });
+    assert.equal(result.status, 0, result.stderr);
+  };
+  const fresh = path.join(fixture, 'fresh.db');
+  const legacy = path.join(fixture, 'legacy.db');
+  const tables = ['CloudflareDNSLog', 'CloudflareNetworkLog', 'CloudflareHTTPLog', 'LogImportHistory', 'Notification'];
+  const inspect = (dbPath, check) => {
+    const db = new Database(dbPath);
+    try { check(db); } finally { db.close(); }
+  };
+
+  run(fresh);
+  inspect(fresh, db => {
+    for (const table of tables) assert.equal(db.prepare('SELECT name FROM sqlite_master WHERE type = ? AND name = ?').get('table', table)?.name, table);
+    db.exec(`
+      INSERT INTO "Configuration" (id, name, value) VALUES ('legacy-setting', 'instance-name', 'Existing CloudGate');
+      INSERT INTO "LogImportHistory" (id, job_name, started_at, status) VALUES ('existing-run', 'Cloudflare logs', CURRENT_TIMESTAMP, 'SUCCESS');
+      INSERT INTO "Notification" (id, title, message) VALUES ('existing-notification', 'Saved notification', 'Test');
+      DROP TABLE "CloudflareHTTPLog";
+    `);
+  });
+  copyFileSync(fresh, legacy);
+  run(legacy);
+  run(legacy);
+  inspect(legacy, db => {
+    assert.equal(db.prepare('SELECT value FROM "Configuration" WHERE id = ?').get('legacy-setting').value, 'Existing CloudGate');
+    assert.equal(db.prepare('SELECT status FROM "LogImportHistory" WHERE id = ?').get('existing-run').status, 'SUCCESS');
+    assert.equal(db.prepare('SELECT title FROM "Notification" WHERE id = ?').get('existing-notification').title, 'Saved notification');
+    assert.equal(db.prepare('SELECT count(*) AS count FROM "CloudflareHTTPLog"').get().count, 0);
+    assert.ok(db.pragma('index_list(CloudflareHTTPLog)').some(index => index.name === 'CloudflareHTTPLog_request_id_key' && index.unique));
   });
 });
 

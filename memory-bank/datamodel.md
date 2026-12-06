@@ -1,6 +1,6 @@
 # Zephra CloudGate data model
 
-> Data-model snapshot: 2026-11-29. The Prisma schema defines the ORM shape. The migration and initializer gaps below affect fresh deployments.
+> The Prisma schema defines the ORM shape. Traffic log initialization and ingestion were updated on 2026-12-06.
 
 ## 1. Persistence architecture
 
@@ -151,7 +151,7 @@ WARP application records store the configured origin and tunnel and can optional
 
 ### Scheduled log import
 
-The cron creates history, fetches paginated 24-hour logs, maps epoch seconds to `Date`, serializes structured fields, performs three `createMany` calls, updates history, and creates a notification. There is no database transaction across these steps, so partial category imports are possible.
+The scheduled importer creates a history record and reads one rolling 24-hour window from Cloudflare in bounded pages. It stores event timestamps as UTC and encodes structured fields once as SQLite JSON. Each page is transactional. Inserts skip conflicts on `query_id`, `session_id`, or `request_id` and preserve existing events. A failed page leaves earlier pages and successful categories available, and the run records the failed category and inserted and duplicate counts. Earlier rows keep their original JSON representation.
 
 ## 6. Schema/migration/initializer state
 
@@ -162,9 +162,9 @@ Committed migrations currently contain:
 3. `20261129000000_separate_local_admin_and_directory`: moves the administrator into `LocalAdmin`, separates its Cloudflare membership if present, and enforces unique directory emails and provider membership IDs.
 4. `20261130000000_separate_application_access_identity` adds the optional `accessAppId` and backfills legacy records from their existing IDs.
 
-`Notification` still has no committed migration. The standalone initializer creates `LocalAdmin`, `User`, `Application`, and `Configuration` on a fresh database. The traffic, import-history, and notification tables are outside that initialization path.
+`20261206000000_provision_notifications` creates the `Notification` table additively. The standalone initializer reuses the original traffic and history table definitions on fresh and legacy databases and applies the notification migration. Prisma-managed databases apply pending committed migrations transactionally through the initializer.
 
-Before a production release, add a migration for every schema delta and validate it against a disposable empty SQLite file. Decide whether `db:init` remains supported; if so, make it apply migrations or keep its SQL fully aligned.
+Validate each schema change against a disposable empty SQLite file and an existing database. Check both the startup initializer and the Prisma migration schema.
 
 ## 7. Data integrity and evolution guardrails
 

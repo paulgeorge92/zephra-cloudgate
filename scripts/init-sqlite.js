@@ -21,6 +21,12 @@ function readMigration(name) {
   return fs.readFileSync(path.join(migrationsDir, name, 'migration.sql'), 'utf8');
 }
 
+function applyLegacyCreateMigration(name) {
+  // These historical migrations contain only CREATE TABLE and CREATE UNIQUE INDEX statements.
+  const source = readMigration(name).replace(/^CREATE (TABLE|UNIQUE INDEX)(?= ")/gm, 'CREATE $1 IF NOT EXISTS');
+  applyMigration(name, source);
+}
+
 function applyMigration(name, source) {
   // Older committed migrations supply their own outer transaction. The initializer
   // owns the transaction so the migration and its history are committed together.
@@ -84,40 +90,8 @@ function migratePrismaDatabase() {
 }
 
 function initializeLegacyDatabase() {
-  db.exec(`
-  CREATE TABLE IF NOT EXISTS "User" (
-    "id" TEXT NOT NULL PRIMARY KEY,
-    "email" TEXT NOT NULL,
-    "name" TEXT NOT NULL,
-    "role" TEXT NOT NULL,
-    "password" TEXT,
-    "cloudflareId" TEXT,
-    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-  );
-
-  CREATE UNIQUE INDEX IF NOT EXISTS "User_email_key" ON "User"("email");
-
-  CREATE TABLE IF NOT EXISTS "Application" (
-    "id" TEXT NOT NULL PRIMARY KEY,
-    "name" TEXT NOT NULL,
-    "logoUrl" TEXT,
-    "publicUrl" TEXT,
-    "destinationType" TEXT NOT NULL,
-    "destinationUrl" TEXT NOT NULL,
-    "exposureType" TEXT NOT NULL,
-    "tunnelId" TEXT,
-    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    "dnsRecordId" TEXT
-  );
-
-  CREATE TABLE IF NOT EXISTS "Configuration" (
-    "id" TEXT NOT NULL PRIMARY KEY,
-    "name" TEXT NOT NULL,
-    "value" TEXT NOT NULL
-  );
-`);
+  applyLegacyCreateMigration('20260628074909_add_cloudflare_logs_tables');
+  applyLegacyCreateMigration('20260628082618_add_log_import_history');
 
   const hasLocalAdmin = tableExists('LocalAdmin');
   const hasUnpublishedHostnames = tableExists('UnpublishedTunnelHostname');
@@ -135,6 +109,8 @@ function initializeLegacyDatabase() {
   for (const [, name] of pending) {
     applyMigration(name, readMigration(name));
   }
+  const notifications = '20261206000000_provision_notifications';
+  applyMigration(notifications, readMigration(notifications));
 }
 
 try {

@@ -420,3 +420,10 @@ This is an append-only operational record for meaningful repository work. It com
 
 - Added Device Details actions to revoke all WARP registrations on the selected device or delete the physical device and its registrations. The review lists affected users and registrations and requires a new confirmation when the scope changes. Revocation reloads the registrations tab. Verified deletion returns to the device inventory.
 - Verified the production build, lint for the device changes, 160 backend and launcher tests, and desktop and mobile Chromium workflows with mocked Cloudflare responses. The tests cover pagination, stale or incomplete reviews, scoped provider writes, and unverified outcomes. Repository-wide lint still reports six existing errors. Live Cloudflare writes remain unverified.
+
+## 2026-12-06 — Make scheduled traffic imports bounded and repeatable (LOG-02)
+
+- Committed DEV-03 as `affc63a` before starting LOG-02.
+- Scheduled Gateway log imports use one rolling 24-hour interval and process DNS, Network, and HTTP pages with bounded pagination and request timeouts. SQLite keeps existing events, reports duplicate IDs separately, and rolls back a failing page while preserving earlier commits.
+- The SQLite initializer provisions traffic and history tables using the existing migration definitions. An additive notification migration covers fresh, legacy, and Prisma-managed databases.
+- Validated the production build, changed-file lint, and 167 backend and launcher tests. A disposable SQLite database initialized through `db:init` and another initialized through `prisma migrate deploy` both matched the Prisma schema. Cloudflare traffic responses were mocked. Repository-wide lint reports six existing errors.

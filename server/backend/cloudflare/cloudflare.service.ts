@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unsafe-function-type */
 import { BadGatewayException, ConflictException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
 import { decrypt } from '../utils/crypto.util';
@@ -13,6 +12,7 @@ import type { CreateReusableList, ReferencedResourceKind, ReusableListChange, Re
 import type { CloudflareDeviceHistory, CloudflareDeviceRegistration, CloudflareDeviceTelemetry, CloudflareSyntheticTests } from './cloudflare.types';
 import type { CloudflareDeviceDeploymentGroup, CloudflareDeviceDexTest, CloudflareDeviceSettingsProfile } from './cloudflare.types';
 import type { DeviceProfileFallbackDomain, DeviceProfileType } from '../shared/types';
+import { collectGatewayLogs, gatewayLogPages } from './gateway-log-pagination';
 
 const CONFIG_KEYS = {
   CF_ACCOUNT_ID: 'cf_account_id',
@@ -971,25 +971,37 @@ export class CloudflareService {
     return await this.apiRequest<CloudflareTrafficLog<CloudflareHTTPLog>>('GET', `/accounts/${accountId}/gateway-analytics/activities/http${query ? `?${query}` : ''}`);
   }
 
-  async fetchPaginatedLogs(logFn: Function, query: string): Promise<CloudflareDNSLog[] | CloudflareNetworkLog[] | CloudflareHTTPLog[]> {
-    let page = 0;
-    let res;
-    const allLogs: any[] = [];
-    do {
-      res = await logFn(`${query ? `${query}&` : '?'}page=${++page}&limit=5000`);
-      allLogs.push(...(res.result.logs || []));
-    } while (res.result.logs.length > 0);
-    return allLogs;
+  private logPageReader(client: Awaited<ReturnType<CloudflareService['getClient']>>) {
+    const path = `/accounts/${client.accountId}/gateway-analytics/activities`;
+    const pages = <T>(category: string, suffix: string, query: string, id: (log: T) => string) =>
+      gatewayLogPages(category, query, id, params =>
+        this.apiRequest<CloudflareTrafficLog<T>>('GET', path + suffix, undefined, params, client));
+    return {
+      dns: (query: string) => pages<CloudflareDNSLog>('DNS', '', query, log => log.query_id),
+      l4: (query: string) => pages<CloudflareNetworkLog>('Network', '/l4', query, log => log.session_id),
+      http: (query: string) => pages<CloudflareHTTPLog>('HTTP', '/http', query, log => log.request_id),
+    };
+  }
+
+  async createGatewayLogReader(from: number, to: number) {
+    const reader = this.logPageReader(await this.getClient());
+    const query = `from=${from}&to=${to}`;
+    return { dns: reader.dns(query), l4: reader.l4(query), http: reader.http(query) };
   }
 
   async getTrafficLogs(dnsQuery: string, l4Query: string, httpQuery: string): Promise<CloudflareResponse<{ dns: CloudflareDNSLog[]; l4: CloudflareNetworkLog[]; http: CloudflareHTTPLog[] }>> {
     try {
-      const [dns, l4, http] = await Promise.all([this.fetchPaginatedLogs(this.getDNSLogs.bind(this), dnsQuery), this.fetchPaginatedLogs(this.getNetworkLogs.bind(this), l4Query), this.fetchPaginatedLogs(this.getHTTPLogs.bind(this), httpQuery)]);
+      const reader = this.logPageReader(await this.getClient());
+      const [dns, l4, http] = await Promise.all([
+        collectGatewayLogs(reader.dns(dnsQuery)),
+        collectGatewayLogs(reader.l4(l4Query)),
+        collectGatewayLogs(reader.http(httpQuery)),
+      ]);
       return {
         success: true,
         messages: [],
         errors: [],
-        result: { dns: dns as CloudflareDNSLog[], l4: l4 as CloudflareNetworkLog[], http: http as CloudflareHTTPLog[] }
+        result: { dns, l4, http }
       };
     } catch (e: unknown) {
       return {
