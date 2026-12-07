@@ -509,3 +509,8 @@ This is an append-only operational record for meaningful repository work. It com
 - Passed the 196 maintained tests, workflow validation, production build, and archive integrity checks. Both scan checks detected synthetic fixtures introduced and removed in one push range. Git Bash verified checksum rejection and existing-directory protection. Repository-wide lint reports three pre-existing errors in the Tunnels page and Dashboard charts.
 - The Windows installer passed the complete local smoke test on Node 22.23.5 and Node 24.22.1, including checksum rejection, fresh SQLite, existing-install protection, the setup endpoint, and the delivered home page. Verified recovery from a Windows directory sharing violation using a disposable file handle.
 - Native Linux installation and hosted GitHub publication await the first corresponding workflow run.
+
+## 2026-12-08 — Install Windows releases with public PowerShell downloads (OPS-07)
+
+- Updated the Windows installer to download public GitHub Release files over HTTPS. The installer uses the selected version or resolves the latest published version from its checksum manifest. Direct PowerShell invocation defaults to a new `CloudGate` folder under the caller's working directory.
+- Verified public access to the repository script and published v1.0.0 release. Installed the actual release in a disposable folder using the script piped into PowerShell. Passed the Windows smoke test for checksum rejection, existing-install protection, fresh SQLite, and packaged startup. Changed-file lint and a Gitleaks scan of the installer changes passed.

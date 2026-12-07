@@ -14,11 +14,41 @@ const tag = 'v' + version;
 const windows = process.platform === 'win32';
 const temporary = fs.mkdtempSync(path.join(tmpdir(), 'cloudgate-release-test-'));
 const commands = path.join(temporary, 'commands');
-const target = path.join(temporary, 'installed CloudGate');
+const target = path.join(temporary, windows ? 'CloudGate' : 'installed CloudGate');
 const shell = windows ? 'powershell.exe' : 'bash';
-const baseArgs = windows ? ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', 'scripts/install.ps1'] : ['scripts/install.sh'];
-const installArgs = windows ? [...baseArgs, '-Destination', target, '-Tag', tag] : [...baseArgs, target, tag];
-const fixture = `#!/usr/bin/env node
+const windowsFixture = String.raw`
+param([string] $Installer, [string] $Tag)
+
+function Invoke-WebRequest {
+  param([string] $Uri, [string] $OutFile, [switch] $UseBasicParsing)
+  $Version = $env:CLOUDGATE_SMOKE_TAG
+  $Archive = $env:CLOUDGATE_SMOKE_ARCHIVE
+  $Name = [IO.Path]::GetFileName($Archive)
+  $Base = 'https://github.com/paulgeorge92/zephra-cloudgate/releases'
+  $ChecksumRoute = if ($env:CLOUDGATE_SMOKE_TAMPER) { "download/$Version" } else { 'latest/download' }
+  switch -CaseSensitive ($Uri) {
+    "$Base/$ChecksumRoute/SHA256SUMS" {
+      if ($env:CLOUDGATE_SMOKE_TAMPER) {
+        Set-Content -LiteralPath $OutFile -Value (('0' * 64) + "  $Name") -Encoding ascii
+      } else {
+        Copy-Item -LiteralPath "$Archive.sha256" -Destination $OutFile
+      }
+    }
+    "$Base/download/$Version/$Name" {
+      Copy-Item -LiteralPath $Archive -Destination $OutFile
+    }
+    default { throw "Unexpected release URL $Uri" }
+  }
+}
+
+$InstallerText = [IO.File]::ReadAllText($Installer)
+if ($Tag) {
+  & ([scriptblock]::Create($InstallerText)) -Tag $Tag -Destination './CloudGate'
+} else {
+  $InstallerText | Invoke-Expression
+}
+`;
+const linuxFixture = `#!/usr/bin/env node
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
@@ -31,9 +61,21 @@ fs.writeFileSync(path.join(destination, 'SHA256SUMS'), sums);
 `;
 
 function install(tamper, quiet) {
-  const env = { ...process.env, PATH: commands + path.delimiter + process.env.PATH, CLOUDGATE_SMOKE_ARCHIVE: archive };
+  const env = {
+    ...process.env,
+    CLOUDGATE_SMOKE_ARCHIVE: archive,
+    CLOUDGATE_SMOKE_TAG: tag,
+  };
+  const args = windows
+    ? ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File',
+      path.join(commands, 'windows-installer.ps1'), path.join(root, 'scripts', 'install.ps1')]
+    : ['scripts/install.sh', target, tag];
+  if (!windows) env.PATH = commands + path.delimiter + process.env.PATH;
   if (tamper) env.CLOUDGATE_SMOKE_TAMPER = '1';
-  const result = spawnSync(shell, installArgs, { cwd: root, stdio: quiet ? 'pipe' : 'inherit', env, encoding: 'utf8' });
+  if (windows && tamper) args.push('-Tag', tag);
+  const result = spawnSync(shell, args, {
+    cwd: windows ? temporary : root, stdio: quiet ? 'pipe' : 'inherit', env, encoding: 'utf8',
+  });
   if (result.error) throw result.error;
   return result;
 }
@@ -41,8 +83,8 @@ function install(tamper, quiet) {
 async function smoke() {
   assert.ok(fs.statSync(archive).isFile());
   fs.mkdirSync(commands);
-  fs.writeFileSync(path.join(commands, windows ? 'gh.cjs' : 'gh'), fixture, { mode: 0o755 });
-  if (windows) fs.writeFileSync(path.join(commands, 'gh.cmd'), '@"' + process.execPath + '" "%~dp0gh.cjs" %*\r\n');
+  fs.writeFileSync(path.join(commands, windows ? 'windows-installer.ps1' : 'gh'),
+    windows ? windowsFixture : linuxFixture, { mode: 0o755 });
 
   const tampered = install(true, true);
   assert.notEqual(tampered.status, 0, 'Installer must reject a corrupt download.');

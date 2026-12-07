@@ -191,7 +191,8 @@ Retain completed items and record validation or link to the relevant change befo
 - [x] **OPS-06** Publish Windows ZIP and Linux tar.gz archives, installers, and SHA-256 checksums from approved version tags that match the package and lockfile. Validate both archives before publishing. [Tag workflow](../.github/workflows/release.yml), [release runbook](release.md).
   - [x] Verify archive contents, the source manifest, SHA-256, repeatable ZIP and tar.gz fixture output, and rejection of a mismatched tag.
   - [ ] Observe publication from the first approved GitHub version tag.
-- [x] **OPS-07** Download and verify private GitHub release archives through authenticated PowerShell and Bash installers. Provision fresh installations with secure secrets and SQLite, and preserve existing installations. [Installer smoke checks](../scripts/smoke-release.js).
+- [x] **OPS-07** Download and verify public GitHub release archives on Windows using PowerShell alone. Support direct invocation from the repository, a selected destination, and the latest or a pinned release. Provision fresh installations with secure secrets and SQLite, and preserve existing installations. [Installer smoke checks](../scripts/smoke-release.js).
+  - [x] Install the published Windows `v1.0.0` asset with anonymous HTTPS. Verify direct PowerShell invocation, checksum rejection, existing-directory protection, SQLite initialization, and packaged startup.
   - [x] Verify the Windows installer and packaged server on Node 22.23.5 and Node 24.22.1. Recover from transient Windows file locks during the final move. Verify checksum rejection and existing-directory protection for the Bash installer with local fixtures.
   - [ ] Verify the native Linux installer and authenticated release downloads on GitHub.
 - [ ] **OPS-08** Add Settings release discovery and a confirmed native update flow with artifact integrity checks and recovery on failure.

@@ -45,17 +45,24 @@ The release command needs Git and Python 3. It runs Prisma generation, Next's pr
 
 ## Install a portable release
 
-Install Node.js 22.12 or later in the Node 22 line, or use Node 24 on a Windows or Linux x64 host. Install GitHub CLI and use `gh auth login` with an account that can read the repository. Headless installations can use a repository-scoped read token in `GH_TOKEN`. Download the platform's installer from the desired GitHub Release. The version shown below is an example.
+Install Node.js 22.12 or later in the Node 22 line, or use Node 24 on a Windows or Linux x64 host.
 
-Windows PowerShell:
+On Windows, open PowerShell in the parent directory where you want to create the `CloudGate` folder. The script downloads the latest published Windows release and its checksum over public HTTPS.
 
 ```powershell
-gh release download v1.0.0 --repo paulgeorge92/zephra-cloudgate --pattern install.ps1
-.\install.ps1 -Destination .\CloudGate -Tag v1.0.0
+irm 'https://raw.githubusercontent.com/paulgeorge92/zephra-cloudgate/refs/heads/main/scripts/install.ps1' | iex
 .\CloudGate\scripts\start.ps1
 ```
 
-Linux Bash:
+For a named destination or a pinned release, pass arguments to the downloaded script.
+
+```powershell
+$installer = irm 'https://raw.githubusercontent.com/paulgeorge92/zephra-cloudgate/refs/heads/main/scripts/install.ps1'
+& ([scriptblock]::Create($installer)) -Destination 'C:\Apps\CloudGate' -Tag v1.0.0
+& 'C:\Apps\CloudGate\scripts\start.ps1'
+```
+
+On Linux, use GitHub CLI to download and run the Bash installer.
 
 ```bash
 gh release download v1.0.0 --repo paulgeorge92/zephra-cloudgate --pattern install.sh
@@ -63,7 +70,7 @@ bash install.sh ./CloudGate v1.0.0
 bash ./CloudGate/scripts/start.sh
 ```
 
-The optional repository parameter is `-Repository owner/repo` on Windows and the third positional argument on Linux. Omit the tag to use the latest published release. The installers verify SHA-256 and verify the version and platform inside the archive before installing production dependencies. They generate secrets and initialize SQLite in a temporary directory, then move the ready installation into the requested destination. Select a new destination for a fresh installation. After starting CloudGate, open `http://localhost:3000` to complete setup.
+The optional repository parameter is `-Repository owner/repo` on Windows and the third positional argument on Linux. Omit the tag to use the latest published release. The installers verify SHA-256 and verify the version and platform inside the archive before installing production dependencies. They generate secrets and initialize SQLite in a temporary directory, then move the ready installation into the requested destination. Select a new destination for a fresh installation. After starting CloudGate, open `http://127.0.0.1:3000` to complete setup.
 
 ## Data, upgrades, and rollback
 
