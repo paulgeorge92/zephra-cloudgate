@@ -196,16 +196,15 @@ The utility captures stdout/stderr, rejects on process launch errors or non-zero
 - `npm start`: runs `dist-server/server/index.js`.
 - `npm run db:init` applies pending committed migrations and records them together in a SQLite transaction when Prisma migration history exists. Development and packaged startup invoke the same initializer. The initializer provisions core, traffic, history, and notification tables for legacy databases and applies known upgrades in place.
 - `npm run prisma:push` pushes schema state; prefer committed migrations for durable changes.
-- `npm run release` builds/copies a portable release bundle. Docker uses Node 22, builds the app, persists `./data` to `/app/data`, initializes SQLite, then starts the single-port server.
+- `npm test` runs the maintained Node test suite. `npm run release` always rebuilds and creates the native x64 ZIP or tar.gz with a SHA-256 sidecar and a source manifest. `npm run release:smoke -- <archive>` verifies the real installer and starts the extracted application against fresh SQLite.
+- Branch pushes and version tags reuse the same GitHub Actions validation. Both Windows and Linux builds must pass before the tag job publishes archives, installers, and `SHA256SUMS`. The private-repository installers use GitHub CLI authentication and stage fresh installs in a temporary sibling directory. See the [release runbook](../memory-bank/release.md).
+- Docker uses Node 22, builds the app, persists `./data` to `/app/data`, initializes SQLite, then starts the single-port server.
 
 ## Current risks and work-in-progress signals
 
 - The existing `README.md` is still the default Next.js scaffold. This memory bank and `ARCHITECTURE_AND_TDD.md` are more useful technical references.
-- Automated tests cover setup resume and verification, administrator account workflows, and the identity migration. There is no package-wide test command. Lint and build have separate npm scripts.
-- The standalone initializer covers only the core tables. The committed Prisma migration chain also creates traffic log and import-history tables. `Notification` still needs a migration.
 - `executePowerShellCommand` bypasses PowerShell execution policy and accepts raw command text. Restrict future callers to fixed command templates with validated arguments, and do not expose arbitrary command execution through an HTTP API.
-- The current working tree has uncommitted changes in application/dashboard/settings/sidebar/setup/API/Cloudflare/cron/schema areas and untracked R2, import, notification, bucket, and utility source. Treat them as active user work, not historical baseline.
-- Build outputs (`dist-server`) and local SQLite data are currently tracked/modified, so inspect diffs carefully and avoid manual generated-file edits.
+- The release guard rejects tracked runtime data and scans the checked-out tree and branch push range. Older commits can still contain removed runtime files. Prior history review is tracked under OPS-10.
 
 ## Development decision guide
 

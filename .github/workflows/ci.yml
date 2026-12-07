@@ -1,0 +1,15 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - '**'
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    uses: ./.github/workflows/validate-artifacts.yml
+    with:
+      push_before: ${{ github.event.before }}

@@ -27,6 +27,7 @@ async function bootstrap() {
 
   const nestApp = await NestFactory.create(AppModule, new ExpressAdapter(apiServer), {
     logger: ['error', 'warn', 'log'],
+    abortOnError: false,
   });
   nestApp.useGlobalFilters(new HttpExceptionFilter());
   nestApp.setGlobalPrefix('v1');
@@ -44,5 +45,5 @@ async function bootstrap() {
 
 bootstrap().catch((error) => {
   console.error('Failed to start Zephra CloudGate', error);
-  process.exit(1);
+  process.exitCode = 1;
 });

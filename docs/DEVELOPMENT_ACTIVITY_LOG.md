@@ -500,3 +500,12 @@ This is an append-only operational record for meaningful repository work. It com
 - Added optional server-side R2 S3 credentials, sequential 16 MiB multipart requests, a bounded transient-part retry, and signed create-only completion. The server cleans up canceled and expired sessions. The standard Cloudflare REST path serves files up to 300 MB.
 - Added browser-native attachment downloads using a short-lived, single-use grant bound to the verified administrator session, account, bucket, and key. The grant's secret travels in a path-scoped HttpOnly cookie.
 - Verified the production build, 196 tests, and changed-file lint. The authenticated tests covered multipart completion and cancellation, exact bytes, and grant replay rejection with local fixtures. A local HTTP check verified the S3 SDK signed the create-only header and encoded the object key. Desktop and mobile Chromium verified progress, cancellation, part retry, and a native HTTP download. Repository-wide lint reports six existing errors.
+
+## 2026-12-07 — Add portable release automation and installers (OPS-05, OPS-06, OPS-07)
+
+- Committed R2-07 as `f054e4d` before starting release automation. Added branch validation, native x64 Windows and Linux builds, and tag-based publishing that waits for both archives to pass.
+- Added tracked-file checks and Gitleaks scans. Removed `backend/data.db` from the Git index and confirmed that the working file remains. OPS-10 covers historical copies.
+- Added SHA-256 verification, staged PowerShell and Bash installers for private GitHub Releases, and a fresh SQLite provisioning and startup smoke test. Added version-pinned npm install-script approvals for the native dependencies.
+- Passed the 196 maintained tests, workflow validation, production build, and archive integrity checks. Both scan checks detected synthetic fixtures introduced and removed in one push range. Git Bash verified checksum rejection and existing-directory protection. Repository-wide lint reports three pre-existing errors in the Tunnels page and Dashboard charts.
+- The Windows installer passed the complete local smoke test on Node 22.23.5 and Node 24.22.1, including checksum rejection, fresh SQLite, existing-install protection, the setup endpoint, and the delivered home page. Verified recovery from a Windows directory sharing violation using a disposable file handle.
+- Native Linux installation and hosted GitHub publication await the first corresponding workflow run.

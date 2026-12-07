@@ -185,9 +185,15 @@ Retain completed items and record validation or link to the relevant change befo
   - [x] Keep Node watch dependency messages out of Next.js workers while retaining development reloads. [Launcher regression coverage](../scripts/dev-watch.spec.js).
 - [ ] **OPS-03** **Partial.** Align clean initialization, committed migrations, and upgrade paths, including Notification. Test empty databases and existing installations.
 - [ ] **OPS-04** **Partial.** Protect Cloudflare and SMTP secrets. Encryption at rest exists. Remove decrypted secrets from browser responses, require secure deployment keys, and keep credentials out of diagnostics and artifacts.
-- [ ] **OPS-05** Add GitHub Actions CI on pushes to build and test, scan for secrets, and produce validated x64/amd64 artifacts.
-- [ ] **OPS-06** Add a separate GitHub release workflow triggered by an approved version tag. Produce reproducible Windows and Linux x64/amd64 artifacts for Node 22 or later. Authenticate private release downloads.
-- [ ] **OPS-07** Provide Windows PowerShell and Linux first-install scripts that download verified release artifacts and provision a clean installation.
+- [x] **OPS-05** Gate branch pushes on secret and tracked-runtime-file scans, then build, test, and smoke-test Windows and Linux x64 archives against clean SQLite databases. [CI workflow](../.github/workflows/ci.yml), [shared validation](../.github/workflows/validate-artifacts.yml).
+  - [x] Validate workflow definitions and verify that both scanners detect synthetic files introduced and removed in the same push range. Run the 196 maintained tests.
+  - [ ] Observe the first hosted Windows and Linux matrix run after the feature is pushed.
+- [x] **OPS-06** Publish Windows ZIP and Linux tar.gz archives, installers, and SHA-256 checksums from approved version tags that match the package and lockfile. Validate both archives before publishing. [Tag workflow](../.github/workflows/release.yml), [release runbook](release.md).
+  - [x] Verify archive contents, the source manifest, SHA-256, repeatable ZIP and tar.gz fixture output, and rejection of a mismatched tag.
+  - [ ] Observe publication from the first approved GitHub version tag.
+- [x] **OPS-07** Download and verify private GitHub release archives through authenticated PowerShell and Bash installers. Provision fresh installations with secure secrets and SQLite, and preserve existing installations. [Installer smoke checks](../scripts/smoke-release.js).
+  - [x] Verify the Windows installer and packaged server on Node 22.23.5 and Node 24.22.1. Recover from transient Windows file locks during the final move. Verify checksum rejection and existing-directory protection for the Bash installer with local fixtures.
+  - [ ] Verify the native Linux installer and authenticated release downloads on GitHub.
 - [ ] **OPS-08** Add Settings release discovery and a confirmed native update flow with artifact integrity checks and recovery on failure.
 - [ ] **OPS-09** Verify deployment and updates on amd64 Docker Compose. Operator-run image updates are the current proposal.
 - [ ] **OPS-10** Review Git history for database files, secrets, and generated output before any public repository switch. Exclude local databases, config, and uploads from release artifacts.

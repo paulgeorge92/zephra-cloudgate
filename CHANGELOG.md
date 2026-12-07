@@ -6,6 +6,10 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Added
 
+- Validate branch pushes with tracked-file and secret scans. Build and smoke-test Windows and Linux x64 archives on native GitHub Actions runners.
+- Publish tested ZIP and tar.gz archives, authenticated installers, and SHA-256 checksums from version tags that match the package and lockfile.
+- Install CloudGate from a private GitHub release using PowerShell on Windows or Bash on Linux. The installer verifies the archive and provisions fresh SQLite storage and instance secrets before publishing the installation directory.
+
 - Show byte-level R2 upload progress, cancel the active transfer and remaining queue, and support multipart uploads with optional R2 S3 credentials.
 - Stream R2 downloads through the browser's native download manager using short-lived single-use grants for private files.
 - Verify R2 buckets are empty before enabling deletion, and recheck their contents on confirmation. Show Cloudflare's reason when it blocks deletion.

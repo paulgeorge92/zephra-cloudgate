@@ -33,7 +33,8 @@ test('compares normalized keys without collapsing distinct URL paths or plus-add
   assert.equal(key('IP', '192.0.2.17/24'), key('IP', '192.0.2.0/24'));
   assert.equal(key('IP', '2001:0db8:0000:0000::1/64'), key('IP', '2001:db8::/64'));
   assert.equal(key('DEVICE', '123E4567-E89B-12D3-A456-426614174000'), key('DEVICE', '123e4567e89b12d3a456426614174000'));
+  const canonicalAaguid = '123e4567e89b12d3a456426614174000';
   assert.deepEqual(checkReusableListEntry('AAGUID', '123E4567-E89B-12D3-A456-426614174000'),
-    { key: '123e4567e89b12d3a456426614174000', value: '123e4567e89b12d3a456426614174000' });
+    { key: canonicalAaguid, value: canonicalAaguid });
   assert.equal(key('DEVICE', 'legacy value'), 'legacy value');
 });

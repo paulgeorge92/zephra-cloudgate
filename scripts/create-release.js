@@ -1,249 +1,74 @@
-const fs = require('fs');
-const path = require('path');
-const { execSync } = require('child_process');
+/* eslint-disable @typescript-eslint/no-require-imports -- Standalone release command. */
+const fs = require('node:fs');
+const path = require('node:path');
+const { tmpdir } = require('node:os');
+const { createHash } = require('node:crypto');
+const { execFileSync, spawnSync } = require('node:child_process');
 
 const root = path.resolve(__dirname, '..');
-const pkgPath = path.join(root, 'package.json');
-const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
-const releaseRoot = path.join(root, 'release');
-const bundleName = `${pkg.name}-${pkg.version}-${process.platform}-${process.arch}`;
-const bundleDir = path.join(releaseRoot, bundleName);
+const pkg = require('../package.json');
+const lock = require('../package-lock.json');
+const tag = 'v' + pkg.version;
+const platform = { win32: 'windows', linux: 'linux' }[process.platform];
+if (!platform || process.arch !== 'x64' || Number(process.versions.node.split('.')[0]) < 22) {
+  throw new Error('Build releases on Windows or Linux x64 with Node.js 22 or later.');
+}
+if (!/^v\d+\.\d+\.\d+$/.test(tag) || lock.version !== pkg.version || lock.packages?.['']?.version !== pkg.version) {
+  throw new Error('The package and lockfile must agree on a stable semantic version.');
+}
+const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+const commit = git('rev-parse', 'HEAD');
+const dirty = git('status', '--porcelain');
+if (process.env.CLOUDGATE_RELEASE_TAG && (process.env.CLOUDGATE_RELEASE_TAG !== tag ||
+    git('rev-parse', 'refs/tags/' + tag + '^{commit}') !== commit || dirty)) {
+  throw new Error('Publishing requires a clean checkout of the tag matching package.json.');
+}
+const epoch = git('show', '-s', '--format=%ct', commit);
+const destination = path.resolve(process.argv[2] || path.join(root, 'out', 'release'));
+const label = 'zephra-cloudgate-' + tag + '-' + platform + '-amd64';
+const filename = label + (platform === 'windows' ? '.zip' : '.tar.gz');
+const archive = path.join(destination, filename);
+const work = fs.mkdtempSync(path.join(tmpdir(), 'cloudgate-package-'));
+const payload = path.join(work, 'payload');
+const compiled = path.join(work, 'dist-server');
 
-const requiredEntries = [
-  'package.json',
-  'package-lock.json',
-  'prisma',
-  'prisma.config.ts',
-  'public',
-  '.next',
-  'dist-server',
-  'scripts/init-sqlite.js',
-  '.env.example'
-];
+function run(command, args, env = process.env) {
+  const result = spawnSync(command, args, { cwd: root, env, stdio: 'inherit' });
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw new Error(command + ' failed.');
+}
 
-function runBuildIfNeeded() {
-  const hasNext = fs.existsSync(path.join(root, '.next'));
-  const hasDist = fs.existsSync(path.join(root, 'dist-server'));
-  if (hasNext && hasDist) {
-    return;
+try {
+  if (fs.existsSync(archive)) throw new Error('Choose a new output directory or remove the prior archive first.');
+  run(process.execPath, ['scripts/check-release-files.js']);
+  if (!process.env.npm_execpath) throw new Error('Run this command using npm run release.');
+  run(process.execPath, [process.env.npm_execpath, 'run', 'build', '--', '--outDir', compiled, '--incremental', 'false'],
+    { ...process.env, NEXT_TELEMETRY_DISABLED: '1', CLOUDGATE_BUILD_ID: commit });
+
+  const trackedAssets = git('ls-files', '-z', '--', 'prisma', 'public').split('\0').filter(Boolean);
+  const entries = ['package.json', 'package-lock.json', 'prisma.config.ts', '.env.example', ...trackedAssets,
+    'scripts/init-sqlite.js', 'scripts/release-runtime.js', 'scripts/start.sh', 'scripts/start.ps1'];
+  for (const entry of entries) fs.cpSync(path.join(root, entry), path.join(payload, entry));
+  fs.cpSync(compiled, path.join(payload, 'dist-server'), { recursive: true });
+
+  const nextDir = path.join(root, '.next');
+  for (const entry of fs.readdirSync(nextDir, { withFileTypes: true })) {
+    if (!['server', 'static', 'BUILD_ID', 'package.json'].includes(entry.name) &&
+        !/(?:manifest|server-files)\.(?:json|js)$/.test(entry.name)) continue;
+    fs.cpSync(path.join(nextDir, entry.name), path.join(payload, '.next', entry.name), { recursive: true });
   }
-
-  console.log('Build outputs missing. Running `npm run build`...');
-  execSync('npm run build', { stdio: 'inherit', cwd: root });
-}
-
-function removeExistingBundle() {
-  if (fs.existsSync(bundleDir)) {
-    console.log(`Removing existing bundle at ${bundleDir}`);
-    fs.rmSync(bundleDir, { recursive: true, force: true });
+  if (fs.readFileSync(path.join(payload, '.next', 'BUILD_ID'), 'utf8').trim() !== commit) {
+    throw new Error('The Next build does not match the requested source revision.');
   }
+  fs.writeFileSync(path.join(payload, 'release.json'),
+    JSON.stringify({ version: pkg.version, tag, commit, dirty: Boolean(dirty), platform, arch: 'amd64', node: process.version }, null, 2) + '\n');
+  fs.mkdirSync(destination, { recursive: true });
+  const staged = path.join(work, filename);
+  run(platform === 'linux' ? 'python3' : 'python', ['scripts/release-archive.py', payload, staged, epoch]);
+  fs.copyFileSync(staged, archive, fs.constants.COPYFILE_EXCL);
+  const digest = createHash('sha256').update(fs.readFileSync(archive)).digest('hex');
+  fs.writeFileSync(archive + '.sha256', digest + '  ' + filename + '\n');
+  console.log('Created ' + archive);
+} finally {
+  fs.rmSync(work, { recursive: true, force: true });
 }
-
-function copyEntry(entry) {
-  const src = path.join(root, entry);
-  const dest = path.join(bundleDir, entry);
-
-  if (!fs.existsSync(src)) {
-    throw new Error(`Required release entry not found: ${entry}`);
-  }
-
-  fs.cpSync(src, dest, { recursive: true, dereference: true });
-}
-
-function createBundleDir() {
-  fs.mkdirSync(bundleDir, { recursive: true });
-}
-
-function writeRunScripts() {
-  const sh = `#!/usr/bin/env bash
-set -e
-
-if ! command -v node >/dev/null 2>&1; then
-  echo "Node.js is not installed. Install Node.js 18+ and try again."
-  exit 1
-fi
-
-if ! command -v npm >/dev/null 2>&1; then
-  echo "npm is not installed. Install Node.js and try again."
-  exit 1
-fi
-
-if [ ! -d "node_modules" ]; then
-  echo "First-time setup..."
-  echo "Installing production dependencies..."
-  npm ci --production
-  
-  echo "Creating uploads directory..."
-  mkdir -p data/uploads
-  
-  echo "Initializing SQLite database..."
-  node scripts/init-sqlite.js
-fi
-
-echo "Starting Zephra CloudGate..."
-npm start
-`;
-
-  const ps1 = `if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
-  Write-Error 'Node.js is not installed. Install Node.js 18+ and try again.'
-  exit 1
-}
-
-if (-not (Get-Command npm -ErrorAction SilentlyContinue)) {
-  Write-Error 'npm is not installed. Install Node.js and try again.'
-  exit 1
-}
-
-if (-not (Test-Path 'node_modules')) {
-  Write-Host 'First-time setup...'
-  Write-Host 'Installing production dependencies...'
-  npm ci --production
-  
-  Write-Host 'Creating uploads directory...'
-  New-Item -ItemType Directory -Path data/uploads -Force | Out-Null
-  
-  Write-Host 'Initializing SQLite database...'
-  node scripts/init-sqlite.js
-}
-
-Write-Host 'Starting Zephra CloudGate...'
-npm start
-`;
-
-  fs.writeFileSync(path.join(bundleDir, 'run.sh'), sh, 'utf8');
-  fs.chmodSync(path.join(bundleDir, 'run.sh'), 0o755);
-  fs.writeFileSync(path.join(bundleDir, 'run.ps1'), ps1, 'utf8');
-}
-
-function writeReadme() {
-  const content = `# Zephra CloudGate Release Bundle
-
-This bundle contains the compiled production application artifacts needed to run Zephra CloudGate.
-
-## Files included
-
-- package.json
-- package-lock.json
-- prisma/
-- prisma.config.ts
-- public/
-- .next/
-- dist-server/
-- scripts/init-sqlite.js
-- .env.example
-- run.sh / run.ps1 (first-time setup + start)
-- start.sh / start.ps1 (start only)
-
-## Setup (First time only)
-
-1. Copy ".env.example" to ".env" and update the required values
-2. Run the startup script (it will auto-detect first-time setup):
-   - **Linux/macOS:** 
-     \`\`\`bash
-     ./run.sh
-     \`\`\`
-   - **Windows PowerShell:**
-     \`\`\`powershell
-     .\\run.ps1
-     \`\`\`
-
-The script will:
-- Install production dependencies
-- Create the uploads directory
-- Initialize the SQLite database
-- Start the app
-
-## Starting the app (After setup)
-
-After the first run, use the quick-start scripts:
-
-    ./start.sh       # Linux/macOS
-    .\\start.ps1     # Windows PowerShell
-
-Or use npm start directly:
-
-    npm start
-
-Both will only start the app (no setup re-runs).
-
-## Manual steps (if preferred)
-
-Instead of using scripts:
-
-    npm ci --production
-    mkdir -p data/uploads
-    node scripts/init-sqlite.js
-    npm start
-
-## Environment variables
-
-Required values in ".env":
-
-- **NODE_ENV**: production
-- **PORT**: 3000 (or your preferred port)
-- **HOST**: 0.0.0.0
-- **DATABASE_URL**: file:./data/data.db (or absolute path)
-- **UPLOADS_DIR**: ./data/uploads (or absolute path)
-- **JWT_SECRET**: Generate a secure random string (min 32 chars)
-- **ENCRYPTION_KEY**: 32-character hex string
-
-## Logs and troubleshooting
-
-After startup, the app logs will appear in the console. Check:
-
-- http://localhost:3000 - main UI
-- http://localhost:3000/api/v1 - API endpoint
-
-If the app doesn't start, verify:
-
-1. Node.js 18+ is installed: node --version
-2. .env file exists and has valid values
-3. data/uploads directory is writable
-`;
-  fs.writeFileSync(path.join(bundleDir, 'README_RUN.md'), content, 'utf8');
-}
-
-function writeDirectStartScripts() {
-  const startSh = `#!/usr/bin/env bash
-set -e
-
-if ! command -v node >/dev/null 2>&1; then
-  echo "Node.js is not installed. Install Node.js 18+ and try again."
-  exit 1
-fi
-
-echo "Starting Zephra CloudGate..."
-npm start
-`;
-
-  const startPs1 = `if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
-  Write-Error 'Node.js is not installed. Install Node.js 18+ and try again.'
-  exit 1
-}
-
-Write-Host 'Starting Zephra CloudGate...'
-npm start
-`;
-
-  fs.writeFileSync(path.join(bundleDir, 'start.sh'), startSh, 'utf8');
-  fs.chmodSync(path.join(bundleDir, 'start.sh'), 0o755);
-  fs.writeFileSync(path.join(bundleDir, 'start.ps1'), startPs1, 'utf8');
-}
-
-function createRelease() {
-  runBuildIfNeeded();
-  removeExistingBundle();
-  createBundleDir();
-
-  for (const entry of requiredEntries) {
-    copyEntry(entry);
-  }
-
-  writeRunScripts();
-  writeDirectStartScripts();
-  writeReadme();
-
-  console.log(`Release bundle created at ${bundleDir}`);
-}
-
-createRelease();

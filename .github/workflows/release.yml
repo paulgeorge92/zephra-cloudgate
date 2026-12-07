@@ -1,0 +1,63 @@
+name: Publish release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    uses: ./.github/workflows/validate-artifacts.yml
+    with:
+      release_tag: ${{ github.ref_name }}
+
+  publish:
+    needs: validate
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: cloudgate-validated-amd64
+          path: artifacts
+      - name: Prepare release assets
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          cp scripts/install.sh scripts/install.ps1 artifacts/
+          cd artifacts
+          linux="zephra-cloudgate-$RELEASE_TAG-linux-amd64.tar.gz"
+          windows="zephra-cloudgate-$RELEASE_TAG-windows-amd64.zip"
+          sha256sum -c -- "$linux.sha256" "$windows.sha256"
+          sha256sum -- "$linux" "$windows" install.sh install.ps1 > SHA256SUMS
+      - name: Publish verified tag and assets
+        working-directory: artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          assets=("zephra-cloudgate-$RELEASE_TAG-linux-amd64.tar.gz" "zephra-cloudgate-$RELEASE_TAG-windows-amd64.zip" SHA256SUMS install.sh install.ps1)
+          if draft="$(gh release view "$RELEASE_TAG" --json isDraft --jq '.isDraft' 2>/dev/null)"; then
+            if [[ "$draft" != true ]]; then
+              echo "Release $RELEASE_TAG is already published."
+              exit 0
+            fi
+            gh release upload "$RELEASE_TAG" --clobber "${assets[@]}"
+            gh release edit "$RELEASE_TAG" --draft=false
+          else
+            gh release create "$RELEASE_TAG" --verify-tag --generate-notes "${assets[@]}"
+          fi

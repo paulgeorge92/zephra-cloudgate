@@ -6,11 +6,23 @@
     "dev": "node scripts/dev-watch.js",
     "build": "npm run prisma:generate && next build && tsc -p tsconfig.server.json",
     "start": "node dist-server/server/index.js",
+    "test": "node scripts/test.js",
     "db:init": "node scripts/init-sqlite.js",
     "release": "node scripts/create-release.js",
+    "release:smoke": "node scripts/smoke-release.js",
     "prisma:generate": "prisma generate --schema prisma/schema.prisma",
     "prisma:push": "prisma db push --schema prisma/schema.prisma",
     "lint": "eslint"
+  },
+  "allowScripts": {
+    "@prisma/engines@7.5.0": true,
+    "bcrypt@6.0.0": true,
+    "better-sqlite3@12.11.1": true,
+    "esbuild@0.28.1": true,
+    "msw@2.12.10": false,
+    "prisma@7.5.0": true,
+    "sharp@0.34.5": true,
+    "unrs-resolver@1.11.1": true
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1185.0",

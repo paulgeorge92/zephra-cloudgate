@@ -1,33 +1,23 @@
-# Zephra CloudGate build and release
+﻿# Zephra CloudGate build and release
 
-> Release snapshot: 2026-11-28. The current packaging paths are documented faithfully; blocking fresh-database gaps are called out explicitly.
+## Runtime
 
-## 1. Release architecture
+CloudGate runs as one Node.js process. The compiled custom server in `dist-server/server/index.js` hosts NestJS under `/api/v1`, serves uploads, and passes UI traffic to the compiled Next.js application. SQLite and uploads need persistent writable storage. Cloudflare and enabled external integrations need outbound HTTPS.
 
-The production artifact is one Node.js process. `dist-server/server/index.js` starts the custom Express host, initializes Nest on `/api/v1`, serves uploads, and delegates UI routes/assets to the compiled Next application in `.next/`.
-
-Production needs writable persistent storage for SQLite and uploads. Cloudflare and external weather/IP calls require outbound HTTPS. Non-Windows deployments need `pwsh` only if a feature invokes the PowerShell helper.
-
-Persist `UPLOADS_DIR` alongside SQLite so uploaded branding survives redeployment. Existing raster logos can still be served from the legacy `./uploads` directory. Replace any legacy SVG upload with a PNG, JPEG, or WebP file from Settings.
-
-## 2. Required environment
-
-| Variable | Required production behavior |
+| Setting | Portable installation default and use |
 | --- | --- |
-| `NODE_ENV` | Set to `production` |
-| `PORT` | Unified HTTP port; default `3000` |
-| `HOST` | Listen address; default `0.0.0.0` |
-| `DATABASE_URL` | SQLite URL, preferably `file:./data/data.db` or an absolute persistent path |
-| `UPLOADS_DIR` | Writable upload directory, preferably `./data/uploads` |
-| `JWT_SECRET` | Strong random secret; never use the fallback |
-| `ENCRYPTION_KEY` | Exactly 32 bytes; must remain stable for encrypted configuration |
-| `CRON_CLOUDFLARE_24HR_LOGS` | Optional five-field schedule in `Asia/Kolkata`. The default `36 16 * * *` runs daily at 16:36 IST. |
+| `NODE_ENV` | `production` |
+| `HOST`, `PORT` | `127.0.0.1`, `3000`. Adjust the listen address for the intended deployment. |
+| `DATABASE_URL` | `file:./data/data.db`. Use a persistent absolute SQLite URL if the database lives outside the install directory. |
+| `UPLOADS_DIR` | `./data/uploads`. Back up this directory with SQLite. |
+| `JWT_SECRET`, `ENCRYPTION_KEY` | The installer generates random values. Preserve both during upgrades and keep the encryption key at exactly 32 bytes. |
+| `CRON_CLOUDFLARE_24HR_LOGS` | Optional five-field default schedule in `Asia/Kolkata`. Settings can override it. |
 
-`.env.example` is a placeholder only. Never commit the deployed `.env`.
+Use `.env.example` for placeholders. Keep the deployed `.env` with the instance's protected configuration. For R2 multipart uploads, set `R2_S3_ACCESS_KEY_ID` and `R2_S3_SECRET_ACCESS_KEY` using an R2 token with Object Read & Write for the selected buckets. Restart CloudGate after rotating them. The main Cloudflare integration handles uploads up to 300 MB, bucket management, and downloads.
 
-For R2 multipart uploads, set `R2_S3_ACCESS_KEY_ID` and `R2_S3_SECRET_ACCESS_KEY` on the CloudGate server using an R2 token with Object Read & Write permissions for the selected buckets. Renew or rotate both values together and restart CloudGate after editing them. The existing Cloudflare credentials still serve uploads up to 300 MB, bucket management, and downloads.
+## Development and local validation
 
-## 3. Local development
+Use Node.js 22 on x64 to match CI, which pins `22.23.5`. Use the same Node major version for dependency installation and launch so native modules such as `better-sqlite3` match the runtime. When updating a dependency with an install script, review the script and update its version in `package.json` under `allowScripts` for npm 12.
 
 ```powershell
 npm ci
@@ -35,124 +25,54 @@ npm run prisma:generate
 npm run dev
 ```
 
-`npm run dev` first runs `scripts/init-sqlite.js`, then starts `server/index.ts` under Node watch with `ts-node/register/transpile-only`. The watcher observes `server/`; Next handles frontend development behavior within the custom server. Default URL is `http://localhost:3000`.
-
-Set `DATABASE_URL` in the shell, the app directory's `.env`, or the parent directory's `.env`. The launcher checks those locations in that order and defaults to `file:./data/data.db`. Both the initializer and the app receive the same value.
-
-If startup reports a `NODE_MODULE_VERSION` mismatch for `better-sqlite3`, use the terminal with the same Node.js version as the dev launcher and run `npm --prefix node_modules/better-sqlite3 run install`. This runs only the SQLite addon's install script. Run `npm run dev` again once it finishes. Keep separate dependency installations if you regularly use different Node.js major versions.
-
-Important: the initializer is currently incomplete for log/history/notification tables. Use a disposable database and apply the full Prisma schema/migrations when exercising those features.
-
-## 4. Validation pipeline
-
-For TypeScript/UI work:
+The dev launcher initializes SQLite first, then watches the server source alongside Next development mode. It resolves `DATABASE_URL` from the shell, the app directory's `.env`, the parent directory's `.env`, then `file:./data/data.db`. If the SQLite addon was built under a different Node version, run `npm --prefix node_modules/better-sqlite3 run install` under the same Node runtime used to start CloudGate.
 
 ```powershell
 npm run lint
+npm test
+npm run build
+npm run release -- out/release-local
 ```
 
-For server, Prisma, routing, configuration, or release work:
+The release command needs Git and Python 3. It runs Prisma generation, Next's production build, and a fresh TypeScript server compile. It writes a Windows ZIP or Linux tar.gz based on the build machine, plus a `.sha256` sidecar. It copies the necessary Next and server output, tracked Prisma and public assets, pinned dependency metadata, and runtime scripts. The included `release.json` records the tag, commit, dirty state, platform, architecture, and Node version. Use a new output directory for each attempt. For the local smoke test, run `npm run release:smoke -- <path-to-archive>` with the archive from the current operating system. The smoke test exercises checksum rejection, provisioning, existing-directory protection, SQLite initialization, the public setup API, and the built home page.
+
+## Branch CI and tagged publishing
+
+- Branch pushes run [CI](../.github/workflows/ci.yml). The shared workflow excludes tracked runtime and credential files and uses Gitleaks to scan the checked-out source and pushed commit range. The native Windows and Linux x64 jobs install from the lockfile, run the maintained tests, build native archives, and smoke-test fresh installs. The workflow verifies both digests before uploading the combined artifact.
+- Version tags use the [publish workflow](../.github/workflows/release.yml). Update the root package and lockfile to the same stable version before creating the approved `vX.Y.Z` tag on the validated commit. The build checks that the checkout is clean and the tag resolves to that commit.
+- Successful tagged runs publish the Windows ZIP, Linux tar.gz, `install.ps1`, `install.sh`, and `SHA256SUMS` to the GitHub Release. Only the publishing job has repository write permissions.
+- The scan covers the working tree and each applicable branch push range. Review the older Git history under OPS-10 before a repository visibility change.
+
+## Install a portable release
+
+Install Node.js 22.12 or later in the Node 22 line, or use Node 24 on a Windows or Linux x64 host. Install GitHub CLI and use `gh auth login` with an account that can read the repository. Headless installations can use a repository-scoped read token in `GH_TOKEN`. Download the platform's installer from the desired GitHub Release. The version shown below is an example.
+
+Windows PowerShell:
 
 ```powershell
-npm run build
+gh release download v1.0.0 --repo paulgeorge92/zephra-cloudgate --pattern install.ps1
+.\install.ps1 -Destination .\CloudGate -Tag v1.0.0
+.\CloudGate\scripts\start.ps1
 ```
 
-The build script performs:
+Linux Bash:
 
-1. `prisma generate --schema prisma/schema.prisma`
-2. `next build`
-3. `tsc -p tsconfig.server.json`
-
-Backend tests are not wired into `package.json`; only a scaffold spec exists. A release must therefore record untested behavior explicitly and use focused manual/API smoke tests in addition to lint/build.
-
-For database changes, create a disposable SQLite database, apply committed migrations from empty, exercise upgrade behavior where applicable, and run `npm run db:init` only as a separate initializer-compatibility check.
-
-## 5. Database release requirement
-
-The current Prisma schema includes `Notification`, which has no committed migration. For databases without Prisma history, `db:init` provisions the core application and identity tables. This legacy path omits traffic log, job history, and notification tables.
-
-Development, portable, and Docker startup run the SQLite initializer against their configured database. For a standalone upgrade, set `DATABASE_URL` to the deployed database before running `npm run db:init`. On Windows a file URL such as `file:C:/path/to/data/data.db` makes the target explicit.
-
-For a Prisma-managed database, package the entire `prisma/migrations` directory. The initializer validates the existing migration history and applies pending SQL in order. SQLite rolls back the schema, data, and history changes together if an upgrade fails. Unfinished migrations and history mismatches stop startup and must be reconciled before retrying.
-
-For the admin identity upgrade, stop the app and back up SQLite first. The migration preserves the admin ID and password hash and moves linked Cloudflare membership into the directory. Conflicting legacy identities abort the migration so they can be reconciled before retrying. Sign in after the upgrade because earlier JWTs lack the session version. The application identity and cleanup migrations add metadata columns and preserve existing applications and their URLs.
-
-The application rollback migration adds a standalone SQLite table and preserves existing rows. Keep the deployment's encryption key available across restarts so CloudGate can read pending recovery steps.
-
-The Access grant email migration adds a delivery queue without modifying existing application records. Keep the same encryption key for stored SMTP passwords. The configured SMTP server must be reachable from CloudGate. Test the entered sender and encryption mode from Settings, then save the values for future grant emails. TLS selects STARTTLS and SSL selects implicit TLS.
-
-## 6. Portable release bundle
-
-`npm run release` runs `scripts/create-release.js`. If `.next` and `dist-server` both exist it reuses them; otherwise it runs the build. It recreates:
-
-```text
-release/zephra-cloudgate-<version>-<platform>-<arch>/
-  .next/
-  dist-server/
-  public/
-  prisma/
-  scripts/init-sqlite.js
-  package.json
-  package-lock.json
-  prisma.config.ts
-  .env.example
-  run.sh / run.ps1
-  start.sh / start.ps1
-  README_RUN.md
+```bash
+gh release download v1.0.0 --repo paulgeorge92/zephra-cloudgate --pattern install.sh
+bash install.sh ./CloudGate v1.0.0
+bash ./CloudGate/scripts/start.sh
 ```
 
-Risk: reuse is based only on directory existence, so stale build output can be packaged. For a trusted release, remove/rebuild generated output through the normal build process before `npm run release`, or improve the script to always build and record provenance.
+The optional repository parameter is `-Repository owner/repo` on Windows and the third positional argument on Linux. Omit the tag to use the latest published release. The installers verify SHA-256 and verify the version and platform inside the archive before installing production dependencies. They generate secrets and initialize SQLite in a temporary directory, then move the ready installation into the requested destination. Select a new destination for a fresh installation. After starting CloudGate, open `http://localhost:3000` to complete setup.
 
-First-run scripts install production dependencies, create `data/uploads`, run the incomplete initializer, and start. Start-only scripts call `npm start`. The bundle is a directory, not a signed archive or installer.
+## Data, upgrades, and rollback
 
-## 7. Docker release
+Development, portable, and Docker startup use `scripts/init-sqlite.js`. It provisions a fresh schema and applies known legacy upgrades in place. On a Prisma-managed database it validates migration history and runs pending migrations together with history updates in a SQLite transaction. A failed or unfinished migration stops startup for diagnosis.
 
-The multi-stage `Dockerfile` uses `node:22-bookworm-slim`:
+Stop the deployed process and take a SQLite-consistent backup before upgrading. Preserve its deployed `.env`, database, and upload storage. For standalone maintenance, set `DATABASE_URL` to the intended database and use `npm run db:init`. Validate schema and migration changes against a disposable database. Keep the previous archive and the matching data backup so rollback can restore both when a migration changes compatibility.
 
-1. Dependency stage runs `npm install`.
-2. Builder copies the repository and runs Prisma generation plus `npm run build` (which generates Prisma again).
-3. Runner copies package metadata, all `node_modules`, `.next`, `public`, `dist-server`, Prisma, config, and scripts.
-4. Container creates `/app/data/uploads` and starts with `node scripts/init-sqlite.js && node dist-server/server/index.js`.
+After starting the replacement, verify the home page, login, `/api/v1/auth/me`, one Cloudflare read, uploads, and expected notification and log behavior. Check the startup and scheduled job logs. The Settings native update workflow is tracked under OPS-08.
 
-Compose builds locally, publishes `${PORT}:${PORT}`, loads `.env`, supplies defaults, and mounts `./data:/app/data`.
+## Docker
 
-Current Docker concerns:
-
-- It ships development dependencies and the complete builder `node_modules`, increasing size.
-- `npm install` is less reproducible than `npm ci`.
-- Prisma generation is duplicated.
-- No healthcheck, non-root user, resource limits, or read-only filesystem strategy is defined.
-- Default JWT/encryption secrets are unsafe if operators fail to override them.
-- Fresh schema provisioning is incomplete.
-
-## 8. Production deployment checklist
-
-1. Review `git status` and ensure source, schema, migrations, lockfile, docs, and version are intentional; exclude generated output and databases.
-2. Update root and memory-bank changelogs plus the development activity log.
-3. Verify `prisma/schema.prisma` and committed migrations are aligned.
-4. Back up the production SQLite database and uploaded branding.
-5. Run migrations against a disposable copy, then the approved production migration step.
-6. Run `npm ci`, lint, build, and any available tests/smoke tests.
-7. Confirm no `.env`, keys, tokens, database, uploads, or logs are in the artifact.
-8. Generate strong `JWT_SECRET` and stable 32-byte `ENCRYPTION_KEY`; preserve the prior encryption key during upgrades.
-9. Build the container or clean portable bundle from the validated source revision.
-10. Start one instance against writable persistent storage.
-11. Smoke test `/`, login, `/api/v1/auth/me`, dashboard, one Cloudflare read, upload serving, and notification/log tables.
-12. Observe startup/cron errors and retain the previous artifact plus database backup for rollback.
-
-## 9. Rollback
-
-Application rollback means restoring the prior `.next`, `dist-server`, package/lockfile, and compatible dependencies, then restarting the one process. Database rollback is not automatic. Before any migration, make an offline or SQLite-consistent backup. If a schema/data migration is not backward-compatible, rollback must restore that backup together with the prior application.
-
-Never change `ENCRYPTION_KEY` as part of rollback or redeployment unless encrypted configuration is deliberately reset.
-
-## 10. Versioning and release notes
-
-`package.json` currently reports `1.0.0`; there is no automated version/tag/publish pipeline. Until one exists:
-
-- choose the semantic version deliberately;
-- document committed features and known gaps;
-- tag the validated Git revision;
-- record artifact platform/architecture and checksums;
-- record database migration requirements and rollback compatibility.
-
+The separate Dockerfile uses Node 22 on Debian. Compose builds the image locally, loads `.env`, maps the configured port, and persists `./data` at `/app/data`. The container initializes SQLite before starting the custom server. Production Compose update and amd64 verification are tracked under OPS-09.

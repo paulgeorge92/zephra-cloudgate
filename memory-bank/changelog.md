@@ -2,7 +2,10 @@
 
 This is the durable feature/change ledger requested for the memory bank. Dates reflect repository history where committed. Items under **Unreleased working tree** describe the checked-out source and may not yet belong to a release commit.
 
-## Unreleased working tree — snapshot 2026-11-29
+## Unreleased working tree — snapshot 2026-12-07
+
+- Gate branch and tag builds on a tracked-file check, a secret scan, and native Windows and Linux x64 tests and installer smoke tests (`OPS-05`).
+- Publish tagged Windows ZIP and Linux tar.gz releases with SHA-256 checksums and authenticated fresh-install scripts (`OPS-06`, `OPS-07`).
 
 ### Fixed
 

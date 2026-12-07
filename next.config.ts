@@ -19,6 +19,7 @@ for (const p of paths) {
 }
 
 const nextConfig: NextConfig = {
+  generateBuildId: async () => process.env.CLOUDGATE_BUILD_ID ?? null,
   turbopack: {
     root: __dirname,
   },
