@@ -4,6 +4,7 @@ import type { GatewayLogColumn } from '@shared/gateway-log-columns';
 import type { AccessGrantEmailHistory } from '@shared/types';
 import type { ServiceAlertSettings, TelegramSettings, TelegramSettingsDraft } from '@shared/types';
 import type { CloudflareAccountContext } from '@shared/types';
+import type { R2BucketDeletePreview } from '@shared/types';
 import type {
   GatewayLogAnalytics, GatewayLogCategory, GatewayLogEventDetail, GatewayLogEventPage, GatewayLogFilters, GatewayLogGroupMode,
   GatewayLogGroupPage, GatewayLogHistoryPage, GatewayLogImportStatus, GatewayLogInsights, GatewayLogLabels, GatewayLogRangeDays,
@@ -340,7 +341,10 @@ export const getR2Buckets = () => api.get<RequestResponse<R2Bucket[]>>('/api/v1/
 export const getR2Bucket = (name: string) => api.get<RequestResponse<R2Bucket>>(`/api/v1/r2/${encodeURIComponent(name)}`);
 export const createR2Bucket = (name: string) => api.post<RequestResponse<R2Bucket>>(`/api/v1/r2/${encodeURIComponent(name)}`);
 export const deleteR2Bucket = (name: string) => api.delete<RequestResponse<void>>(`/api/v1/r2/${encodeURIComponent(name)}`);
-export const getR2BucketDomain = (name: string) => api.get<RequestResponse<R2BucketURL>>(`/api/v1/r2/${encodeURIComponent(name)}/domain`);
+export const getR2BucketDeletePreview = (name: string, signal?: AbortSignal) =>
+  api.get<RequestResponse<R2BucketDeletePreview>>(`/api/v1/r2/${encodeURIComponent(name)}/delete-preview`, { signal });
+export const getR2BucketDomain = (name: string, signal?: AbortSignal) =>
+  api.get<RequestResponse<R2BucketURL>>(`/api/v1/r2/${encodeURIComponent(name)}/domain`, { signal });
 export const getR2BucketObjects = (name: string) => api.get<RequestResponse<R2Object[]>>(`/api/v1/r2/${encodeURIComponent(name)}/objects`);
 export const createR2Folder = (bucket: string, key: string) =>
   api.post<RequestResponse<R2Object>>(`/api/v1/r2/${encodeURIComponent(bucket)}/folders`, { key });
@@ -348,9 +352,15 @@ export const createR2Object = (bucket: string, key: string, file: File) =>
   api.post<RequestResponse<R2Object>>(`/api/v1/r2/${encodeURIComponent(bucket)}/objects/${encodeURIComponent(key)}`, file, {
     headers: { 'Content-Type': R2_BINARY_CONTENT_TYPE, [R2_OBJECT_CONTENT_TYPE_HEADER]: file.type || R2_BINARY_CONTENT_TYPE },
   });
-export async function previewR2Object(bucket: string, key: string) {
+const r2ObjectPath = (bucket: string, key: string) => `/api/v1/r2/${encodeURIComponent(bucket)}/objects/${encodeURIComponent(key)}`;
+
+export const downloadR2Object = (bucket: string, key: string) => r2ObjectBlob(r2ObjectPath(bucket, key));
+export const previewR2Object = (bucket: string, key: string, signal: AbortSignal) =>
+  r2ObjectBlob(r2ObjectPath(bucket, key) + '/preview', signal);
+
+async function r2ObjectBlob(path: string, signal?: AbortSignal) {
   try {
-    return await api.get<Blob>(`/api/v1/r2/${encodeURIComponent(bucket)}/objects/${encodeURIComponent(key)}`, { responseType: 'blob' });
+    return await api.get<Blob>(path, { responseType: 'blob', signal });
   } catch (error) {
     const response = isAxiosError<Blob>(error) ? error.response?.data : undefined;
     if (response instanceof Blob && response.type.includes('application/json')) {

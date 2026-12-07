@@ -5,9 +5,11 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import AppLayout from '@/components/layout/AppLayout';
 import { Modal } from '@/components/ui/Modal';
-import { createR2Bucket, deleteR2Bucket, getR2Buckets } from '@/lib/api';
-import { R2Bucket } from '@shared/types';
-import { Plus, HardDrive, RefreshCw, Trash2, AlertTriangle, Database } from 'lucide-react';
+import { createR2Bucket, getR2Buckets } from '@/lib/api';
+import type { R2Bucket } from '@shared/types';
+import { validR2BucketName } from '@shared/r2-objects';
+import BucketDelete from './bucket-delete';
+import { Plus, HardDrive, RefreshCw, Trash2, Database } from 'lucide-react';
 
 export default function BucketsPage() {
   const router = useRouter();
@@ -16,9 +18,7 @@ export default function BucketsPage() {
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [bucketName, setBucketName] = useState('');
   const [creating, setCreating] = useState(false);
-  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
-  const [bucketToDelete, setBucketToDelete] = useState<R2Bucket | null>(null);
-  const [deleting, setDeleting] = useState(false);
+  const [bucketToDelete, setBucketToDelete] = useState<string>();
 
   const fetchBuckets = async () => {
     setLoading(true);
@@ -39,7 +39,7 @@ export default function BucketsPage() {
 
   const handleCreateBucket = async () => {
     const name = bucketName.trim();
-    if (!name) return;
+    if (!validR2BucketName(name) || creating) return;
 
     setCreating(true);
     try {
@@ -56,31 +56,8 @@ export default function BucketsPage() {
     }
   };
 
-  const openDeleteModal = (bucket: R2Bucket) => {
-    setBucketToDelete(bucket);
-    setDeleteModalOpen(true);
-  };
-
-  const confirmDelete = async () => {
-    if (!bucketToDelete) return;
-
-    setDeleting(true);
-    try {
-      const { data } = await deleteR2Bucket(bucketToDelete.name);
-      requireActionSuccess(data, 'Could not delete the bucket.');
-      toast.success('Bucket deleted.');
-      setDeleteModalOpen(false);
-      setBucketToDelete(null);
-      fetchBuckets();
-    } catch (error) {
-      toast.failure(error, 'Could not delete the bucket.');
-    } finally {
-      setDeleting(false);
-    }
-  };
-
   return (
-    <AppLayout>
+    <AppLayout compactNavigation>
       <div className="flex flex-col gap-6">
         <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
           <div>
@@ -122,7 +99,7 @@ export default function BucketsPage() {
                     </div>
                   </button>
                   <button
-                    onClick={() => openDeleteModal(bucket)}
+                    onClick={() => setBucketToDelete(bucket.name)}
                     className="text-slate-500 hover:text-red-400 p-2 rounded-lg hover:bg-red-500/10 transition-all"
                     aria-label={`Delete ${bucket.name}`}
                   >
@@ -147,7 +124,8 @@ export default function BucketsPage() {
         footer={(
           <div className="flex justify-end gap-3">
             <button onClick={() => setShowCreateModal(false)} disabled={creating} className="btn-ghost">Cancel</button>
-            <button onClick={handleCreateBucket} disabled={creating} className="btn-orange inline-flex items-center gap-2">
+            <button onClick={handleCreateBucket} disabled={creating || !validR2BucketName(bucketName.trim())}
+              className="btn-orange inline-flex items-center gap-2 disabled:opacity-50">
               {creating ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />} Create
             </button>
           </div>
@@ -155,43 +133,21 @@ export default function BucketsPage() {
       >
         <div className="space-y-4">
           <div>
-            <label className="text-sm text-slate-300">Bucket name</label>
+            <label htmlFor="r2-bucket-name" className="text-sm text-slate-300">Bucket name</label>
             <input
+              id="r2-bucket-name"
               value={bucketName}
               onChange={(event) => setBucketName(event.target.value)}
               placeholder="my-assets"
               className="mt-2 w-full rounded-lg border border-white/10 bg-black/20 px-3 py-2.5 text-sm text-white outline-none focus:border-[#f38020]"
             />
           </div>
-          <p className="text-sm text-slate-400">Bucket names must be unique and use lowercase letters, numbers, and dashes.</p>
+          <p className="text-sm text-slate-400">Use 3–63 lowercase letters, numbers, or hyphens. Start and end with a letter or number.</p>
         </div>
       </Modal>
 
-      <Modal
-        isOpen={deleteModalOpen}
-        onClose={() => !deleting && setDeleteModalOpen(false)}
-        title="Delete Bucket"
-        maxWidth="sm"
-        footer={(
-          <div className="flex gap-3 justify-end">
-            <button onClick={() => setDeleteModalOpen(false)} disabled={deleting} className="btn-ghost">Cancel</button>
-            <button onClick={confirmDelete} disabled={deleting} className="px-6 py-2.5 rounded-lg bg-red-500 hover:bg-red-600 text-white font-semibold flex items-center gap-2 transition-all shadow-[0_4px_14px_rgba(239,68,68,0.35)]">
-              {deleting ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
-              Delete
-            </button>
-          </div>
-        )}
-      >
-        <div className="flex flex-col items-center text-center space-y-4">
-          <div className="w-16 h-16 rounded-full bg-red-500/10 border border-red-500/20 flex items-center justify-center">
-            <AlertTriangle className="w-8 h-8 text-red-500" />
-          </div>
-          <div>
-            <p className="text-white font-semibold text-lg">Delete this bucket?</p>
-            <p className="text-slate-400 text-sm mt-1">This will remove the bucket from Cloudflare R2. The objects inside it will also be inaccessible.</p>
-          </div>
-        </div>
-      </Modal>
+      {bucketToDelete && <BucketDelete bucket={bucketToDelete} onClose={() => setBucketToDelete(undefined)}
+        onDeleted={() => { setBucketToDelete(undefined); void fetchBuckets(); }} />}
     </AppLayout>
   );
 }

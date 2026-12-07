@@ -944,6 +944,10 @@ export interface R2BucketURL {
   isDevURL: boolean;
 }
 
+export interface R2BucketDeletePreview {
+  empty: boolean;
+}
+
 export interface R2Object{
   key: string;
   name: string;

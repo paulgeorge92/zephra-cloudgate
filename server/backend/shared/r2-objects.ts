@@ -2,6 +2,10 @@ export const R2_MAX_UPLOAD_BYTES = 300_000_000;
 export const R2_BINARY_CONTENT_TYPE = 'application/octet-stream';
 export const R2_OBJECT_CONTENT_TYPE_HEADER = 'x-cloudgate-object-content-type';
 
+export function validR2BucketName(name: string) {
+  return /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(name);
+}
+
 export function isR2FolderMarker(key: string, size: number) {
   return key.endsWith('/') && size === 0;
 }

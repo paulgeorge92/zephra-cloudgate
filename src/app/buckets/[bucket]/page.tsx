@@ -5,14 +5,15 @@ import { useCallback, useEffect, useMemo, useState, type DragEvent, type FormEve
 import { useParams, useRouter } from 'next/navigation';
 import AppLayout from '@/components/layout/AppLayout';
 import { Modal } from '@/components/ui/Modal';
-import { createR2Folder, deleteR2Object, getR2BucketObjects, getR2BucketDomain, previewR2Object, getR2Bucket } from '@/lib/api';
-import { R2Bucket, R2Object } from '@shared/types';
+import { createR2Folder, deleteR2Object, downloadR2Object, getR2BucketObjects, getR2BucketDomain, getR2Bucket } from '@/lib/api';
+import type { R2Bucket, R2BucketURL, R2Object } from '@shared/types';
 import { validR2FolderName } from '@shared/r2-objects';
 import { ArrowLeft, Upload, Trash2, RefreshCw, File, AlertTriangle, Folder, FolderPlus, ChevronRight, Eye, Download, Copy, FileImage, FileText, Archive } from 'lucide-react';
 import ManageInCloudflare, { useCloudflareAccountId } from '@/components/cloudflare/ManageInCloudflare';
 import { bucketFolders, currentBucketFolder, folderBreadcrumbs, type BucketEntry } from './bucket-objects';
 import { isBucketFileDrop, scanBucketDrop, type BucketUploadSelection } from './bucket-drop';
 import BucketUpload from './bucket-upload';
+import BucketPreview from './bucket-preview';
 
 export default function BucketDetailPage() {
   const accountId = useCloudflareAccountId();
@@ -31,11 +32,9 @@ export default function BucketDetailPage() {
   const [deletingKey, setDeletingKey] = useState<string | null>(null);
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const [itemToDelete, setItemToDelete] = useState<{ key: string; name: string; folder: boolean } | null>(null);
-  const [domain, setDomain] = useState<string | null>(null);
-  const [previewModalOpen, setPreviewModalOpen] = useState(false);
-  const [previewItem, setPreviewItem] = useState<{ key: string; name: string; contentType?: string } | null>(null);
-  const [previewContent, setPreviewContent] = useState<string | null>(null);
-  const [previewLoading, setPreviewLoading] = useState(false);
+  const [domainCheck, setDomainCheck] = useState<{ bucket: string; result: R2BucketURL | null | 'unavailable' }>();
+  const domain = domainCheck?.bucket === bucketName ? domainCheck.result : undefined;
+  const [previewItem, setPreviewItem] = useState<R2Object>();
   const [bucket, setBucket] = useState<R2Bucket>({} as R2Bucket);
   const fetchObjects = useCallback(async () => {
     setLoading(true);
@@ -48,18 +47,6 @@ export default function BucketDetailPage() {
       setObjectsError(true);
     } finally {
       setLoading(false);
-    }
-  }, [bucketName]);
-
-  const fetchDomain = useCallback(async () => {
-    try {
-      const res = await getR2BucketDomain(bucketName);
-      const result = res.data.result;
-      if (result?.domain) {
-        setDomain(result.domain);
-      }
-    } catch (error) {
-      console.error('Failed to load bucket domain', error);
     }
   }, [bucketName]);
 
@@ -78,8 +65,15 @@ export default function BucketDetailPage() {
     if (!bucketName) return;
     fetchBucket();
     fetchObjects();
-    fetchDomain();
-  }, [bucketName, fetchObjects, fetchDomain, fetchBucket]);
+    const controller = new AbortController();
+    void getR2BucketDomain(bucketName, controller.signal).then(({ data }) => {
+      if (!data.success) throw new Error('Domain check failed.');
+      if (!controller.signal.aborted) setDomainCheck({ bucket: bucketName, result: data.result ?? null });
+    }).catch(() => {
+      if (!controller.signal.aborted) setDomainCheck({ bucket: bucketName, result: 'unavailable' });
+    });
+    return () => controller.abort();
+  }, [bucketName, fetchObjects, fetchBucket]);
 
   const folders = useMemo(() => bucketFolders(objects), [objects]);
   const currentFolder = currentBucketFolder(folders, requestedFolder);
@@ -142,40 +136,9 @@ export default function BucketDetailPage() {
     return <File className="w-5 h-5 text-slate-400" />;
   };
 
-  const getPreviewable = (contentType?: string) => {
-    if (!contentType) return false;
-    return contentType.startsWith('image/') || contentType.includes('text') || contentType.includes('json') || contentType.includes('javascript') || contentType.includes('xml') || contentType.includes('html');
-  };
-
-  const handlePreview = async (item: { key: string; name: string; contentType?: string }) => {
-    setPreviewItem(item);
-    setPreviewModalOpen(true);
-    setPreviewLoading(true);
-    setPreviewContent(null);
-
-    try {
-      const contentType = item.contentType || 'application/octet-stream';
-      const response = await previewR2Object(bucketName, item.key);
-
-      const fileBlob = new Blob([response.data], { type: contentType });
-
-      if (contentType.startsWith('image/')) {
-        const url = URL.createObjectURL(fileBlob);
-        setPreviewContent(url);
-      } else {
-        const text = await fileBlob.text();
-        setPreviewContent(text);
-      }
-    } catch (error) {
-      toast.failure(error, 'Could not preview the file.');
-    } finally {
-      setPreviewLoading(false);
-    }
-  };
-
   const handleDownload = async (item: { key: string; name: string }) => {
     try {
-      const response = await previewR2Object(bucketName, item.key);
+      const response = await downloadR2Object(bucketName, item.key);
       const blob = response.data;
       const url = window.URL.createObjectURL(blob);
       const anchor = document.createElement('a');
@@ -191,20 +154,20 @@ export default function BucketDetailPage() {
     }
   };
 
-  const handleCopyUrl = async (item: { key: string; name: string }) => {
-    const keyPath = item.key.split('/').map((segment) => encodeURIComponent(segment)).join('/');
-    const base = domain ? `https://${domain}` : `https://${bucketName}.r2.dev`;
-    const url = `${base}/${keyPath}`;
+  const publicUrl = domain && domain !== 'unavailable' ? `https://${domain.domain}` : null;
+
+  const handleCopyUrl = async (key: string) => {
+    if (!publicUrl) return;
+    const keyPath = key.split('/').map(segment => encodeURIComponent(segment)).join('/');
 
     try {
-      await navigator.clipboard.writeText(url);
+      await navigator.clipboard.writeText(`${publicUrl}/${keyPath}`);
       toast.success('File URL copied.');
     } catch (error) {
       toast.failure(error, 'Could not copy the file URL.');
     }
   };
 
-  const publicUrl = useMemo(() => (domain ? `https://${domain}` : `https://${bucketName}.r2.dev`), [bucketName, domain]);
   const totalSizeBytes = useMemo(() => objects.reduce((sum, object) => sum + (object.size || 0), 0), [objects]);
 
   const formatBytes = (bytes: number) => {
@@ -273,14 +236,14 @@ export default function BucketDetailPage() {
         </div>
         <div className="flex items-center gap-2 shrink-0">
           <span className="text-xs text-slate-400">{formatBytes(node.size)}</span>
-          <button aria-label={`Preview ${node.name}`} onClick={() => handlePreview(node)} disabled={!getPreviewable(node.contentType)} className="rounded-lg border border-white/10 bg-black/20 p-2 text-slate-400 hover:text-white disabled:cursor-not-allowed disabled:opacity-40">
+          <button aria-label={`Preview ${node.name}`} onClick={() => setPreviewItem(node)} className="rounded-lg border border-white/10 bg-black/20 p-2 text-slate-400 hover:text-white">
             <Eye className="w-4 h-4" />
           </button>
           <button aria-label={`Download ${node.name}`} onClick={() => handleDownload(node)} className="rounded-lg border border-white/10 bg-black/20 p-2 text-slate-400 hover:text-white">
             <Download className="w-4 h-4" />
           </button>
-          {domain &&
-            <button aria-label={`Copy URL for ${node.name}`} onClick={() => handleCopyUrl(node)} className="rounded-lg border border-white/10 bg-black/20 p-2 text-slate-400 hover:text-white">
+          {publicUrl && !node.key.split('/').some(part => part === '.' || part === '..') &&
+            <button aria-label={`Copy URL for ${node.name}`} onClick={() => handleCopyUrl(node.key)} className="rounded-lg border border-white/10 bg-black/20 p-2 text-slate-400 hover:text-white">
               <Copy className="w-4 h-4" />
             </button>
           }
@@ -333,7 +296,9 @@ export default function BucketDetailPage() {
             </div>
             <div className="rounded-lg border border-white/10 bg-black/20 p-3">
               <p className="text-[11px] uppercase tracking-[0.2em] text-slate-500">Public URL</p>
-              <p className="mt-1 text-sm text-white">{publicUrl || 'No domain configured'}</p>
+              <p className="mt-1 break-all text-sm text-white">{publicUrl ?? (
+                domain === 'unavailable' ? 'Public access could not be verified' : domain === null ? 'Private bucket' : 'Checking public access…'
+              )}</p>
             </div>
           </div>
         </div>
@@ -416,27 +381,8 @@ export default function BucketDetailPage() {
         </form>
       </Modal>
 
-      {/* Preview Modal */}
-      <Modal
-        isOpen={previewModalOpen}
-        onClose={() => setPreviewModalOpen(false)}
-        title={previewItem?.name || 'Preview'}
-        maxWidth="xl"
-      >
-        <div className="max-h-[70vh] overflow-auto">
-          {previewLoading ? (
-            <div className="flex items-center justify-center py-8">
-              <div className="w-10 h-10 rounded-full border-4 border-[#f38020] border-t-transparent animate-spin" />
-            </div>
-          ) : previewContent && previewItem?.contentType?.startsWith('image/') ? (
-            <img src={previewContent} className="max-h-[60vh] w-full rounded-lg object-contain" alt={previewItem.name} />
-          ) : previewContent ? (
-            <pre className="whitespace-pre-wrap wrap-break-word text-sm text-slate-300">{previewContent}</pre>
-          ) : (
-            <p className="text-slate-400">This file cannot be previewed in the browser.</p>
-          )}
-        </div>
-      </Modal>
+      {previewItem && <BucketPreview key={previewItem.key} bucket={bucketName} file={previewItem}
+        onClose={() => setPreviewItem(undefined)} onDownload={() => void handleDownload(previewItem)} />}
 
       {/* Delete Modal */}
       <Modal

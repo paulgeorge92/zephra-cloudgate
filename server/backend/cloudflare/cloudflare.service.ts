@@ -1314,77 +1314,22 @@ export class CloudflareService {
   }
 
   async createBucket(bucket: string) {
-    const { accountId } = await this.getClient();
-    return this.apiRequest('POST', `/accounts/${accountId}/r2/buckets`, { name: bucket, storageClass: 'Standard' });
-  }
-
-  async deleteBucket(bucket: string) {
-    const { accountId } = await this.getClient();
-    return this.apiRequest('DELETE', `/accounts/${accountId}/r2/buckets/${bucket}`);
-  }
-
-  async getBucketCustomDomains(bucket: string): Promise<CloudflareResponse<CloudflareR2BucketDomain[]>> {
-    const { accountId } = await this.getClient();
-    try {
-      const res = await this.apiRequest('GET', `/accounts/${accountId}/r2/buckets/${bucket}/domains/custom`);
-      return {
-        result: (res.result as any).domains.map(
-          (domain): CloudflareR2BucketDomain => ({
-            domain: domain.domain,
-            enabled: !!domain.enabled,
-            id: domain.zoneId,
-            status: {
-              ssl: domain.status.ssl,
-              ownership: domain.status.ownership
-            }
-          })
-        ),
-        success: true,
-        messages: [],
-        errors: []
-      };
-    } catch (e: unknown) {
-      this.handleError('getBucketCustomDomain', e as Error);
-      return {
-        result: [],
-        success: false,
-        errors: [{ code: 500, message: (e as Error).message }],
-        messages: [(e as Error).message || 'An error occurred while fetching R2 Bucket Domain']
-      };
-    }
-  }
-
-  async getBucketDevDomain(bucket: string): Promise<CloudflareResponse<CloudflareR2BucketDomain>> {
-    const { accountId } = await this.getClient();
-    try {
-      const res = await this.apiRequest('GET', `/accounts/${accountId}/r2/buckets/${bucket}/domains/custom`);
-      const data = res.result as any;
-      return {
-        result: {
-          domain: data.domain,
-          id: data.bucketId,
-          enabled: !!data.enabled
-        },
-        success: true,
-        messages: [],
-        errors: []
-      };
-    } catch (e: unknown) {
-      this.handleError('getBucketCustomDomain', e as Error);
-      return {
-        result: {} as CloudflareR2BucketDomain,
-        success: false,
-        errors: [{ code: 500, message: (e as Error).message }],
-        messages: [(e as Error).message || 'An error occurred while fetching R2 Bucket Domain']
-      };
-    }
-  }
-
-  async r2Objects(bucket: string) {
     const client = await this.getClient();
-    const path = `/accounts/${encodeURIComponent(client.accountId)}/r2/buckets/${encodeURIComponent(bucket)}/objects`;
+    return this.apiRequest<CloudflareR2ObjectStorage>('POST', `/accounts/${encodeURIComponent(client.accountId)}/r2/buckets`,
+      { name: bucket, storageClass: 'Standard' }, undefined, client);
+  }
+
+  async r2Bucket(bucket: string) {
+    const client = await this.getClient();
+    const bucketPath = `/accounts/${encodeURIComponent(client.accountId)}/r2/buckets/${encodeURIComponent(bucket)}`;
+    const path = `${bucketPath}/objects`;
     const objectPath = (key: string) => `${path}/${key.split('/').map(segment => encodeURIComponent(segment)).join('/')}`;
     return {
+      deleteBucket: () => this.apiRequest<unknown>('DELETE', bucketPath, undefined, undefined, client, true),
+      customDomains: () => this.apiRequest<{ domains: CloudflareR2BucketDomain[] }>(
+        'GET', bucketPath + '/domains/custom', undefined, undefined, client),
+      managedDomain: () => this.apiRequest<{ domain?: string; enabled: boolean }>(
+        'GET', bucketPath + '/domains/managed', undefined, undefined, client),
       page: (perPage: number, prefix?: string, cursor?: string) =>
         this.apiRequest<CloudflareR2Object[]>('GET', path, undefined, { per_page: perPage, prefix, cursor }, client),
       remove: (key: string) => this.apiRequest<unknown>('DELETE', objectPath(key), undefined, undefined, client, true),
@@ -1410,7 +1355,10 @@ export class CloudflareService {
           result.data.destroy();
           throw new CloudflareRequestError('Cloudflare did not return the requested object.', result.status);
         }
-        return { data: result.data, contentType: result.headers['content-type'], length: result.headers['content-length'] };
+        return {
+          data: result.data, contentType: result.headers['content-type'], contentEncoding: result.headers['content-encoding'],
+          length: result.headers['content-length'],
+        };
       },
     };
   }

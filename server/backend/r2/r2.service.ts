@@ -2,10 +2,11 @@ import { BadGatewayException, BadRequestException, ConflictException, HttpExcept
 import type { Readable } from 'node:stream';
 import { CloudflareRequestError, CloudflareService } from '../cloudflare/cloudflare.service';
 import type { CloudflareR2Object, CloudflareResponse } from '../cloudflare/cloudflare.types';
-import { isR2FolderMarker, R2_BINARY_CONTENT_TYPE, r2ObjectName, validR2FolderName } from '../shared/r2-objects';
-import type { R2Object } from '../shared/types';
+import { isR2FolderMarker, R2_BINARY_CONTENT_TYPE, r2ObjectName, validR2BucketName, validR2FolderName } from '../shared/r2-objects';
+import type { R2BucketDeletePreview, R2BucketURL, R2Object } from '../shared/types';
+import { readR2Preview } from './r2-preview';
 
-type R2Access = Awaited<ReturnType<CloudflareService['r2Objects']>>;
+type R2Access = Awaited<ReturnType<CloudflareService['r2Bucket']>>;
 
 export function objectContentType(value: unknown) {
   return typeof value === 'string' && value.length <= 256 && /^[\w!#$%&'*+.^`|~-]+\/[\w!#$%&'*+.^`|~-]+(?:;[\x20-\x7E]*)?$/.test(value)
@@ -54,10 +55,24 @@ async function* objectPages(access: R2Access, prefix?: string, perPage = 1000) {
   throw new BadGatewayException('Cloudflare did not finish listing R2 objects.');
 }
 
-async function firstObject(access: R2Access, prefix: string) {
+async function firstObject(access: R2Access, prefix?: string) {
   for await (const page of objectPages(access, prefix, 1)) {
     if (page.length) return page[0];
   }
+}
+
+function requireBucketName(bucket: string) {
+  if (!validR2BucketName(bucket)) {
+    throw new BadRequestException('Use 3–63 lowercase letters, numbers, or hyphens. Start and end with a letter or number.');
+  }
+}
+
+function publicHostname(value: unknown) {
+  if (typeof value !== 'string' || value.length > 253 || !/^[a-z\d.-]+$/i.test(value)) return null;
+  const labels = value.split('.');
+  if (labels.length < 2 || !/[a-z]/i.test(labels.at(-1) ?? '') ||
+      labels.some(label => !/^[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?$/i.test(label))) return null;
+  return value.toLowerCase();
 }
 
 @Injectable()
@@ -75,23 +90,63 @@ export class R2Service {
   }
 
   async createBucket(bucket: string) {
-    return this.cloudflare.createBucket(bucket);
+    requireBucketName(bucket);
+    try {
+      const response = await this.cloudflare.createBucket(bucket);
+      if (response.success && response.result?.name === bucket) return response.result;
+      if (response.errors?.some(error => error.code === 10073)) throw new ConflictException('A bucket already uses this name.');
+      throw new BadGatewayException('Cloudflare could not confirm that the bucket was created.');
+    } catch (error) {
+      if (error instanceof HttpException) throw error;
+      if (error instanceof CloudflareRequestError && error.status === 409) {
+        throw new ConflictException('A bucket already uses this name.');
+      }
+      const detail = error instanceof CloudflareRequestError ? error.detail : undefined;
+      throw new BadGatewayException(detail ? `Cloudflare could not create the bucket. ${detail}` : 'Cloudflare could not create the bucket.');
+    }
+  }
+
+  async getBucketDeletePreview(bucket: string): Promise<R2BucketDeletePreview> {
+    return this.withObjects(bucket, 'verify whether the bucket is empty', async access => ({ empty: !await firstObject(access) }));
   }
 
   async deleteBucket(bucket: string) {
-    return this.cloudflare.deleteBucket(bucket);
+    return this.mutate(bucket, 'delete the bucket', async access => {
+      if (await firstObject(access)) throw new ConflictException('Empty the bucket before deleting it. Folder markers count as objects.');
+      try {
+        const response = await access.deleteBucket();
+        if (response.success) return;
+        if (response.errors?.some(error => error.code === 10008)) throw new ConflictException('Empty the bucket before deleting it.');
+        throw new BadGatewayException('Cloudflare did not confirm the bucket deletion.');
+      } catch (error) {
+        if (error instanceof CloudflareRequestError && error.status === 409) {
+          throw new ConflictException(error.detail || 'Cloudflare rejected the deletion. Check the bucket for objects or active uploads.');
+        }
+        throw error;
+      }
+    });
   }
 
-  async getBucketDomains(bucket: string) {
-    const customDomains = await this.cloudflare.getBucketCustomDomains(bucket);
-    const devDomain = await this.cloudflare.getBucketDevDomain(bucket);
-    if (customDomains.result && customDomains.result.length > 0) {
-      return { ...customDomains.result[0], isDevURL: false, success: customDomains.success, errors: customDomains.errors, messages: customDomains.messages };
-    } else if (devDomain.result && devDomain.result.enabled) {
-      return { ...devDomain.result, isDevURL: true, success: devDomain.success, errors: devDomain.errors, messages: devDomain.messages };
-    } else {
-      return { domain: null, isDevURL: false, success: true, errors: [], messages: [] };
-    }
+  async getBucketDomains(bucket: string): Promise<R2BucketURL | null> {
+    return this.withObjects(bucket, 'verify the public domain', async access => {
+      const [custom, managed] = await Promise.allSettled([access.customDomains(), access.managedDomain()]);
+      const domains = custom.status === 'fulfilled' && custom.value.success && Array.isArray(custom.value.result?.domains)
+        ? custom.value.result.domains : null;
+      const development = managed.status === 'fulfilled' && managed.value.success && typeof managed.value.result?.enabled === 'boolean'
+        ? managed.value.result : null;
+      for (const candidate of domains ?? []) {
+        const domain = publicHostname(candidate?.domain);
+        if (domain && candidate.enabled === true && candidate.status?.ownership === 'active' && candidate.status.ssl === 'active') {
+          return { domain, isDevURL: false };
+        }
+      }
+      const domain = publicHostname(development?.domain);
+      if (development?.enabled && domain?.endsWith('.r2.dev')) return { domain, isDevURL: true };
+      if (!domains || !development || development.enabled) {
+        throw new BadGatewayException('CloudGate could not verify a public domain for this bucket.');
+      }
+      return null;
+    });
   }
 
   async getBucketObjects(bucket: string) {
@@ -174,6 +229,11 @@ export class R2Service {
     return this.withObjects(bucket, 'download the object', access => access.download(key));
   }
 
+  async previewObject(bucket: string, key: string) {
+    validateObjectKey(key);
+    return this.withObjects(bucket, 'preview the object', async access => readR2Preview(await access.download(key)));
+  }
+
   private async mutate<T>(bucket: string, action: string, work: (access: R2Access) => Promise<T>) {
     const operation = (this.mutations.get(bucket) ?? Promise.resolve()).then(() => this.withObjects(bucket, action, work));
     const settled = operation.then(() => {}, () => {});
@@ -186,9 +246,9 @@ export class R2Service {
   }
 
   private async withObjects<T>(bucket: string, action: string, work: (access: R2Access) => Promise<T>) {
-    if (!/^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$/.test(bucket)) throw new BadRequestException('Choose a valid R2 bucket name.');
+    requireBucketName(bucket);
     try {
-      return await work(await this.cloudflare.r2Objects(bucket));
+      return await work(await this.cloudflare.r2Bucket(bucket));
     } catch (error) {
       if (error instanceof HttpException) throw error;
       if (error instanceof CloudflareRequestError) {

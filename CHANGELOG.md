@@ -6,6 +6,8 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Added
 
+- Verify R2 buckets are empty before enabling deletion, and recheck their contents on confirmation. Show Cloudflare's reason when it blocks deletion.
+- Preview supported R2 images and UTF-8 text with size limits, and show why other files require a download.
 - Drop files and folders into the current R2 folder and review their relative paths before uploading. Empty dropped folders are preserved and the dialog can retry failed items.
 - Export filtered DNS, Network, and HTTP events from Logs as CSV with the displayed columns. Each export allows up to 30 days and 50,000 rows.
 - Enable service alerts in Settings for published HTTP(S) application origins and Cloudflare tunnels. Outage and recovery alerts appear in CloudGate and are sent through configured email and Telegram channels.
@@ -64,6 +66,7 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Fixed
 
+- Show and copy R2 public URLs only for confirmed enabled Cloudflare domains. Show the bucket's private or unverified state when applicable.
 - Open and delete empty R2 folders using their exact zero-byte marker keys. Keep ordinary binary objects visible as files, preserve exact upload and download keys and bytes, and follow Cloudflare's object pagination.
 - Save scheduled Gateway traffic logs a page at a time, skip events already stored, and report incomplete windows. Initialize traffic logs, import history, and notifications on new and upgraded SQLite databases.
 - Verify edited posture settings after Cloudflare normalizes values or briefly returns an older version. Show a single save error with the affected settings and a reload action if verification still fails.

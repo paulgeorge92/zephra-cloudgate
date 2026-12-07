@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, Header, HttpException, HttpStatus, Param, PayloadTooLargeException, Post, Req, StreamableFile, UnsupportedMediaTypeException } from '@nestjs/common';
 import type { Request } from 'express';
 import { objectContentType, R2Service } from './r2.service';
-import { R2Bucket, R2BucketURL, R2Object, RequestResponse } from '../shared/types';
+import { R2Bucket, R2BucketDeletePreview, R2BucketURL, R2Object, RequestResponse } from '../shared/types';
 import { R2_BINARY_CONTENT_TYPE, R2_MAX_UPLOAD_BYTES, R2_OBJECT_CONTENT_TYPE_HEADER } from '../shared/r2-objects';
 
 @Controller('r2')
@@ -22,21 +22,25 @@ export class R2Controller {
 
   @Post(':bucket')
   async createBucket(@Param('bucket') bucket: string): Promise<RequestResponse<R2Bucket>> {
-    const response = await this.r2Service.createBucket(bucket);
-    return { ...response, result: response.result as R2Bucket };
+    return { success: true, result: await this.r2Service.createBucket(bucket) };
+  }
+
+  @Get(':bucket/delete-preview')
+  @Header('Cache-Control', 'no-store')
+  async getBucketDeletePreview(@Param('bucket') bucket: string): Promise<RequestResponse<R2BucketDeletePreview>> {
+    return { success: true, result: await this.r2Service.getBucketDeletePreview(bucket) };
   }
 
   @Delete(':bucket')
   async deleteBucket(@Param('bucket') bucket: string): Promise<RequestResponse<void>> {
-    const response = await this.r2Service.deleteBucket(bucket);
-    return { ...response, result: undefined };
+    await this.r2Service.deleteBucket(bucket);
+    return { success: true };
   }
 
   @Get(':bucket/domain')
+  @Header('Cache-Control', 'no-store')
   async getBucketDomains(@Param('bucket') bucket: string): Promise<RequestResponse<R2BucketURL | null>> {
-    const response = await this.r2Service.getBucketDomains(bucket);
-    const domain: R2BucketURL | null = response.domain ? { domain: response.domain, isDevURL: response.isDevURL } : null;
-    return { ...response, result: domain };
+    return { success: true, result: await this.r2Service.getBucketDomains(bucket) };
   }
 
   @Get(':bucket/objects')
@@ -60,6 +64,15 @@ export class R2Controller {
       type: objectContentType(object.contentType), disposition: 'attachment',
       length: Number.isSafeInteger(length) && length >= 0 ? length : undefined,
     });
+  }
+
+  @Get(':bucket/objects/:key/preview')
+  @Header('Cache-Control', 'no-store')
+  @Header('X-Content-Type-Options', 'nosniff')
+  @Header('Content-Security-Policy', "default-src 'none'; sandbox")
+  async previewObject(@Param('bucket') bucket: string, @Param('key') key: string) {
+    const preview = await this.r2Service.previewObject(bucket, key);
+    return new StreamableFile(preview.data, { type: preview.type, disposition: 'attachment' });
   }
 
   @Post(':bucket/objects/:key')

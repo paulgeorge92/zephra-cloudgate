@@ -486,3 +486,10 @@ This is an append-only operational record for meaningful repository work. It com
 - Replaced MIME-based folder recognition with zero-byte markers ending in a slash. Add folder and empty-folder deletion use exact marker keys. The server checks for existing names before creating an item and verifies that a marker's prefix is empty before deleting it.
 - Forwarded original upload bytes and MIME type through the authenticated API, preserved exact provider key encoding, followed list cursors, and returned downloads as streamed attachments.
 - Verified the production build, 196 backend and launcher tests, and changed-file lint. The authenticated R2 API tests used a local HTTP provider. Desktop and mobile Chromium verified folder navigation and deletion, file download, nested drops, empty folders, and selective retry with mocked API responses. Repository-wide lint reports six existing errors.
+
+## 2026-12-07 — Safeguard R2 deletion and verify previews and public links (R2-04, R2-05)
+
+- Committed R2-03 as `69b8394`. Added a live empty-bucket check to the delete dialog and the server mutation. Folder markers count as objects. CloudGate reports duplicate bucket names and handles Cloudflare conflicts when a reviewed bucket changes.
+- Added a separate authenticated preview route with byte caps, image signature and decode checks, WebP output, and strict UTF-8 decoding. The dialog shows the reason a preview is unavailable, offers the original download, and revokes image URLs when it closes.
+- Fixed managed-domain lookup and restricted public links to enabled domains with confirmed status from Cloudflare. The UI distinguishes private buckets from unavailable domain checks.
+- Verified the production build and 196 backend and launcher tests. The authenticated R2 regression used a local HTTP provider. Desktop and mobile Chromium verified delete confirmation, provider-conflict retry, private and public link states, clipboard output, and image and text previews with mocked responses. Repository-wide lint reports six existing errors.

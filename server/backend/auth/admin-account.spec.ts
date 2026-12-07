@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import Database from 'better-sqlite3';
+import sharp from 'sharp';
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
@@ -227,12 +228,19 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
     assert.equal((await request('GET', '/users')).status, 401);
   });
 
-  await t.test('R2 streams exact bytes, follows cursors, and creates and deletes empty markers safely', async fixture => {
+  await t.test('R2 safeguards mutations, streams exact bytes, and verifies previews and public domains', async fixture => {
     const root = '/r2/test-bucket';
-    const providerPath = `/client/v4/accounts/${'a'.repeat(32)}/r2/buckets/test-bucket/objects`;
+    const providerBuckets = `/client/v4/accounts/${'a'.repeat(32)}/r2/buckets`;
+    const providerBucket = providerBuckets + '/test-bucket';
+    const providerPath = providerBucket + '/objects';
     const items = new Map<string, { bytes: Buffer; type: string }>();
     const writes: { method: string; path: string }[] = [];
     let missingCursor = false;
+    let bucketDeletes = 0;
+    let providerConflict = false;
+    let customDomains: Array<{ domain: string; enabled: boolean; status: { ownership: string; ssl: string } }> = [];
+    const managedDomain = { domain: 'pub-example.r2.dev', enabled: false };
+    let customUnavailable = false;
     const provider = createServer(async (incoming, response) => {
       function json(status: number, data: object) {
         response.writeHead(status, { 'Content-Type': 'application/json' });
@@ -241,6 +249,21 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
       try {
         const url = new URL(incoming.url ?? '', 'http://localhost');
         assert.equal(incoming.headers['x-auth-key'], 'test-only');
+        if (incoming.method === 'POST' && url.pathname === providerBuckets) {
+          return json(409, { success: false, errors: [{ code: 10073, message: 'The bucket already exists.' }] });
+        }
+        if (incoming.method === 'DELETE' && url.pathname === providerBucket) {
+          bucketDeletes += 1;
+          if (providerConflict) return json(409, { success: false, errors: [{ code: 10008, message: 'The bucket is no longer empty.' }] });
+          response.writeHead(204);
+          return response.end();
+        }
+        if (url.pathname === providerBucket + '/domains/custom') {
+          return customUnavailable ? json(503, { success: false }) : json(200, { success: true, result: { domains: customDomains } });
+        }
+        if (url.pathname === providerBucket + '/domains/managed') {
+          return json(200, { success: true, result: managedDomain });
+        }
         assert.ok(url.pathname.startsWith(providerPath));
         if (url.pathname === providerPath && incoming.method === 'GET') {
           const prefix = url.searchParams.get('prefix') ?? '';
@@ -273,7 +296,7 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
           return json(200, { success: true, result: { key } });
         }
         const item = items.get(key)!;
-        response.writeHead(200, { 'Content-Type': item.type, 'Content-Length': item.bytes.length });
+        response.writeHead(200, { 'Content-Type': item.type, ...(key.endsWith('chunked.txt') ? {} : { 'Content-Length': item.bytes.length }) });
         response.end(item.bytes);
       } catch {
         json(500, { success: false });
@@ -337,6 +360,74 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
     assert.equal((await remove(marker)).status, 200);
     assert.deepEqual(writes.at(-1), { method: 'DELETE', path: providerPath + '/Project%20%25/' });
     assert.ok(!items.has(marker));
+    const deletePreview = () => request<{ empty: boolean }>('GET', root + '/delete-preview', undefined, token);
+    assert.equal((await request('GET', root + '/delete-preview')).status, 401);
+    assert.equal((await request('POST', root, undefined, token)).status, 409);
+    assert.match((await request('POST', root, undefined, token)).data.message ?? '', /already uses this name/);
+    assert.deepEqual(requireResult(await deletePreview()), { empty: false });
+    assert.equal((await request('DELETE', root, undefined, token)).status, 409);
+    assert.equal(bucketDeletes, 0);
+    assert.equal((await remove('zero.bin')).status, 200);
+    assert.deepEqual(requireResult(await deletePreview()), { empty: true });
+    assert.equal((await folder('new-marker/')).status, 201);
+    assert.equal((await request('DELETE', root, undefined, token)).status, 409);
+    assert.equal(bucketDeletes, 0);
+    assert.equal((await remove('new-marker/')).status, 200);
+    missingCursor = true;
+    assert.equal((await deletePreview()).status, 502);
+    assert.equal((await request('DELETE', root, undefined, token)).status, 502);
+    assert.equal(bucketDeletes, 0);
+    missingCursor = false;
+    providerConflict = true;
+    const rejectedDelete = await request('DELETE', root, undefined, token);
+    assert.equal(rejectedDelete.status, 409);
+    assert.match(rejectedDelete.data.message ?? '', /no longer empty/);
+    providerConflict = false;
+    assert.equal((await request('DELETE', root, undefined, token)).status, 200);
+    assert.equal(bucketDeletes, 2);
+
+    const resolveDomain = () => request('GET', root + '/domain', undefined, token);
+    assert.equal((await request('GET', root + '/domain')).status, 401);
+    assert.deepEqual((await resolveDomain()).data, { success: true, result: null });
+    managedDomain.enabled = true;
+    customDomains = [
+      { domain: 'disabled.example.test', enabled: false, status: { ownership: 'active', ssl: 'active' } },
+      { domain: 'pending.example.test', enabled: true, status: { ownership: 'active', ssl: 'pending' } },
+      { domain: 'https://invalid.example.test', enabled: true, status: { ownership: 'active', ssl: 'active' } },
+    ];
+    assert.deepEqual(requireResult(await resolveDomain()), { domain: managedDomain.domain, isDevURL: true });
+    customDomains.push({ domain: 'active.example.test', enabled: true, status: { ownership: 'active', ssl: 'active' } });
+    assert.deepEqual(requireResult(await resolveDomain()), { domain: 'active.example.test', isDevURL: false });
+    customUnavailable = true;
+    assert.deepEqual(requireResult(await resolveDomain()), { domain: managedDomain.domain, isDevURL: true });
+    managedDomain.enabled = false;
+    assert.equal((await resolveDomain()).status, 502);
+
+    const getPreview = (file: string, headers = auth) => fetch(base + objectPath(file) + '/preview', { headers });
+    const image = await sharp({ create: { width: 32, height: 20, channels: 3, background: '#ff9933' } }).png().toBuffer();
+    items.set('nested/picture.png', { bytes: image, type: 'image/png' });
+    assert.equal((await getPreview('nested/picture.png', { Authorization: '' })).status, 401);
+    const rendered = await getPreview('nested/picture.png');
+    assert.equal(rendered.status, 200);
+    assert.equal(rendered.headers.get('cache-control'), 'no-store');
+    assert.equal(rendered.headers.get('content-type'), 'image/webp');
+    assert.equal((await sharp(Buffer.from(await rendered.arrayBuffer())).metadata()).format, 'webp');
+    items.set('text.json', { bytes: Buffer.from('{"example":"<script>text</script>"}'), type: 'application/json' });
+    const content = await getPreview('text.json');
+    assert.match(content.headers.get('content-type') ?? '', /^text\/plain/);
+    assert.match(await content.text(), /<script>text<\/script>/);
+    items.set('web.html', { bytes: Buffer.from('<html/>'), type: 'text/html' });
+    items.set('disguised.png', { bytes: Buffer.from('<svg/>'), type: 'image/png' });
+    items.set('invalid.txt', { bytes, type: 'text/plain' });
+    items.set('chunked.txt', { bytes: Buffer.alloc(256 * 1024 + 1, 65), type: 'text/plain' });
+    for (const [file, status, message] of [
+      ['web.html', 415, /Download/], ['disguised.png', 422, /do not match/],
+      ['invalid.txt', 422, /UTF-8/], ['chunked.txt', 413, /256 KiB/], ['missing.txt', 404, /no longer exists/],
+    ] as const) {
+      const response = await getPreview(file);
+      assert.equal(response.status, status, file);
+      assert.match((await response.json() as { message: string }).message, message);
+    }
   });
 
   await t.test('Gateway log status, activity, and insights require management access and use the configured account', async () => {
