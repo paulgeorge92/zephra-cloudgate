@@ -6,6 +6,8 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Added
 
+- Show byte-level R2 upload progress, cancel the active transfer and remaining queue, and support multipart uploads with optional R2 S3 credentials.
+- Stream R2 downloads through the browser's native download manager using short-lived single-use grants for private files.
 - Verify R2 buckets are empty before enabling deletion, and recheck their contents on confirmation. Show Cloudflare's reason when it blocks deletion.
 - Preview supported R2 images and UTF-8 text with size limits, and show why other files require a download.
 - Drop files and folders into the current R2 folder and review their relative paths before uploading. Empty dropped folders are preserved and the dialog can retry failed items.

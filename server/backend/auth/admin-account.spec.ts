@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import Database from 'better-sqlite3';
 import sharp from 'sharp';
+import { AbortMultipartUploadCommand, CompleteMultipartUploadCommand, CreateMultipartUploadCommand, UploadPartCommand, type S3Client } from '@aws-sdk/client-s3';
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
@@ -23,6 +24,8 @@ import { DevicesModule } from '../devices/devices.module';
 import { DeviceProfilesModule } from '../device-profiles/device-profiles.module';
 import { LogsModule } from '../logs/logs.module';
 import { R2Module } from '../r2/r2.module';
+import { R2MultipartService } from '../r2/r2-multipart.service';
+import { R2_MULTIPART_PART_BYTES } from '../shared/r2-objects';
 import { DeviceProfilesService } from '../device-profiles/device-profiles.service';
 import type { DeviceDetail, GatewayLogImportStatus } from '../shared/types';
 import { CloudflareRequestError, CloudflareService } from '../cloudflare/cloudflare.service';
@@ -350,6 +353,21 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
     assert.match(download.headers.get('content-type') ?? '', /^application\/json/);
     assert.equal(download.headers.get('content-disposition'), 'attachment');
     assert.deepEqual(Buffer.from(await download.arrayBuffer()), bytes);
+    assert.equal((await fetch(base + objectPath(key) + '/download', { method: 'POST' })).status, 401);
+    const grantRequest = await fetch(base + objectPath(key) + '/download', { method: 'POST', headers: auth });
+    const grantId = (await grantRequest.json() as { result: { id: string } }).result.id;
+    const grantCookie = grantRequest.headers.get('set-cookie') ?? '';
+    assert.equal(grantRequest.status, 201);
+    assert.match(grantCookie, new RegExp('Path=/api/v1/r2/downloads/' + grantId));
+    assert.match(grantCookie, /HttpOnly; SameSite=Strict/);
+    const grantUrl = base + '/r2/downloads/' + grantId;
+    assert.equal((await fetch(grantUrl)).status, 404);
+    const grantHeaders = { Cookie: grantCookie.split(';')[0] };
+    const streamed = await fetch(grantUrl, { headers: grantHeaders });
+    assert.equal(streamed.status, 200);
+    assert.match(streamed.headers.get('content-disposition') ?? '', /filename\*=UTF-8''notes%20%23%3F%252F\.json/);
+    assert.deepEqual(Buffer.from(await streamed.arrayBuffer()), bytes);
+    assert.equal((await fetch(grantUrl, { headers: grantHeaders })).status, 404);
     assert.equal((await remove(marker)).status, 409);
     assert.equal((await remove(key)).status, 200);
     missingCursor = true;
@@ -428,6 +446,82 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
       assert.equal(response.status, status, file);
       assert.match((await response.json() as { message: string }).message, message);
     }
+
+    const previousKey = process.env.R2_S3_ACCESS_KEY_ID;
+    const previousSecret = process.env.R2_S3_SECRET_ACCESS_KEY;
+    delete process.env.R2_S3_ACCESS_KEY_ID;
+    delete process.env.R2_S3_SECRET_ACCESS_KEY;
+    fixture.after(() => {
+      if (previousKey === undefined) delete process.env.R2_S3_ACCESS_KEY_ID;
+      else process.env.R2_S3_ACCESS_KEY_ID = previousKey;
+      if (previousSecret === undefined) delete process.env.R2_S3_SECRET_ACCESS_KEY;
+      else process.env.R2_S3_SECRET_ACCESS_KEY = previousSecret;
+    });
+    const size = 300_000_001;
+    const start = (key: string) => request<{ id: string; partSize: number }>('POST', objectPath(key) + '/multipart', { size, contentType: 'video/mp4' }, token);
+    assert.equal((await start('sample.mp4')).status, 503);
+    assert.deepEqual(requireResult(await request('GET', '/r2/transfers/options', undefined, token)), { multipart: false });
+    process.env.R2_S3_ACCESS_KEY_ID = 'fixture';
+    process.env.R2_S3_SECRET_ACCESS_KEY = 'fixture';
+    assert.deepEqual(requireResult(await request('GET', '/r2/transfers/options', undefined, token)), { multipart: true });
+    const multipart = app.get(R2MultipartService) as unknown as { client(accountId: string): S3Client };
+    let initiated = 0;
+    let aborted = 0;
+    let holdPart: (() => void) | undefined;
+    let completedCondition: string | undefined;
+    fixture.mock.method(multipart, 'client', (accountId: string) => {
+      assert.equal(accountId, 'a'.repeat(32));
+      return {
+        destroy() {},
+        async send(command: CreateMultipartUploadCommand | UploadPartCommand | CompleteMultipartUploadCommand | AbortMultipartUploadCommand,
+          options: { abortSignal: AbortSignal }) {
+          if (command instanceof CreateMultipartUploadCommand) return { UploadId: 'upload-' + ++initiated };
+          if (command instanceof AbortMultipartUploadCommand) aborted += 1;
+          if (command instanceof UploadPartCommand) {
+            assert.equal((command.input.Body as Buffer).byteLength, command.input.ContentLength);
+            if (holdPart) {
+              holdPart();
+              await new Promise<void>((_, reject) => options.abortSignal.addEventListener('abort', () => reject(new Error('Aborted')), { once: true }));
+            }
+            return { ETag: '"part-' + command.input.PartNumber + '"' };
+          }
+          if (command instanceof CompleteMultipartUploadCommand) {
+            completedCondition = command.input.IfNoneMatch;
+            assert.deepEqual(command.input.MultipartUpload?.Parts?.map(part => part.PartNumber),
+              Array.from({ length: Math.ceil(size / R2_MULTIPART_PART_BYTES) }, (_, index) => index + 1));
+          }
+          return {};
+        },
+      } as unknown as S3Client;
+    });
+    const partBytes = new Uint8Array(R2_MULTIPART_PART_BYTES);
+    const route = (id: string) => root + '/multipart/' + id;
+    function sendPart(id: string, number: number, body: Uint8Array<ArrayBuffer>) {
+      return fetch(base + route(id) + '/parts/' + number, {
+        method: 'PUT', body, headers: { ...auth, 'Content-Type': 'application/octet-stream' },
+      });
+    }
+
+    const large = requireResult(await start('sample.mp4'));
+    assert.equal(large.partSize, R2_MULTIPART_PART_BYTES);
+    assert.equal((await sendPart(large.id, 1, partBytes.subarray(0, 1))).status, 400);
+    assert.equal((await request('POST', route(large.id) + '/complete', undefined, token)).status, 409);
+    for (let offset = 0, part = 1; offset < size; offset += large.partSize, part++) {
+      const response = await sendPart(large.id, part, partBytes.subarray(0, Math.min(large.partSize, size - offset)));
+      assert.equal(response.status, 200, await response.text());
+    }
+    const completed = requireResult(await request<{ key: string; size: number }>('POST', route(large.id) + '/complete', undefined, token));
+    assert.deepEqual({ key: completed.key, size: completed.size }, { key: 'sample.mp4', size });
+    assert.equal(completedCondition, '*');
+
+    const stopped = requireResult(await start('stopped.mp4'));
+    const endPart = new Promise<void>(resolve => { holdPart = resolve; });
+    const held = sendPart(stopped.id, 1, partBytes);
+    await endPart;
+    assert.equal((await request('DELETE', route(stopped.id), undefined, token)).status, 200);
+    assert.equal((await held).status, 502);
+    assert.equal(aborted, 1);
+    assert.equal((await request('POST', route(stopped.id) + '/complete', undefined, token)).status, 404);
   });
 
   await t.test('Gateway log status, activity, and insights require management access and use the configured account', async () => {

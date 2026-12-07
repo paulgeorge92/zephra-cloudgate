@@ -1,4 +1,6 @@
 export const R2_MAX_UPLOAD_BYTES = 300_000_000;
+export const R2_MULTIPART_PART_BYTES = 16 * 1024 * 1024;
+export const R2_MULTIPART_MAX_BYTES = R2_MULTIPART_PART_BYTES * 10_000;
 export const R2_BINARY_CONTENT_TYPE = 'application/octet-stream';
 export const R2_OBJECT_CONTENT_TYPE_HEADER = 'x-cloudgate-object-content-type';
 

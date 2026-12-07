@@ -159,12 +159,13 @@ export class R2Service {
     });
   }
 
-  async createFolder(bucket: string, key: unknown) {
+  async createFolder(bucket: string, key: unknown, signal?: AbortSignal) {
     validateObjectKey(key);
     if (!key.endsWith('/') || !validR2FolderName(key.slice(0, -1).split('/').at(-1) ?? '')) {
       throw new BadRequestException('Enter a folder name without slashes.');
     }
-    return this.createObject(bucket, key, Buffer.alloc(0), 0, R2_BINARY_CONTENT_TYPE, AbortSignal.timeout(120_000));
+    const timeout = AbortSignal.timeout(120_000);
+    return this.createObject(bucket, key, Buffer.alloc(0), 0, R2_BINARY_CONTENT_TYPE, signal ? AbortSignal.any([timeout, signal]) : timeout);
   }
 
   async uploadObject(bucket: string, key: string, body: Readable, length: number, contentType: string, signal: AbortSignal) {
@@ -176,17 +177,7 @@ export class R2Service {
   private createObject(bucket: string, key: string, body: Readable | Buffer, length: number, contentType: string, signal: AbortSignal) {
     return this.mutate(bucket, 'upload the item', async access => {
       if (signal.aborted) throw new BadRequestException('The upload connection closed.');
-      const name = key.endsWith('/') ? key.slice(0, -1) : key;
-      const [sibling, descendant] = await Promise.all([firstObject(access, name), firstObject(access, name + '/')]);
-      if (sibling?.key === name || descendant) throw new ConflictException('A file or folder already uses this name.');
-      // A file at an ancestor key would have the same displayed name as an implicit folder.
-      for (let slash = name.indexOf('/'); slash !== -1; slash = name.indexOf('/', slash + 1)) {
-        if (slash === 0 || name[slash - 1] === '/') continue;
-        const ancestor = name.slice(0, slash);
-        if ((await firstObject(access, ancestor))?.key === ancestor) {
-          throw new ConflictException(`A file already uses the folder path "${ancestor}".`);
-        }
-      }
+      await assertObjectAvailable(access, key);
       if (signal.aborted) throw new BadRequestException('The upload connection closed.');
       const response = await access.upload(key, body, length, contentType, signal);
       const object = response?.result;
@@ -203,6 +194,16 @@ export class R2Service {
         }
       }
       throw new BadGatewayException('Cloudflare could not verify the saved R2 item. Refresh the folder before retrying.');
+    });
+  }
+
+  async multipartWrite<T>(bucket: string, key: string, expectedAccount: string | undefined, write: (accountId: string) => Promise<T>) {
+    validateObjectKey(key);
+    if (key.endsWith('/')) throw new BadRequestException('Use Add folder to create a folder.');
+    return this.mutate(bucket, 'upload the item', async access => {
+      if (expectedAccount && expectedAccount !== access.accountId) throw new ConflictException('The configured Cloudflare account changed.');
+      await assertObjectAvailable(access, key);
+      return write(access.accountId);
     });
   }
 
@@ -224,9 +225,20 @@ export class R2Service {
     });
   }
 
-  async getR2Object(bucket: string, key: string) {
+  async getR2Object(bucket: string, key: string, expectedAccount?: string) {
     validateObjectKey(key);
-    return this.withObjects(bucket, 'download the object', access => access.download(key));
+    return this.withObjects(bucket, 'download the object', access => {
+      if (expectedAccount && expectedAccount !== access.accountId) throw new NotFoundException('The download grant has expired.');
+      return access.download(key);
+    });
+  }
+
+  async downloadAccount(bucket: string, key: string) {
+    validateObjectKey(key);
+    return this.withObjects(bucket, 'prepare the download', async access => {
+      if ((await firstObject(access, key))?.key !== key) throw new NotFoundException('The R2 object no longer exists.');
+      return access.accountId;
+    });
   }
 
   async previewObject(bucket: string, key: string) {
@@ -258,5 +270,17 @@ export class R2Service {
       }
       throw new BadGatewayException(`Could not ${action} in Cloudflare.`);
     }
+  }
+}
+
+async function assertObjectAvailable(access: R2Access, key: string) {
+  const name = key.endsWith('/') ? key.slice(0, -1) : key;
+  const [sibling, descendant] = await Promise.all([firstObject(access, name), firstObject(access, name + '/')]);
+  if (sibling?.key === name || descendant) throw new ConflictException('A file or folder already uses this name.');
+  // A file at an ancestor key would have the same displayed name as an implicit folder.
+  for (let slash = name.indexOf('/'); slash !== -1; slash = name.indexOf('/', slash + 1)) {
+    if (slash === 0 || name[slash - 1] === '/') continue;
+    const ancestor = name.slice(0, slash);
+    if ((await firstObject(access, ancestor))?.key === ancestor) throw new ConflictException(`A file already uses the folder path "${ancestor}".`);
   }
 }

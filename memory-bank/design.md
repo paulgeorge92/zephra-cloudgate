@@ -62,7 +62,7 @@ Server branding is stored as a JSON `ServerProfile` and used by setup, login, an
 | `/lists/create` | Typed list metadata and entries | Cloudflare |
 | `/lists/[id]` | Edit metadata/items and delete | Cloudflare |
 | `/buckets` | R2 bucket cards, create with name validation, empty-bucket deletion confirmation | Cloudflare |
-| `/buckets/[bucket]` | Exact-key object browser, empty-folder actions, drag-and-drop uploads, bounded image and text previews, downloads, and confirmed public links | Cloudflare |
+| `/buckets/[bucket]` | Exact-key object browser, empty-folder actions, cancellable drag-and-drop uploads with byte progress, image and text previews, browser-native downloads, and confirmed public links | Cloudflare |
 | `/logs` | Traffic overview, shared IST date range and action and user filters, hostname or domain grouping with event drill-down, session-scoped columns, filtered CSV export, event details, Fetch now, and a paginated import timeline. | Configured-account Gateway events, coverage, and history in SQLite, plus live Cloudflare policy and device names |
 | `/settings` | Server profile/logo, admin account, Cloudflare, Gateway log schedule, SMTP, optional Telegram, and opt-in service alerts for published origins and tunnels | SQLite and Cloudflare import |
 

@@ -1325,6 +1325,7 @@ export class CloudflareService {
     const path = `${bucketPath}/objects`;
     const objectPath = (key: string) => `${path}/${key.split('/').map(segment => encodeURIComponent(segment)).join('/')}`;
     return {
+      accountId: client.accountId,
       deleteBucket: () => this.apiRequest<unknown>('DELETE', bucketPath, undefined, undefined, client, true),
       customDomains: () => this.apiRequest<{ domains: CloudflareR2BucketDomain[] }>(
         'GET', bucketPath + '/domains/custom', undefined, undefined, client),

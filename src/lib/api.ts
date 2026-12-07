@@ -4,7 +4,7 @@ import type { GatewayLogColumn } from '@shared/gateway-log-columns';
 import type { AccessGrantEmailHistory } from '@shared/types';
 import type { ServiceAlertSettings, TelegramSettings, TelegramSettingsDraft } from '@shared/types';
 import type { CloudflareAccountContext } from '@shared/types';
-import type { R2BucketDeletePreview } from '@shared/types';
+import type { R2BucketDeletePreview, R2DownloadGrant, R2MultipartStart, R2TransferOptions } from '@shared/types';
 import type {
   GatewayLogAnalytics, GatewayLogCategory, GatewayLogEventDetail, GatewayLogEventPage, GatewayLogFilters, GatewayLogGroupMode,
   GatewayLogGroupPage, GatewayLogHistoryPage, GatewayLogImportStatus, GatewayLogInsights, GatewayLogLabels, GatewayLogRangeDays,
@@ -346,15 +346,32 @@ export const getR2BucketDeletePreview = (name: string, signal?: AbortSignal) =>
 export const getR2BucketDomain = (name: string, signal?: AbortSignal) =>
   api.get<RequestResponse<R2BucketURL>>(`/api/v1/r2/${encodeURIComponent(name)}/domain`, { signal });
 export const getR2BucketObjects = (name: string) => api.get<RequestResponse<R2Object[]>>(`/api/v1/r2/${encodeURIComponent(name)}/objects`);
-export const createR2Folder = (bucket: string, key: string) =>
-  api.post<RequestResponse<R2Object>>(`/api/v1/r2/${encodeURIComponent(bucket)}/folders`, { key });
-export const createR2Object = (bucket: string, key: string, file: File) =>
-  api.post<RequestResponse<R2Object>>(`/api/v1/r2/${encodeURIComponent(bucket)}/objects/${encodeURIComponent(key)}`, file, {
-    headers: { 'Content-Type': R2_BINARY_CONTENT_TYPE, [R2_OBJECT_CONTENT_TYPE_HEADER]: file.type || R2_BINARY_CONTENT_TYPE },
-  });
+export const getR2TransferOptions = (signal?: AbortSignal) =>
+  api.get<RequestResponse<R2TransferOptions>>('/api/v1/r2/transfers/options', { signal });
+export const createR2Folder = (bucket: string, key: string, signal?: AbortSignal) =>
+  api.post<RequestResponse<R2Object>>(`/api/v1/r2/${encodeURIComponent(bucket)}/folders`, { key }, { signal });
 const r2ObjectPath = (bucket: string, key: string) => `/api/v1/r2/${encodeURIComponent(bucket)}/objects/${encodeURIComponent(key)}`;
+const r2MultipartPath = (bucket: string, id: string) => `/api/v1/r2/${encodeURIComponent(bucket)}/multipart/${encodeURIComponent(id)}`;
 
-export const downloadR2Object = (bucket: string, key: string) => r2ObjectBlob(r2ObjectPath(bucket, key));
+export const createR2Object = (bucket: string, key: string, file: File, signal: AbortSignal, onBytes: (loaded: number) => void) =>
+  api.post<RequestResponse<R2Object>>(r2ObjectPath(bucket, key), file, {
+    headers: { 'Content-Type': R2_BINARY_CONTENT_TYPE, [R2_OBJECT_CONTENT_TYPE_HEADER]: file.type || R2_BINARY_CONTENT_TYPE },
+    signal, onUploadProgress: ({ loaded }) => onBytes(loaded),
+  });
+export const startR2Multipart = (bucket: string, key: string, file: File) =>
+  api.post<RequestResponse<R2MultipartStart>>(r2ObjectPath(bucket, key) + '/multipart', { size: file.size, contentType: file.type }, { timeout: 135_000 });
+export const uploadR2Part = (bucket: string, id: string, part: number, bytes: Blob, signal: AbortSignal, onBytes: (loaded: number) => void) =>
+  api.put<RequestResponse<void>>(r2MultipartPath(bucket, id) + '/parts/' + part, bytes, {
+    headers: { 'Content-Type': R2_BINARY_CONTENT_TYPE }, signal, onUploadProgress: ({ loaded }) => onBytes(loaded),
+  });
+export const completeR2Multipart = (bucket: string, id: string, signal: AbortSignal) =>
+  api.post<RequestResponse<R2Object>>(r2MultipartPath(bucket, id) + '/complete', undefined, { signal });
+export const cancelR2Multipart = (bucket: string, id: string) =>
+  api.delete<RequestResponse<void>>(r2MultipartPath(bucket, id), { timeout: 20_000 });
+
+export const issueR2Download = (bucket: string, key: string) =>
+  api.post<RequestResponse<R2DownloadGrant>>(r2ObjectPath(bucket, key) + '/download');
+export const r2DownloadPath = (id: string) => `/api/v1/r2/downloads/${encodeURIComponent(id)}`;
 export const previewR2Object = (bucket: string, key: string, signal: AbortSignal) =>
   r2ObjectBlob(r2ObjectPath(bucket, key) + '/preview', signal);
 

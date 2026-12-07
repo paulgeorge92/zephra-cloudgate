@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useState, type DragEvent, type FormEve
 import { useParams, useRouter } from 'next/navigation';
 import AppLayout from '@/components/layout/AppLayout';
 import { Modal } from '@/components/ui/Modal';
-import { createR2Folder, deleteR2Object, downloadR2Object, getR2BucketObjects, getR2BucketDomain, getR2Bucket } from '@/lib/api';
+import { createR2Folder, deleteR2Object, getR2BucketObjects, getR2BucketDomain, getR2Bucket, issueR2Download, r2DownloadPath } from '@/lib/api';
 import type { R2Bucket, R2BucketURL, R2Object } from '@shared/types';
 import { validR2FolderName } from '@shared/r2-objects';
 import { ArrowLeft, Upload, Trash2, RefreshCw, File, AlertTriangle, Folder, FolderPlus, ChevronRight, Eye, Download, Copy, FileImage, FileText, Archive } from 'lucide-react';
@@ -138,16 +138,15 @@ export default function BucketDetailPage() {
 
   const handleDownload = async (item: { key: string; name: string }) => {
     try {
-      const response = await downloadR2Object(bucketName, item.key);
-      const blob = response.data;
-      const url = window.URL.createObjectURL(blob);
+      const { data } = await issueR2Download(bucketName, item.key);
+      requireActionSuccess(data, 'Could not prepare the download.');
+      if (!data.result?.id) throw new Error('CloudGate could not prepare the download.');
       const anchor = document.createElement('a');
-      anchor.href = url;
+      anchor.href = r2DownloadPath(data.result.id);
       anchor.download = item.name;
       document.body.appendChild(anchor);
       anchor.click();
       document.body.removeChild(anchor);
-      setTimeout(() => window.URL.revokeObjectURL(url), 1_000);
       toast.success('Download started.');
     } catch (error) {
       toast.failure(error, 'Could not download the file.');

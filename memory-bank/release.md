@@ -25,6 +25,8 @@ Persist `UPLOADS_DIR` alongside SQLite so uploaded branding survives redeploymen
 
 `.env.example` is a placeholder only. Never commit the deployed `.env`.
 
+For R2 multipart uploads, set `R2_S3_ACCESS_KEY_ID` and `R2_S3_SECRET_ACCESS_KEY` on the CloudGate server using an R2 token with Object Read & Write permissions for the selected buckets. Renew or rotate both values together and restart CloudGate after editing them. The existing Cloudflare credentials still serve uploads up to 300 MB, bucket management, and downloads.
+
 ## 3. Local development
 
 ```powershell

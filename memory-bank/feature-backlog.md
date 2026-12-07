@@ -135,7 +135,7 @@ Retain completed items and record validation or link to the relevant change befo
 - [x] **R2-04** Create and open empty folders, upload into them, and delete empty markers by exact key. Block non-empty folder and bucket deletion. Check bucket contents when opening the confirmation and again on the server before deleting. Verified folder markers, concurrent changes, duplicate names, and provider rejections [through the authenticated R2 API](../server/backend/auth/admin-account.spec.ts).
 - [x] **R2-05** Preview verified PNG, JPEG, WebP, and GIF files up to 5 MiB and UTF-8 plain text, CSV, and JSON up to 256 KiB. Explain unavailable previews and offer Download. Copy public links only from an enabled custom domain with active ownership and TLS or the enabled managed r2.dev domain. Verified MIME and size limits, domain selection, and desktop and mobile Chromium preview and copy workflows.
 - [ ] **R2-06** Edit objects and metadata using supported Cloudflare operations. Defer moving objects between folders.
-- [ ] **R2-07** Add upload progress, cancellation, multipart uploads, and streamed downloads where feasible.
+- [x] **R2-07** Show upload byte counts and provider confirmation, cancel active transfers and stop the remaining queue, upload files over 300 MB in parts with optional R2 S3 credentials and conditional completion, and stream private downloads using a short-lived single-use grant. Verified part sizing, completion and abort, replay rejection, and desktop and mobile Chromium transfer workflows.
 
 ## Traffic logs jobs and notifications
 

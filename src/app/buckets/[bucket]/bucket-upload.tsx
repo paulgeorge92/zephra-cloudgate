@@ -3,11 +3,11 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react';
 import { isAxiosError } from 'axios';
 import { Check, File, Folder, RefreshCw, Upload, X } from 'lucide-react';
-import { R2_MAX_UPLOAD_BYTES } from '@shared/r2-objects';
-import { createR2Folder, createR2Object } from '@/lib/api';
+import { createR2Folder, getR2TransferOptions } from '@/lib/api';
 import { requireActionSuccess, toast } from '@/lib/toast';
 import { Modal } from '@/components/ui/Modal';
 import { isBucketFileDrop, pickedBucketFiles, scanBucketDrop, type BucketUploadItem, type BucketUploadSelection } from './bucket-drop';
+import { transferBucketFile } from './bucket-transfer';
 
 type UploadItem = BucketUploadItem & { state?: 'saved' | 'failed'; error?: string };
 
@@ -27,9 +27,25 @@ export default function BucketUpload({ bucket, prefix, initialDrop, onClose, onC
   const [selectionError, setSelectionError] = useState<string>();
   const [scanning, setScanning] = useState(!!initialDrop);
   const [uploading, setUploading] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelled, setCancelled] = useState(false);
+  const [multipart, setMultipart] = useState(false);
+  const [progress, setProgress] = useState<{ path: string; bytes: number; size: number }>();
   const [dragging, setDragging] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
+  const batch = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void getR2TransferOptions(controller.signal).then(({ data }) => {
+      if (!controller.signal.aborted) setMultipart(data.success && data.result?.multipart === true);
+    }).catch(() => undefined);
+    return () => {
+      controller.abort();
+      batch.current?.abort();
+    };
+  }, []);
 
   useEffect(() => {
     if (!initialDrop) return;
@@ -65,27 +81,42 @@ export default function BucketUpload({ bucket, prefix, initialDrop, onClose, onC
   }
 
   async function upload() {
-    if (uploading || scanning || !pending.length) return;
+    if (batch.current || scanning || !pending.length) return;
+    const controller = new AbortController();
+    batch.current = controller;
     setUploading(true);
+    setCancelled(false);
     let failed = 0;
     for (const row of pending) {
+      if (controller.signal.aborted) break;
       let result: UploadItem;
       try {
-        if (row.file && row.file.size > R2_MAX_UPLOAD_BYTES) throw new Error('Files must be 300 MB or smaller.');
+        const size = row.file?.size ?? 0;
+        setProgress({ path: row.path, bytes: 0, size });
         const key = prefix + row.path;
-        const { data } = row.file ? await createR2Object(bucket, key, row.file) : await createR2Folder(bucket, key);
+        const { data } = row.file
+          ? await transferBucketFile(bucket, key, row.file, multipart, controller.signal, loaded => {
+            if (!controller.signal.aborted) setProgress({ path: row.path, bytes: Math.min(size, loaded), size });
+          })
+          : await createR2Folder(bucket, key, controller.signal);
         requireActionSuccess(data, 'Could not upload this item.');
         if (data.result?.key !== key) throw new Error('CloudGate could not verify the saved item.');
         result = { ...row, state: 'saved', error: undefined };
       } catch (error) {
+        if (controller.signal.aborted) break;
         failed += 1;
         result = { ...row, state: 'failed', error: uploadError(error) };
       }
       setRows(current => current.map(item => item.path === result.path ? result : item));
     }
     await onChanged();
+    batch.current = null;
+    setProgress(undefined);
     setUploading(false);
-    if (failed) {
+    setCancelling(false);
+    if (controller.signal.aborted) {
+      setCancelled(true);
+    } else if (failed) {
       toast.error(`${pending.length - failed} uploaded. ${failed} failed. Check the items below.`);
     } else {
       toast.success(pending.length === 1 ? 'Item uploaded.' : `${pending.length} items uploaded.`);
@@ -95,7 +126,12 @@ export default function BucketUpload({ bucket, prefix, initialDrop, onClose, onC
 
   return <Modal isOpen onClose={() => { if (!uploading) onClose(); }} title="Upload files and folders" maxWidth="lg"
     footer={<div className="flex flex-wrap justify-end gap-2">
-      <button type="button" className="btn-ghost" onClick={onClose} disabled={uploading}>{hasFailure ? 'Close' : 'Cancel'}</button>
+      <button type="button" className="btn-ghost" disabled={cancelling} onClick={() => {
+        if (batch.current) {
+          setCancelling(true);
+          batch.current.abort();
+        } else onClose();
+      }}>{cancelling ? 'Cancelling…' : uploading ? 'Cancel uploads' : hasFailure || cancelled ? 'Close' : 'Cancel'}</button>
       <button type="button" className="btn-orange inline-flex items-center gap-2 disabled:opacity-50"
         onClick={upload} disabled={!pending.length || uploading || scanning}>
         {uploading ? <RefreshCw aria-hidden size={16} className="animate-spin" /> : <Upload aria-hidden size={16} />}
@@ -128,9 +164,17 @@ export default function BucketUpload({ bucket, prefix, initialDrop, onClose, onC
           if (event.target.files?.length) stage({ items: pickedBucketFiles(event.target.files) });
           event.target.value = '';
         }} />
-        <p className="mt-3 text-xs text-slate-400">Up to 300 MB per file</p>
+        <p className="mt-3 text-xs text-slate-400">{multipart ? 'Files over 300 MB upload in parts.' : 'Up to 300 MB per file'}</p>
       </div>
       {scanning && <p role="status" className="text-sm text-slate-400">Reading files and folders…</p>}
+      {cancelled && <p role="status" className="text-sm text-amber-200">Upload stopped. The bucket was refreshed to show saved items.</p>}
+      {progress && <div className="space-y-1 rounded-lg border border-white/10 px-3 py-2">
+        <p className="break-all text-sm text-slate-200">{progress.path}</p>
+        {progress.size > 0 && <progress aria-label="Upload progress" value={progress.bytes} max={progress.size} className="w-full accent-orange-400" />}
+        <p role="status" className="text-xs text-slate-400">{cancelling ? 'Stopping transfers…' : progress.bytes >= progress.size
+          ? 'Waiting for R2 to confirm…'
+          : `${progress.bytes.toLocaleString()} of ${progress.size.toLocaleString()} bytes sent`}</p>
+      </div>}
       {selectionError && <p role="alert" className="text-sm text-amber-200">{selectionError}</p>}
       {rows.length > 0 && <ul aria-label="Upload items" className="max-h-[35vh] space-y-1 overflow-y-auto rounded-lg border border-white/10 p-2">
         {rows.map(row => <li key={row.path} className="flex items-start gap-2 rounded-md px-2 py-1.5 text-sm">

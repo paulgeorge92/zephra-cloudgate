@@ -54,6 +54,7 @@ This is the durable feature/change ledger requested for the memory bank. Dates r
 - Recognize existing zero-byte folder markers regardless of MIME type and allow opening and deleting empty folders (`R2-02`, `R2-04`).
 - Verify that an R2 bucket is empty before enabling Delete and recheck before removing it. Report duplicate bucket names and Cloudflare deletion conflicts (`R2-04`).
 - Verify supported R2 preview formats and size limits, show file-specific explanations with a download option, and restrict public links to enabled Cloudflare domains (`R2-05`).
+- Show R2 upload bytes and provider confirmation, cancel transfers, upload files over 300 MB through optional S3 credentials, and stream private files to the browser's native download manager (`R2-07`).
 
 - Apply shared action and email filters and drill into hostname or registrable-domain groups (`LOG-08`).
 - View Gateway import status and durable run and window history in IST, including retries and skips (`LOG-09`).

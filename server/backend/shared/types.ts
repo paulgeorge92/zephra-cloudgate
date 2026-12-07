@@ -948,6 +948,19 @@ export interface R2BucketDeletePreview {
   empty: boolean;
 }
 
+export interface R2TransferOptions {
+  multipart: boolean;
+}
+
+export interface R2MultipartStart {
+  id: string;
+  partSize: number;
+}
+
+export interface R2DownloadGrant {
+  id: string;
+}
+
 export interface R2Object{
   key: string;
   name: string;

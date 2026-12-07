@@ -493,3 +493,10 @@ This is an append-only operational record for meaningful repository work. It com
 - Added a separate authenticated preview route with byte caps, image signature and decode checks, WebP output, and strict UTF-8 decoding. The dialog shows the reason a preview is unavailable, offers the original download, and revokes image URLs when it closes.
 - Fixed managed-domain lookup and restricted public links to enabled domains with confirmed status from Cloudflare. The UI distinguishes private buckets from unavailable domain checks.
 - Verified the production build and 196 backend and launcher tests. The authenticated R2 regression used a local HTTP provider. Desktop and mobile Chromium verified delete confirmation, provider-conflict retry, private and public link states, clipboard output, and image and text previews with mocked responses. Repository-wide lint reports six existing errors.
+
+## 2026-12-07 — Add R2 transfer controls and native downloads (R2-07)
+
+- Committed R2-04 and R2-05 as `6c68035`. Added byte progress, confirmation status, and cancellation to the upload queue. The bucket refreshes after the batch to show saved objects.
+- Added optional server-side R2 S3 credentials, sequential 16 MiB multipart requests, a bounded transient-part retry, and signed create-only completion. The server cleans up canceled and expired sessions. The standard Cloudflare REST path serves files up to 300 MB.
+- Added browser-native attachment downloads using a short-lived, single-use grant bound to the verified administrator session, account, bucket, and key. The grant's secret travels in a path-scoped HttpOnly cookie.
+- Verified the production build, 196 tests, and changed-file lint. The authenticated tests covered multipart completion and cancellation, exact bytes, and grant replay rejection with local fixtures. A local HTTP check verified the S3 SDK signed the create-only header and encoded the object key. Desktop and mobile Chromium verified progress, cancellation, part retry, and a native HTTP download. Repository-wide lint reports six existing errors.
