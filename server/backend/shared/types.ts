@@ -1084,6 +1084,11 @@ export interface SystemStats {
 
 export type TunnelHealth = 'HEALTHY' | 'DEGRADED' | 'DOWN' | 'INACTIVE' | 'UNAVAILABLE';
 
+export interface ServiceAlertSettings {
+  applicationOrigins: boolean;
+  cloudflareTunnels: boolean;
+}
+
 export interface Tunnel {
   id: string;
   cfTunnelId: string;

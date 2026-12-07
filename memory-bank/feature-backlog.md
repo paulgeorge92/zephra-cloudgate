@@ -157,8 +157,8 @@ Retain completed items and record validation or link to the relevant change befo
 - [x] **NTF-02** Email the local admin about successful and failed Gateway imports, with retry and skip details and per-channel status in Import History. Verified with [SMTP transport](../server/backend/mail/smtp.service.spec.ts), [queue and history tests](../server/backend/cron/cron.service.spec.ts), and Chromium.
 - [x] **NTF-03** Add optional encrypted Telegram bot settings in onboarding and Settings. Test the current form values and deliver import notifications to the saved chat. Verified with [Telegram transport tests](../server/backend/cron/cron.service.spec.ts), [authorization tests](../server/backend/auth/admin-account.spec.ts), and desktop and mobile Chromium.
 - [x] **NTF-04** Send weekly DNS, Network, and HTTP insights at 18:00 IST on Mondays through configured channels. Report the preceding IST calendar week and flag incomplete coverage. Verified with [scheduler, reporting, and deduplication tests](../server/backend/cron/cron.service.spec.ts).
-- [ ] **NTF-05** **Needs decision.** Confirm the scope of traffic export, including allowed fields, date ranges, and data-size limits.
-- [ ] **NTF-06** Send service-down notifications.
+- [x] **NTF-05** Export filtered DNS, Network, and HTTP events to CSV using the visible columns and current group. Timestamps use IST and URLs include the scheme, host, and path. Each export allows up to 30 days and 50,000 rows. Verified authenticated downloads, filter and group parity, URL redaction, spreadsheet escaping, and desktop and mobile Chromium download flow.
+- [x] **NTF-06** Opt into alerts for published HTTP(S) application origins or Cloudflare tunnels in Settings. Checks run every five minutes, with outage alerts after three consecutive failures and recovery alerts after two consecutive healthy checks. Unavailable tunnel telemetry counts as unknown. Verified saved settings, restart and outage deduplication, recovery, configured channel delivery with mocks, and additive SQLite migration.
 
 ## Dashboard and experience
 

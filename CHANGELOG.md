@@ -6,6 +6,9 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Added
 
+- Export filtered DNS, Network, and HTTP events from Logs as CSV with the displayed columns. Each export allows up to 30 days and 50,000 rows.
+- Enable service alerts in Settings for published HTTP(S) application origins and Cloudflare tunnels. Outage and recovery alerts appear in CloudGate and are sent through configured email and Telegram channels.
+
 - Email the local administrator about Gateway import outcomes and show delivery status in Import History.
 - Configure optional Telegram notifications in setup or Settings and test the current token and chat before saving.
 - Send a weekly Gateway traffic digest through configured channels on Mondays at 18:00 IST, with incomplete import coverage marked.

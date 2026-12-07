@@ -144,6 +144,8 @@ function initializeLegacyDatabase() {
 
   const deliveryMigration = '20261206050000_queue_gateway_notifications';
   applyMigration(deliveryMigration, readMigration(deliveryMigration));
+  const serviceMonitorMigration = '20261207000000_track_service_monitor_state';
+  applyMigration(serviceMonitorMigration, readMigration(serviceMonitorMigration));
 }
 
 try {

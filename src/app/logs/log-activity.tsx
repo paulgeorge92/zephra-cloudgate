@@ -1,33 +1,16 @@
 'use client';
 
 import { Dialog } from '@base-ui/react/dialog';
-import { ArrowLeft, Columns3, X } from 'lucide-react';
+import { ArrowLeft, Columns3, Download, X } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
 import { formatGatewayLogTime } from '@shared/gateway-log-time';
 import type { GatewayLogCategory, GatewayLogEvent, GatewayLogFilters, GatewayLogGroupMode, GatewayLogRangeDays } from '@shared/types';
-import { getGatewayLogEvents, getGatewayLogGroups } from '@/lib/api';
+import { columnLabels, defaultColumns, gatewayLogCell, gatewayLogExportLimits, optionalColumns, type GatewayLogColumn as Column } from '@shared/gateway-log-columns';
+import { exportGatewayLogEvents, getGatewayLogEvents, getGatewayLogGroups } from '@/lib/api';
+import { toast } from '@/lib/toast';
 import LogDetail from './log-detail';
 import { LogPager, useLogPager } from './log-pagination';
-import { countryName, LogAction, LogError, LogPolicy, logCounts, logLabels, type LogNames } from './log-ui';
-
-const columnLabels = {
-  time: 'Time (IST)', query: 'Query', action: 'Action', policy: 'Policy', email: 'Email', device: 'Device Name',
-  destinationIp: 'Destination IP', destinationPort: 'Destination Port', sni: 'SNI', detectedProtocol: 'Detected Protocol',
-  policyName: 'Policy Name', host: 'Host', url: 'URL', country: 'Source Country', queryType: 'Query Type', protocol: 'Protocol',
-  responseCode: 'Response Code', transport: 'Transport', method: 'Method', status: 'HTTP Status', version: 'HTTP Version',
-} as const;
-type Column = keyof typeof columnLabels;
-
-const defaultColumns: Record<GatewayLogCategory, Column[]> = {
-  dns: ['time', 'query', 'action', 'policy', 'email', 'device'],
-  network: ['time', 'destinationIp', 'destinationPort', 'sni', 'detectedProtocol', 'action', 'policyName', 'email', 'device'],
-  http: ['time', 'host', 'url', 'action', 'policy', 'email', 'device'],
-};
-const optionalColumns: Record<GatewayLogCategory, Column[]> = {
-  dns: ['queryType', 'protocol', 'responseCode', 'country'],
-  network: ['transport', 'country'],
-  http: ['method', 'status', 'version', 'country'],
-};
+import { LogAction, LogError, LogPolicy, logCounts, logLabels, type LogNames } from './log-ui';
 
 function sessionKey(category: GatewayLogCategory) {
   return `cloudgate.gateway-log-columns.v1.${category}`;
@@ -54,27 +37,12 @@ function displayCell(column: Column, event: GatewayLogEvent, names: LogNames, op
     case 'action': return <LogAction action={event.decision} />;
     case 'policy':
     case 'policyName': return <LogPolicy id={event.policyId} names={names} />;
-    case 'email': return event.email;
-    case 'device': return event.deviceId && (names.devices.get(event.deviceId.toLowerCase()) ?? event.deviceId);
-    case 'country': return event.country && countryName(event.country);
-    case 'query': return event.category === 'dns' ? event.name : null;
-    case 'queryType': return event.category === 'dns' ? event.queryType : null;
-    case 'responseCode': return event.category === 'dns' ? event.responseCode : null;
-    case 'protocol': return event.category === 'dns' ? event.protocol : null;
-    case 'destinationIp': return event.category === 'network' ? event.destinationIp : null;
-    case 'destinationPort': return event.category === 'network' ? event.destinationPort || null : null;
-    case 'detectedProtocol': return event.category === 'network' ? event.detectedProtocol : null;
-    case 'transport': return event.category === 'network' ? event.protocol : null;
-    case 'sni': return event.category === 'network' ? event.hostname : null;
-    case 'host': return event.category === 'http' ? event.hostname : null;
-    case 'method': return event.category === 'http' ? event.method : null;
-    case 'status': return event.category === 'http' ? event.status : null;
-    case 'version': return event.category === 'http' ? event.version : null;
     case 'url': return event.category === 'http' && event.url ? <button type="button"
       className="max-w-72 truncate text-left text-orange-300 underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-orange-400"
       title={event.url} aria-label={`View URL details for ${event.url}`} onClick={click => { click.stopPropagation(); open(); }}>
       {event.url}
     </button> : null;
+    default: return gatewayLogCell(column, event, names);
   }
 }
 
@@ -120,12 +88,38 @@ function EventTable({ category, days, until, names, filters, group }: ActivityPr
 }) {
   const [additional, setAdditional] = useState(() => savedColumns(category));
   const [event, setEvent] = useState<GatewayLogEvent>();
+  const [exporting, setExporting] = useState(false);
   const columns = [...defaultColumns[category], ...additional];
   const label = logLabels[category];
   const load = useCallback((cursor: string | undefined, signal: AbortSignal) =>
     getGatewayLogEvents(category, cursor, signal, days, until, filters, group), [category, days, until, filters, group]);
   const paging = useLogPager(load);
   const page = paging.page;
+  const exportRangeTooLong = days > gatewayLogExportLimits.days;
+
+  async function downloadCsv() {
+    setExporting(true);
+    try {
+      const { data, headers } = await exportGatewayLogEvents(category, days, until, filters, columns, group);
+      if (typeof data !== 'string' || !String(headers['content-type']).startsWith('text/csv')) {
+        throw new Error('CloudGate did not receive a CSV export.');
+      }
+      const csv = data.startsWith('\uFEFF') ? data : '\uFEFF' + data;
+      const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+      const download = document.createElement('a');
+      download.href = url;
+      download.download = `gateway-${category}.csv`;
+      document.body.append(download);
+      download.click();
+      download.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1_000);
+      toast.success(`${label} CSV download started.`);
+    } catch (error) {
+      toast.failure(error, `CloudGate could not export ${label} events.`);
+    } finally {
+      setExporting(false);
+    }
+  }
 
   function apply(columns: Column[]) {
     setAdditional(columns);
@@ -138,7 +132,14 @@ function EventTable({ category, days, until, names, filters, group }: ActivityPr
         <h2 id={`log-table-${category}`} className="text-lg font-semibold text-white">{label} events</h2>
         {group && <p className="mt-0.5 break-all text-xs text-slate-400">{group.key || 'Unidentified target'}</p>}
       </div>
-      <ColumnsPicker category={category} selected={additional} onApply={apply} />
+      <div className="flex flex-wrap items-center gap-2">
+        {exportRangeTooLong && <span className="text-xs text-slate-400">Up to {gatewayLogExportLimits.days} days per export</span>}
+        <button type="button" onClick={downloadCsv} disabled={exporting || exportRangeTooLong || !page || page === 'error'}
+          className="btn-ghost inline-flex items-center gap-2 px-3 py-2 text-xs disabled:opacity-50">
+          <Download aria-hidden size={15} /> {exporting ? 'Exporting…' : 'Export CSV'}
+        </button>
+        <ColumnsPicker category={category} selected={additional} onApply={apply} />
+      </div>
     </header>
     {page === 'error' ? <div className="px-4 pb-4"><LogError message={`CloudGate could not load ${label} events.`} retry={paging.retry} /></div> :
       !page ? <p role="status" className="px-4 pb-5 text-sm text-slate-400">Loading {label} events…</p> : <>

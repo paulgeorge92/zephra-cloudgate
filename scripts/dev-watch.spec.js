@@ -161,6 +161,7 @@ test('dev SQLite initialization preserves existing records and records the upgra
     assert.equal(db.prepare('SELECT count(*) AS count FROM "GatewayLogImportWindow"').get().count, 0);
     assert.equal(db.prepare('SELECT count(*) AS count FROM "GatewayLogImportAttempt"').get().count, 0);
     assert.equal(db.prepare('SELECT count(*) AS count FROM "GatewayNotificationDelivery"').get().count, 0);
+    assert.equal(db.prepare('SELECT count(*) AS count FROM "ServiceMonitorState"').get().count, 0);
     assert.deepEqual(db.prepare('SELECT accountId, trigger, leaseUntil FROM "LogImportHistory" WHERE id = ?').get('job-1'),
       { accountId: null, trigger: null, leaseUntil: null });
     assert.deepEqual(db.prepare('SELECT datetime, sourceAccountId, eventTimeMs FROM "CloudflareDNSLog"').get(), {
@@ -189,7 +190,7 @@ test('SQLite startup provisions traffic tables on fresh and legacy databases wit
   const fresh = path.join(fixture, 'fresh.db');
   const legacy = path.join(fixture, 'legacy.db');
   const tables = ['CloudflareDNSLog', 'CloudflareNetworkLog', 'CloudflareHTTPLog', 'LogImportHistory', 'Notification',
-    'GatewayLogCheckpoint', 'GatewayLogImportWindow', 'GatewayLogImportAttempt', 'GatewayNotificationDelivery'];
+    'GatewayLogCheckpoint', 'GatewayLogImportWindow', 'GatewayLogImportAttempt', 'GatewayNotificationDelivery', 'ServiceMonitorState'];
   const inspect = (dbPath, check) => {
     const db = new Database(dbPath);
     try { check(db); } finally { db.close(); }

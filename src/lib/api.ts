@@ -1,6 +1,7 @@
 import axios from 'axios';
+import type { GatewayLogColumn } from '@shared/gateway-log-columns';
 import type { AccessGrantEmailHistory } from '@shared/types';
-import type { TelegramSettings, TelegramSettingsDraft } from '@shared/types';
+import type { ServiceAlertSettings, TelegramSettings, TelegramSettingsDraft } from '@shared/types';
 import type { CloudflareAccountContext } from '@shared/types';
 import type {
   GatewayLogAnalytics, GatewayLogCategory, GatewayLogEventDetail, GatewayLogEventPage, GatewayLogFilters, GatewayLogGroupMode,
@@ -124,6 +125,13 @@ export const getGatewayLogGroups = (
 ) => api.get<RequestResponse<GatewayLogGroupPage>>('/api/v1/logs/groups', {
   params: { category, grouping, cursor, days, until, ...gatewayFilterParams(filters) }, signal,
 });
+export const exportGatewayLogEvents = (
+  category: GatewayLogCategory, days: GatewayLogRangeDays, until: number, filters: GatewayLogFilters,
+  columns: GatewayLogColumn[], group?: { mode: GatewayLogGroupMode; key: string },
+) => api.get<string>('/api/v1/logs/export', {
+  params: { category, days, until, ...gatewayFilterParams(filters), columns: columns.join(','), grouping: group?.mode, group: group?.key },
+  headers: { Accept: 'text/csv' },
+});
 export const getGatewayLogHistory = (cursor: string | undefined, signal: AbortSignal) =>
   api.get<RequestResponse<GatewayLogHistoryPage>>('/api/v1/logs/import-history', { params: { cursor }, signal });
 export const getGatewayLogEventDetail = (category: GatewayLogCategory, id: string, signal: AbortSignal) =>
@@ -144,6 +152,10 @@ export const startGatewayLogRun = () =>
   api.post<RequestResponse<{ started: boolean; run: GatewayLogRun | null }>>('/api/v1/logs/import-run');
 
 // Notifications API
+export const getServiceAlertSettings = (signal?: AbortSignal) =>
+  api.get<RequestResponse<ServiceAlertSettings>>('/api/v1/notifications/service-alerts', { signal });
+export const saveServiceAlertSettings = (settings: ServiceAlertSettings) =>
+  api.patch<RequestResponse<ServiceAlertSettings>>('/api/v1/notifications/service-alerts', settings);
 export const getTelegramSettings = (signal?: AbortSignal) =>
   api.get<RequestResponse<TelegramSettings>>('/api/v1/notifications/telegram', { signal });
 export const saveTelegramSettings = (draft: TelegramSettingsDraft) =>

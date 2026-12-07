@@ -125,10 +125,16 @@ function eventSelection(category: GatewayLogCategory) {
     "device_id" AS "deviceId", ${gatewayActionSql(category)} AS "decision", ${eventFields[category]}`;
 }
 
-export async function readGatewayEvents(
-  prisma: PrismaService, accountId: string, category: GatewayLogCategory, cursor?: string, range?: GatewayLogRange,
-  filters?: GatewayLogFilters, group?: { mode: GatewayLogGroupMode; key: string },
-): Promise<GatewayLogEventPage> {
+interface EventSelection {
+  range?: GatewayLogRange;
+  filters?: GatewayLogFilters;
+  group?: { mode: GatewayLogGroupMode; key: string };
+}
+
+async function selectGatewayEvents(
+  prisma: PrismaService, accountId: string, category: GatewayLogCategory, { range, filters, group }: EventSelection,
+  limit: number, cursor?: string,
+) {
   const table = Prisma.raw(`"${gatewayLogTableNames[category]}"`);
   const position = cursor === undefined ? null : eventCursor(category, cursor);
   const pageFilter = position
@@ -144,15 +150,32 @@ export async function readGatewayEvents(
     WHERE "sourceAccountId" = ${accountId} AND "eventTimeMs" >= ${gatewayLogRetentionCutoff()}
       AND "eventTimeMs" <= ${maxDateMs} ${pageFilter} ${dateFilter} ${gatewayLogFilterSql(category, filters)} ${groupFilter}
     ORDER BY "eventTimeMs" DESC, "id" DESC
-    LIMIT ${eventPageSize + 1}
+    LIMIT ${limit}
   `;
-  const rows = group ? queryGatewayGroups<StoredEvent>(prisma, query) : await prisma.$queryRaw<StoredEvent[]>(query);
+  return group ? queryGatewayGroups<StoredEvent>(prisma, query) : prisma.$queryRaw<StoredEvent[]>(query);
+}
+
+export async function readGatewayEvents(
+  prisma: PrismaService, accountId: string, category: GatewayLogCategory, cursor?: string, range?: GatewayLogRange,
+  filters?: GatewayLogFilters, group?: EventSelection['group'],
+): Promise<GatewayLogEventPage> {
+  const rows = await selectGatewayEvents(prisma, accountId, category, { range, filters, group }, eventPageSize + 1, cursor);
   const visible = rows.slice(0, eventPageSize);
   const last = visible.at(-1);
   return {
     events: visible.map(row => displayEvent(category, row)),
     nextCursor: rows.length > eventPageSize && last ? encodeCursor([category, last.eventTime, last.id]) : null,
   };
+}
+
+export async function readGatewayExportEvents(
+  prisma: PrismaService, accountId: string, category: GatewayLogCategory, selection: EventSelection, limit: number,
+) {
+  const rows = await selectGatewayEvents(prisma, accountId, category, selection, limit + 1);
+  if (rows.length > limit) {
+    throw new BadRequestException(`This export exceeds ${limit.toLocaleString('en-US')} rows. Narrow the filters or date range and try again.`);
+  }
+  return rows.map(row => displayEvent(category, row));
 }
 
 export async function readGatewayEventDetail(

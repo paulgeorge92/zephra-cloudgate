@@ -7,6 +7,7 @@ import { cronJobDefinitions } from './cron.jobs';
 import { GatewayLogPageError } from '../cloudflare/gateway-log-pagination';
 import { NotificationsService } from '../notifications/notifications.service';
 import { GatewayNotificationService } from '../notifications/gateway-notification.service';
+import { ServiceMonitorService } from '../notifications/service-monitor.service';
 import { GatewayLogStorageError, saveDnsPage, saveHttpPage, saveNetworkPage, type LogWriteCounts } from './gateway-log-storage';
 import { claimGatewayLogWindow, completeGatewayLogWindow, failGatewayLogWindow, gatewayLogLeaseMs, renewGatewayLogWindow, type ClaimedGatewayLogWindow } from './gateway-log-windows';
 import { formatGatewayLogTime } from '../shared/gateway-log-time';
@@ -57,6 +58,7 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
     private readonly prisma: PrismaService,
     private readonly notificationsService: NotificationsService,
     @Optional() private readonly gatewayNotifications?: GatewayNotificationService,
+    @Optional() private readonly serviceMonitor?: ServiceMonitorService,
   ) {}
 
   async onModuleInit() {
@@ -67,6 +69,10 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
     if (this.gatewayNotifications) {
       const notifications = this.gatewayNotifications;
       this.scheduleJob('Weekly Gateway insights', '0 18 * * 1', date => notifications.weekly(date));
+    }
+    if (this.serviceMonitor) {
+      const monitor = this.serviceMonitor;
+      this.scheduleJob('Service alerts', '*/5 * * * *', date => monitor.check(date));
     }
     const fromEnv = this.configService.get<string>(importJob.envKey);
     const saved = await this.prisma.configuration.findFirst({ where: { name: scheduleKey }, orderBy: { id: 'asc' } });

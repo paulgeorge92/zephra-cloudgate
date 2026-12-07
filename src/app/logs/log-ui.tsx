@@ -1,18 +1,10 @@
 import Link from 'next/link';
+import type { LogNames } from '@shared/gateway-log-columns';
 import type { GatewayLogAction } from '@shared/types';
 
 export const logLabels = { dns: 'DNS', network: 'Network', http: 'HTTP' } as const;
 export const logCounts = new Intl.NumberFormat('en-IN');
-const countryNames = new Intl.DisplayNames(['en'], { type: 'region' });
-
-export interface LogNames {
-  devices: ReadonlyMap<string, string>;
-  policies: ReadonlyMap<string, string>;
-}
-
-export function countryName(value: string) {
-  return /^[A-Z]{2}$/i.test(value) ? countryNames.of(value.toUpperCase()) ?? value : value;
-}
+export { countryName, type LogNames } from '@shared/gateway-log-columns';
 
 export const actionColors: Record<GatewayLogAction, string> = {
   Allow: '#38bdf8',

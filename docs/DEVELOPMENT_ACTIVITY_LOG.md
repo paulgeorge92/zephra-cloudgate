@@ -473,3 +473,9 @@ This is an append-only operational record for meaningful repository work. It com
 - Added optional Telegram setup during onboarding and in Settings. Encrypt the token at rest, mask it on reads, and test the currently entered chat and token without saving. Settings uses compact mobile navigation so the Telegram controls fit narrow screens.
 - Schedule a digest every Monday at 18:00 IST for the prior Monday–Sunday IST calendar week. It reports DNS queries, Network sessions, HTTP requests, blocks, top destinations, and coverage gaps from local Gateway data.
 - Verified the production build, 192 backend and launcher tests, changed-file lint, and fresh and legacy SQLite initializer and Prisma migration checks. Desktop and mobile Chromium verified Telegram settings, draft testing, and delivery status with mocked responses. Onboarding was verified in Chromium. Repository-wide lint reports six existing errors.
+
+## 2026-12-07 — Export Gateway activity and monitor service outages (NTF-05, NTF-06)
+
+- Committed NTF-02 through NTF-04 as `244bfee`. Added authenticated CSV downloads for the DNS, Network, and HTTP tabs using the current filters, group, and columns. Downloads use IST and share the event table's URL projection. They allow up to 30 days and 50,000 rows.
+- Added independent opt-in settings for checking published HTTP(S) origins and Cloudflare tunnels every five minutes. Persisted outage and recovery thresholds across restarts and queued in-app, email, and optional Telegram alerts in the same transaction as the state transition.
+- Verified the production build, 195 backend and launcher tests, changed-file lint, and fresh and upgraded disposable SQLite initialization with no Prisma schema difference. Desktop and mobile Chromium verified the CSV download and saved settings with mocked APIs. Origin checks used a local test server. Repository-wide lint reports six existing errors.

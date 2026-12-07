@@ -1,18 +1,23 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { ConfigService } from '@nestjs/config';
 import axios from 'axios';
 import { CloudflareService } from '../cloudflare/cloudflare.service';
-import type { CloudflareDNSLog, CloudflareHTTPLog, CloudflareNetworkLog } from '../cloudflare/cloudflare.types';
+import type { CloudflareDNSLog, CloudflareHTTPLog, CloudflareNetworkLog, CloudflareTunnel } from '../cloudflare/cloudflare.types';
 import { LogsService } from '../logs/logs.service';
 import { gatewayLogRetentionCutoff, pruneGatewayLogs } from '../logs/gateway-log-retention';
 import { NotificationsService } from '../notifications/notifications.service';
 import { GatewayNotificationService } from '../notifications/gateway-notification.service';
 import { TelegramService } from '../notifications/telegram.service';
+import { ServiceMonitorService } from '../notifications/service-monitor.service';
+import { monitoredOrigin } from '../notifications/service-health';
+import { readGatewayExportEvents } from '../logs/gateway-log-activity';
+import { gatewayEventsCsv } from '../logs/gateway-log-export';
 import { SmtpDeliveryError, SmtpService } from '../mail/smtp.service';
 import { PrismaService } from '../prisma.service';
 import { SetupService } from '../setup/setup.service';
@@ -649,6 +654,18 @@ test('traffic filters agree with analytics and hostname and domain groups drill 
   }
   const drill = await logs.getEvents('dns', undefined, query.days, query.until, { ...query, grouping: 'domain', group: 'example.co.uk' });
   assert.deepEqual(drill.events.map(event => event.category === 'dns' && event.name).sort(), ['A.example.co.uk.', 'b.example.co.uk']);
+  const exportQuery = { ...query, grouping: 'domain', group: 'example.co.uk', columns: 'query,action,email' };
+  const csv = await logs.exportEvents('dns', exportQuery);
+  assert.equal(csv.filename, 'gateway-dns.csv');
+  assert.deepEqual(csv.data.toString().trim().split('\r\n').sort(), [
+    '"A.example.co.uk.","Block","User@Example.test"',
+    '"Query","Action","Email"',
+    '"b.example.co.uk","Block","User@Example.test"',
+  ]);
+  await assert.rejects(logs.exportEvents('dns', { ...exportQuery, days: '90' }), /30 days or less/);
+  await assert.rejects(logs.exportEvents('dns', { ...exportQuery, columns: 'query,source_ip' }), /Invalid Gateway export columns/);
+  await assert.rejects(readGatewayExportEvents(prisma, accountId, 'dns', { group: { mode: 'domain', key: 'example.co.uk' } }, 1),
+    /exceeds 1 rows/);
   const hosts = await logs.getGroups('dns', { ...query, grouping: 'hostname' });
   assert.equal(hosts.groups.length, 25);
   assert.ok(hosts.nextCursor);
@@ -688,6 +705,23 @@ test('import history pages are account-scoped and distinguish live, interrupted,
   t.mock.timers.tick(120_001);
   const restarted = new LogsService(new CloudflareService(prisma), prisma);
   assert.equal((await restarted.getImportHistory(second.runs[0].id)).runs.find(run => run.id === 'active')?.status, 'interrupted');
+});
+
+test('HTTP CSV uses IST, redacts URLs, resolves labels, and neutralizes spreadsheet formulas', async t => {
+  const { prisma } = await fixture(t);
+  t.mock.timers.enable({ apis: ['Date'], now: firstCutoff });
+  await saveHttpPage(prisma, [{
+    ...await exampleLog(prisma, 'http', 'http-export'), datetime: firstEnd - 60,
+    url: 'https://example.test/a/path?key=secret#private', http_host: 'example.test',
+    email: ' +1+2', rule_id: 'policy-1', device_id: 'device-1', http_method_name: 'GET',
+  } as unknown as CloudflareHTTPLog], accountId);
+  const [event] = await readGatewayExportEvents(prisma, accountId, 'http', {}, 1);
+  const csv = gatewayEventsCsv([event], ['time', 'url', 'email', 'policy', 'device', 'method'], {
+    policies: [{ id: 'policy-1', name: '@policy' }], devices: [{ id: 'device-1', name: 'Émile, "Laptop"' }],
+  }).toString();
+  assert.ok(csv.startsWith('\uFEFF'));
+  assert.match(csv, /IST","https:\/\/example\.test\/a\/path","'\+1\+2","'@policy","Émile, ""Laptop""","GET"/);
+  assert.doesNotMatch(csv, /secret|private/);
 });
 
 test('policy and device labels follow paginated provider inventory and are cached per account', async t => {
@@ -825,10 +859,91 @@ async function notificationFixture(t: TestContext) {
     const telegram = new TelegramService(db);
     const sendTelegram = t.mock.method(telegram, 'sendNotification', async () => {});
     const delivery = new GatewayNotificationService(db, cloudflare, setup, smtp, telegram);
-    return { cloudflare, configured, smtp, telegram, sendEmail, sendTelegram, delivery };
+    return { cloudflare, configured, setup, smtp, telegram, sendEmail, sendTelegram, delivery };
   };
   return { prisma, initialize, openDatabase, create, ...create(prisma) };
 }
+
+test('service alerts are opt-in, debounce failures and recoveries, and persist across restarts', async t => {
+  const { prisma, cloudflare, setup, delivery, telegram, sendEmail, sendTelegram, openDatabase, create } = await notificationFixture(t);
+  const monitor = new ServiceMonitorService(prisma, cloudflare, setup, delivery);
+  await telegram.save({ chatId: '-100123', token: fakeBotToken });
+  let originStatus = 503;
+  const probes: string[] = [];
+  const server = createServer((request, response) => {
+    probes.push(request.method + ' ' + request.url);
+    response.writeHead(originStatus, { Location: '/redirected' });
+    response.end();
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const origin = `http://127.0.0.1:${address.port}/health`;
+  await prisma.application.createMany({ data: [
+    { id: 'origin', name: 'Test origin', destinationType: 'URI', destinationUrl: origin, exposureType: 'PUBLIC', publicUrl: 'https://example.test' },
+    { id: 'local', name: 'Local only', destinationType: 'URI', destinationUrl: origin + '/local', exposureType: 'LOCAL' },
+  ] });
+  let tunnelStatus = 'down';
+  const inventory = async () => {
+    if (tunnelStatus === 'unavailable') throw new Error('Temporary Cloudflare failure');
+    return [{ id: 'tunnel', name: 'Test tunnel', deleted_at: null, status: tunnelStatus }] as CloudflareTunnel[];
+  };
+  t.mock.method(cloudflare, 'getTunnelsForMonitoring', inventory);
+  const at = (index: number) => new Date(firstCutoff.getTime() + index * 5 * 60_000);
+  const count = () => prisma.notification.count();
+  await monitor.check(at(0));
+  assert.equal(probes.length, 0);
+  assert.equal(await count(), 0);
+  assert.deepEqual(await monitor.settings(), { applicationOrigins: false, cloudflareTunnels: false });
+  await monitor.save({ applicationOrigins: true, cloudflareTunnels: true });
+  await monitor.check(at(1));
+  await monitor.check(at(1));
+  await monitor.check(at(2));
+  assert.equal(await count(), 0);
+
+  const db = openDatabase();
+  try {
+    const restarted = create(db);
+    t.mock.method(restarted.cloudflare, 'getTunnelsForMonitoring', inventory);
+    const afterRestart = new ServiceMonitorService(db, restarted.cloudflare, restarted.setup, restarted.delivery);
+    await afterRestart.check(at(3));
+    await afterRestart.check(at(4));
+    assert.equal(await count(), 2);
+    assert.equal(await prisma.gatewayNotificationDelivery.count(), 4);
+    await delivery.drain();
+    assert.equal(sendEmail.mock.callCount(), 2);
+    assert.equal(sendTelegram.mock.callCount(), 2);
+
+    originStatus = 401;
+    tunnelStatus = 'healthy';
+    await afterRestart.check(at(5));
+    tunnelStatus = 'unavailable';
+    await afterRestart.check(at(6));
+    assert.equal(await count(), 3);
+    originStatus = 302;
+    tunnelStatus = 'healthy';
+    await afterRestart.check(at(7));
+    assert.equal(await count(), 3);
+    await afterRestart.check(at(8));
+    assert.equal(await count(), 4);
+    assert.ok(probes.every(probe => probe === 'HEAD /health'));
+    assert.equal(await prisma.gatewayNotificationDelivery.count(), 8);
+    await monitor.save({ applicationOrigins: false, cloudflareTunnels: false });
+    assert.equal(await prisma.serviceMonitorState.count(), 0);
+  } finally {
+    await db.$disconnect();
+  }
+});
+
+test('service monitoring excludes unsupported origins, embedded credentials, and literal metadata targets', () => {
+  for (const url of ['tcp://localhost:8000', 'http://user:secret@example.test', 'http://169.254.169.254',
+    'http://[::ffff:169.254.169.254]', 'http://[fd00:ec2::254]', 'http://[fe80::1]']) {
+    assert.equal(monitoredOrigin(url), null);
+  }
+  assert.equal(monitoredOrigin('https://192.168.1.2:8080/')?.port, '8080');
+  assert.equal(monitoredOrigin('http://[::1]:3000/')?.hostname, '[::1]');
+});
 
 test('Gateway imports queue one outcome per configured channel and history reports transport failure independently', async t => {
   const { prisma, cloudflare, delivery, telegram, initialize, openDatabase, create } = await notificationFixture(t);

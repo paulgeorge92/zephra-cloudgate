@@ -2,12 +2,13 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Save, Cloud, Server, Mail, ShieldCheck, Hash, Download, Clock3, Send } from 'lucide-react';
+import { Activity, Save, Cloud, Server, Mail, ShieldCheck, Hash, Download, Clock3, Send } from 'lucide-react';
 import { requireActionSuccess, toast } from '@/lib/toast';
 import AppLayout from '@/components/layout/AppLayout';
 import ServerLogoFields from '@/components/branding/ServerLogoFields';
 import AccessGrantEmails from '@/components/settings/AccessGrantEmails';
 import TelegramSettings from '@/components/settings/TelegramSettings';
+import ServiceAlertsSettings from '@/components/settings/ServiceAlertsSettings';
 import GatewayLogSettings from '@/components/settings/GatewayLogSettings';
 import { getCloudflareConfig, getSmtpConfig, getServerProfile, saveCloudflareConfig, saveSmtpConfig, saveServerProfile, getMe, updateAdminProfile, importCloudflareData, sendSmtpTest } from '@/lib/api';
 import { Select, SelectTrigger, SelectContent, SelectItem, SelectPortal } from '@/components/ui/select';
@@ -209,6 +210,7 @@ export default function SettingsPage() {
               { id: 'gateway-logs', label: 'Gateway Logs', icon: Clock3 },
               { id: 'smtp', label: 'SMTP Settings', icon: Mail },
               { id: 'telegram', label: 'Telegram', icon: Send },
+              { id: 'service-alerts', label: 'Service alerts', icon: Activity },
             ].map(tab => (
               <button key={tab.id} onClick={() => document.getElementById(tab.id)?.scrollIntoView({ behavior: 'smooth' })}
                 className="w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium text-slate-400 hover:text-white hover:bg-white/5 transition-all">
@@ -421,6 +423,7 @@ export default function SettingsPage() {
               <AccessGrantEmails />
             </section>
             <TelegramSettings />
+            <ServiceAlertsSettings />
           </div>
         </div>
       </div>

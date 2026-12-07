@@ -112,6 +112,10 @@ The composite key is `runId`, `category`, and `windowStart`. The row records the
 
 Each row records a queued message and delivery outcome for an account, event, and channel. Import outcomes carry their run ID, while weekly digests are keyed by the IST week boundary. The queue stores the destination and transient message text. Terminal records retain the subject, status, and sanitized failure reason and clear the body. Telegram tokens use the existing encryption utility and are stored under `telegram_notifications` in Configuration.
 
+### ServiceMonitorState
+
+Monitoring preferences are stored in Configuration for the verified Cloudflare account and default to disabled. The additive `20261207000000_track_service_monitor_state` migration adds one row per account, target kind, and target ID. Each row retains the last five-minute slot, consecutive check count, and confirmed outage state. An origin fingerprint detects destination changes without storing the URL in monitoring state. Each outage or recovery writes an in-app Notification and any configured GatewayNotificationDelivery rows in the same transaction, keyed to that transition's slot.
+
 ### `Notification`
 
 | Field | Meaning |

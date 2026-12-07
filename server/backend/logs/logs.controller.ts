@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Header, HttpCode, HttpStatus, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Header, HttpCode, HttpStatus, Param, Patch, Post, Query, StreamableFile } from '@nestjs/common';
 import { CronService } from '../cron/cron.service';
 import { LogsService, type GatewayLogQuery } from './logs.service';
 import type {
@@ -48,6 +48,14 @@ export class LogsController {
   @Header('Cache-Control', 'no-store')
   async getGroups(@Query('category') category: string, @Query() query: GatewayLogQuery): Promise<RequestResponse<GatewayLogGroupPage>> {
     return { success: true, result: await this.logsService.getGroups(category, query) };
+  }
+
+  @Get('export')
+  @Header('Cache-Control', 'no-store')
+  @Header('X-Content-Type-Options', 'nosniff')
+  async exportEvents(@Query('category') category: string, @Query() query: GatewayLogQuery) {
+    const { filename, data } = await this.logsService.exportEvents(category, query);
+    return new StreamableFile(data, { type: 'text/csv; charset=utf-8', disposition: `attachment; filename="${filename}"` });
   }
 
   @Get('import-history')

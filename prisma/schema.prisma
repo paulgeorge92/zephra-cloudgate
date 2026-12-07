@@ -337,6 +337,18 @@ model GatewayNotificationDelivery {
   @@index([runId, accountId])
 }
 
+model ServiceMonitorState {
+  accountId   String
+  kind        String
+  targetId    String
+  fingerprint String
+  lastSlot    Int
+  streak      Int
+  down        Boolean
+
+  @@id([accountId, kind, targetId])
+}
+
 model Notification {
   id        String   @id @default(uuid())
   title     String

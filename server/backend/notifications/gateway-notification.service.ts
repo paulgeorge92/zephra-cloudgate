@@ -82,6 +82,12 @@ export class GatewayNotificationService implements OnModuleInit, OnModuleDestroy
     }, recipients);
   }
 
+  async prepareServiceAlerts(accountId: string) {
+    const recipients = await this.destinationsForAccount(accountId);
+    return (tx: Prisma.TransactionClient, eventKey: string, subject: string, body: string) =>
+      enqueue(tx, { accountId, eventKey, subject, body, runId: null }, recipients);
+  }
+
   async drain() {
     if (this.processing) return;
     this.processing = true;

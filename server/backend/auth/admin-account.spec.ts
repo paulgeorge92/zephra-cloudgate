@@ -229,6 +229,8 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
     const route = '/logs/import-status';
     assert.equal((await request('GET', route)).status, 401);
     assert.equal((await request('GET', '/logs/events?category=dns')).status, 401);
+    assert.equal((await request('GET', '/logs/export?category=dns')).status, 401);
+    assert.equal((await request('PATCH', '/notifications/service-alerts', { applicationOrigins: false, cloudflareTunnels: true })).status, 401);
     assert.equal((await request('GET', '/logs/events/example-id?category=http')).status, 401);
     assert.equal((await request('GET', '/logs/analytics?view=overview')).status, 401);
     assert.equal((await request('GET', '/logs/groups?category=dns&grouping=hostname')).status, 401);
@@ -256,6 +258,19 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
     assert.equal(events.status, 200);
     assert.equal(events.headers.get('cache-control'), 'no-store');
     assert.deepEqual(await events.json(), { success: true, result: { events: [], nextCursor: null } });
+    const csv = await fetch(base + '/logs/export?category=dns&days=1&columns=query,action', { headers: { Authorization: 'Bearer ' + token } });
+    assert.equal(csv.status, 200);
+    assert.match(csv.headers.get('content-type') ?? '', /^text\/csv/);
+    assert.equal(csv.headers.get('cache-control'), 'no-store');
+    assert.equal(csv.headers.get('content-disposition'), 'attachment; filename="gateway-dns.csv"');
+    assert.equal(await csv.text(), '"Query","Action"\r\n');
+    assert.deepEqual(requireResult(await request('GET', '/notifications/service-alerts', undefined, token)),
+      { applicationOrigins: false, cloudflareTunnels: false });
+    assert.equal((await request('PATCH', '/notifications/service-alerts', { applicationOrigins: 'yes', cloudflareTunnels: true }, token)).status, 400);
+    const enabled = { applicationOrigins: false, cloudflareTunnels: true };
+    assert.deepEqual(requireResult(await request('PATCH', '/notifications/service-alerts', enabled, token)), enabled);
+    assert.deepEqual(requireResult(await request('GET', '/notifications/service-alerts', undefined, token)), enabled);
+    await request('PATCH', '/notifications/service-alerts', { ...enabled, cloudflareTunnels: false }, token);
     assert.equal((await request('GET', '/logs/events?category=audit', undefined, token)).status, 400);
     const missingDetail = await fetch(base + '/logs/events/example-id?category=http', { headers: { Authorization: 'Bearer ' + token } });
     assert.equal(missingDetail.status, 404);

@@ -345,6 +345,14 @@ export class CloudflareService {
     return this.apiRequest<CloudflareTunnel>('GET', `/accounts/${accountId}/cfd_tunnel/${encodeURIComponent(id)}`);
   }
 
+  async getTunnelsForMonitoring(accountId: string) {
+    const client = await this.getClient();
+    if (client.accountId.trim().toLowerCase() !== accountId) throw new Error('Cloudflare account changed.');
+    return this.getAllRecords((page, per_page) => this.apiRequest<CloudflareTunnel[]>(
+      'GET', `/accounts/${accountId}/cfd_tunnel`, undefined, { page, per_page, is_deleted: false }, client,
+    ), 'tunnel');
+  }
+
   async createTunnel(name: string): Promise<CloudflareTunnelWithToken | undefined> {
     const { accountId } = await this.getClient();
     try {

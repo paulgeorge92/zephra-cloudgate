@@ -2,13 +2,15 @@ import { BadRequestException, Injectable, ServiceUnavailableException } from '@n
 import { CloudflareService } from '../cloudflare/cloudflare.service';
 import { PrismaService } from '../prisma.service';
 import { gatewayLogCategories, type GatewayLogCategory, type GatewayLogImportStatus, type GatewayLogLabels } from '../shared/types';
-import { readGatewayEventDetail, readGatewayEvents, readGatewayInsights } from './gateway-log-activity';
+import { readGatewayEventDetail, readGatewayEvents, readGatewayExportEvents, readGatewayInsights } from './gateway-log-activity';
 import { readGatewayAnalytics } from './gateway-log-analytics';
 import { readGatewayLogLabels } from './gateway-log-labels';
 import { gatewayLogRange } from './gateway-log-range';
 import { gatewayLogFilters } from './gateway-log-filters';
 import { logGroupKey, logGroupMode, readGatewayGroups } from './gateway-log-groups';
 import { readGatewayHistory } from './gateway-log-history';
+import { gatewayEventsCsv, gatewayExportColumns } from './gateway-log-export';
+import { gatewayLogExportLimits } from '../shared/gateway-log-columns';
 
 export interface GatewayLogQuery {
   cursor?: string;
@@ -18,6 +20,7 @@ export interface GatewayLogQuery {
   email?: string;
   grouping?: string;
   group?: string;
+  columns?: string;
 }
 
 @Injectable()
@@ -50,6 +53,26 @@ export class LogsService {
     return readGatewayGroups(this.prisma, await this.activityAccountId(), selected, mode, range, filters, query.cursor);
   }
 
+  async exportEvents(category: string, query: GatewayLogQuery) {
+    const selected = this.activityCategory(category);
+    const range = gatewayLogRange(query.days, query.until);
+    if (Number(query.days) > gatewayLogExportLimits.days) {
+      throw new BadRequestException(`Choose a date range of ${gatewayLogExportLimits.days} days or less to export Gateway logs.`);
+    }
+    const columns = gatewayExportColumns(selected, query.columns);
+    const filters = gatewayLogFilters(query.actions, query.email);
+    const group = query.grouping === undefined && query.group === undefined ? undefined :
+      { mode: logGroupMode(query.grouping), key: logGroupKey(query.group) };
+    const accountId = await this.activityAccountId();
+    const events = await readGatewayExportEvents(this.prisma, accountId, selected, { range, filters, group }, gatewayLogExportLimits.rows);
+    const labels = events.length && columns.some(column => ['device', 'policy', 'policyName'].includes(column))
+      ? await this.labelsForAccount(accountId) : { policies: [], devices: [] };
+    if (accountId !== await this.activityAccountId()) {
+      throw new ServiceUnavailableException('The configured Cloudflare account changed. Reload the Logs page to export.');
+    }
+    return { filename: `gateway-${selected}.csv`, data: gatewayEventsCsv(events, columns, labels) };
+  }
+
   async getEventDetail(category: string, id: string) {
     const selected = this.activityCategory(category);
     return readGatewayEventDetail(this.prisma, await this.activityAccountId(), selected, id);
@@ -66,7 +89,10 @@ export class LogsService {
   }
 
   async getLabels() {
-    const accountId = await this.activityAccountId();
+    return this.labelsForAccount(await this.activityAccountId());
+  }
+
+  private labelsForAccount(accountId: string) {
     if (this.labelCache?.accountId === accountId && this.labelCache.expiresAt > Date.now()) {
       return this.labelCache.data;
     }
