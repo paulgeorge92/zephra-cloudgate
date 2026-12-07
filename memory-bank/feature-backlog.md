@@ -130,9 +130,9 @@ Retain completed items and record validation or link to the relevant change befo
 [Bucket list](../src/app/buckets/page.tsx), [object browser](../src/app/buckets/%5Bbucket%5D/page.tsx), [R2 controller](../server/backend/r2/r2.controller.ts).
 
 - [x] **R2-01** Browse bucket cards and details and access create and delete controls.
-- [ ] **R2-02** **Partial.** Browse objects and folders and show all provider-supported metadata. Preserve exact keys, recognize folder markers, and fix MIME-based folder classification.
-- [ ] **R2-03** **Partial.** Upload and download files through the existing UI and API. Verify binary bodies, MIME handling, nested and Unicode keys, pagination, and failure feedback.
-- [ ] **R2-04** **Partial.** Create folders and delete objects. Support empty-folder deletion, block non-empty folder or bucket deletion, and reject duplicate names or keys on create.
+- [ ] **R2-02** **Partial.** Browse Cloudflare's paginated objects and folders using exact keys and zero-byte folder markers. Showing all provider-supported metadata is pending.
+- [x] **R2-03** Upload and download files with their original bytes and MIME types. Drop files and folders into the current folder, preserve relative paths and empty folders, and retry failed items. Verified exact keys, pagination, and binary bodies [through the authenticated API](../server/backend/auth/admin-account.spec.ts), plus upload and download flows in desktop and mobile Chromium.
+- [ ] **R2-04** **Partial.** Create and open empty folders, upload into them, delete empty markers by exact key, and block deletion while a folder contains objects. CloudGate checks for existing files and folders before creating items. Explicit non-empty bucket deletion validation is pending.
 - [ ] **R2-05** **Partial.** Preview supported files and copy public links only when a confirmed enabled domain exists. Explain unsafe or unsupported previews. Remove fabricated links for private buckets.
 - [ ] **R2-06** Edit objects and metadata using supported Cloudflare operations. Defer moving objects between folders.
 - [ ] **R2-07** Add upload progress, cancellation, multipart uploads, and streamed downloads where feasible.

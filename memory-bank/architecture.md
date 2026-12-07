@@ -140,7 +140,7 @@ An additional `server/backend/import/` feature contains manual range/data-import
 
 - No formal Prisma relations exist. IDs connecting applications to Cloudflare resources and notification users are plain strings.
 - `Configuration.name` is not unique at the database level; services deduplicate rows in application code.
-- R2 is implemented as Cloudflare v4 HTTP paths through the same adapter; verify endpoint support and binary-body handling before production reliance.
+- R2 uses the Cloudflare v4 object API through the shared adapter. The authenticated R2 module streams binary bodies, validates object keys, and checks conflicts and folder contents before writes. It uses Cloudflare's list cursors to build the bucket browser.
 - Test coverage is effectively one scaffold controller test and no configured `test` script.
 - `server/backend/main.ts` and `src/app/api/config` are legacy entry points outside the normal typed API path.
 - The working tree contains active uncommitted features. Future work must inspect diffs before changing overlapping files.

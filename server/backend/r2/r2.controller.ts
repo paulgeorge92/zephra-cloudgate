@@ -1,7 +1,8 @@
-import { Controller, Get, Delete, Param, Post, Body, Res, Req } from '@nestjs/common';
-import { Response } from 'express';
-import { R2Service } from './r2.service';
+import { Body, Controller, Delete, Get, Header, HttpException, HttpStatus, Param, PayloadTooLargeException, Post, Req, StreamableFile, UnsupportedMediaTypeException } from '@nestjs/common';
+import type { Request } from 'express';
+import { objectContentType, R2Service } from './r2.service';
 import { R2Bucket, R2BucketURL, R2Object, RequestResponse } from '../shared/types';
+import { R2_BINARY_CONTENT_TYPE, R2_MAX_UPLOAD_BYTES, R2_OBJECT_CONTENT_TYPE_HEADER } from '../shared/r2-objects';
 
 @Controller('r2')
 export class R2Controller {
@@ -39,49 +40,55 @@ export class R2Controller {
   }
 
   @Get(':bucket/objects')
+  @Header('Cache-Control', 'no-store')
   async getBucketObjects(@Param('bucket') bucket: string): Promise<RequestResponse<R2Object[]>> {
-    const response = await this.r2Service.getBucketObjects(bucket);
-    return {
-      ...response,
-      result: response.result.map(
-        (obj): R2Object => ({
-          key: obj.key,
-          name: obj.key.split('/').pop() || obj.key,
-          size: obj.size,
-          last_modified: obj.last_modified,
-          contentType: obj.http_metadata.contentType,
-          custom_metadata: obj.custom_metadata
-        })
-      )
-    };
+    return { success: true, result: await this.r2Service.getBucketObjects(bucket) };
+  }
+
+  @Post(':bucket/folders')
+  async createFolder(@Param('bucket') bucket: string, @Body('key') key: unknown): Promise<RequestResponse<R2Object>> {
+    return { success: true, result: await this.r2Service.createFolder(bucket, key) };
   }
 
   @Get(':bucket/objects/:key')
-  async getR2Object(@Param('bucket') bucket: string, @Param('key') key: string, @Req() req: Request, @Res() res: Response): Promise<any> {
-    const response = await this.r2Service.getR2Object(bucket, decodeURIComponent(key));
-    res.setHeader('Content-Type', req.headers['accept']);
-    res.send(response);
+  @Header('Cache-Control', 'no-store')
+  @Header('X-Content-Type-Options', 'nosniff')
+  async getR2Object(@Param('bucket') bucket: string, @Param('key') key: string) {
+    const object = await this.r2Service.getR2Object(bucket, key);
+    const length = Number(object.length);
+    return new StreamableFile(object.data, {
+      type: objectContentType(object.contentType), disposition: 'attachment',
+      length: Number.isSafeInteger(length) && length >= 0 ? length : undefined,
+    });
   }
 
   @Post(':bucket/objects/:key')
-  async createR2Object(@Param('bucket') bucket: string, @Param('key') key: string, @Body() body: Buffer): Promise<RequestResponse<R2Object>> {
-    const response = await this.r2Service.createR2Object(bucket, key, body);
-    return {
-      ...response,
-      result: {
-        key: response.result.key,
-        name: response.result.key.split('/').pop() || response.result.key,
-        size: response.result.size,
-        last_modified: response.result.last_modified,
-        contentType: response.result.http_metadata.contentType,
-        custom_metadata: response.result.custom_metadata
-      }
-    };
+  async createR2Object(@Param('bucket') bucket: string, @Param('key') key: string, @Req() request: Request): Promise<RequestResponse<R2Object>> {
+    // The binary transport keeps Nest's JSON and form parsers away from object bytes.
+    if (request.get('content-type') !== R2_BINARY_CONTENT_TYPE ||
+        (request.get('content-encoding') && request.get('content-encoding') !== 'identity')) {
+      throw new UnsupportedMediaTypeException('Use the binary R2 upload endpoint for file contents.');
+    }
+    const rawLength = request.get('content-length') ?? (request.get('transfer-encoding') ? '' : '0');
+    if (!/^\d+$/.test(rawLength)) throw new HttpException('The file size is required to upload an R2 object.', HttpStatus.LENGTH_REQUIRED);
+    const length = Number(rawLength);
+    if (length > R2_MAX_UPLOAD_BYTES) throw new PayloadTooLargeException('Upload files up to 300 MB each.');
+
+    const controller = new AbortController();
+    const onClose = () => { if (!request.complete) controller.abort(); };
+    request.once('close', onClose);
+    try {
+      const type = objectContentType(request.get(R2_OBJECT_CONTENT_TYPE_HEADER));
+      const result = await this.r2Service.uploadObject(bucket, key, request, length, type, controller.signal);
+      return { success: true, result };
+    } finally {
+      request.off('close', onClose);
+    }
   }
 
   @Delete(':bucket/objects/:key')
   async deleteR2Object(@Param('bucket') bucket: string, @Param('key') key: string): Promise<RequestResponse<void>> {
-    const response = await this.r2Service.deleteR2Object(bucket, key);
-    return { ...response, result: undefined };
+    await this.r2Service.deleteR2Object(bucket, key);
+    return { success: true };
   }
 }

@@ -50,6 +50,8 @@ This is the durable feature/change ledger requested for the memory bank. Dates r
 - Deliver weekly Gateway insights on Mondays at 18:00 IST using the preceding calendar week (`NTF-04`).
 - Download filtered DNS, Network, and HTTP events as CSV using the visible columns and IST timestamps (`NTF-05`).
 - Enable outage and recovery alerts in Settings for published HTTP(S) origins and Cloudflare tunnels (`NTF-06`).
+- Drop files and folders into an open R2 folder, preserve nested paths and empty directories, and retry failed items. Uploads and downloads preserve the object key, MIME type, and binary content (`R2-03`).
+- Recognize existing zero-byte folder markers regardless of MIME type and allow opening and deleting empty folders (`R2-02`, `R2-04`).
 
 - Apply shared action and email filters and drill into hostname or registrable-domain groups (`LOG-08`).
 - View Gateway import status and durable run and window history in IST, including retries and skips (`LOG-09`).

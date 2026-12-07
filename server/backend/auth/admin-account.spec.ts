@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -20,6 +21,7 @@ import { FirewallModule } from '../firewall/firewall.module';
 import { DevicesModule } from '../devices/devices.module';
 import { DeviceProfilesModule } from '../device-profiles/device-profiles.module';
 import { LogsModule } from '../logs/logs.module';
+import { R2Module } from '../r2/r2.module';
 import { DeviceProfilesService } from '../device-profiles/device-profiles.service';
 import type { DeviceDetail, GatewayLogImportStatus } from '../shared/types';
 import { CloudflareRequestError, CloudflareService } from '../cloudflare/cloudflare.service';
@@ -45,7 +47,7 @@ function requireResult<T>({ data }: { data: RequestResponse<T> }): T {
   return data.result;
 }
 
-@Module({ imports: [ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true }), ApiAccessModule, ApplicationsModule, DnsModule, UsersModule, TunnelsModule, PoliciesModule, ListsModule, FirewallModule, DevicesModule, DeviceProfilesModule, LogsModule] })
+@Module({ imports: [ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true }), ApiAccessModule, ApplicationsModule, DnsModule, UsersModule, TunnelsModule, PoliciesModule, ListsModule, FirewallModule, DevicesModule, DeviceProfilesModule, LogsModule, R2Module] })
 class AdminTestModule {}
 
 test('identity migration preserves legacy admin credentials and separates an imported membership', () => {
@@ -223,6 +225,118 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
     assert.deepEqual(requireResult(await request('GET', '/cloudflare/account', undefined, token)), { accountId: 'a'.repeat(32) });
     assert.equal((await request('GET', '/setup/smtp', undefined, token)).status, 200);
     assert.equal((await request('GET', '/users')).status, 401);
+  });
+
+  await t.test('R2 streams exact bytes, follows cursors, and creates and deletes empty markers safely', async fixture => {
+    const root = '/r2/test-bucket';
+    const providerPath = `/client/v4/accounts/${'a'.repeat(32)}/r2/buckets/test-bucket/objects`;
+    const items = new Map<string, { bytes: Buffer; type: string }>();
+    const writes: { method: string; path: string }[] = [];
+    let missingCursor = false;
+    const provider = createServer(async (incoming, response) => {
+      function json(status: number, data: object) {
+        response.writeHead(status, { 'Content-Type': 'application/json' });
+        response.end(JSON.stringify(data));
+      }
+      try {
+        const url = new URL(incoming.url ?? '', 'http://localhost');
+        assert.equal(incoming.headers['x-auth-key'], 'test-only');
+        assert.ok(url.pathname.startsWith(providerPath));
+        if (url.pathname === providerPath && incoming.method === 'GET') {
+          const prefix = url.searchParams.get('prefix') ?? '';
+          const offset = Number(url.searchParams.get('cursor') ?? 0);
+          const keys = [...items.keys()].sort().filter(key => key.startsWith(prefix));
+          const key = keys[offset];
+          const item = key === undefined ? undefined : items.get(key);
+          const more = offset + 1 < keys.length;
+          return json(200, {
+            success: true,
+            result: item ? [{ key, size: item.bytes.length, http_metadata: { contentType: item.type }, custom_metadata: { owner: 'test' } }] : [],
+            result_info: { is_truncated: more || missingCursor, cursor: !missingCursor && more ? String(offset + 1) : undefined },
+          });
+        }
+        const key = url.pathname.slice(providerPath.length + 1).split('/').map(decodeURIComponent).join('/');
+        if (incoming.method === 'PUT') {
+          const chunks: Buffer[] = [];
+          for await (const chunk of incoming) chunks.push(chunk);
+          const bytes = Buffer.concat(chunks);
+          assert.equal(Number(incoming.headers['content-length']), bytes.length);
+          writes.push({ method: incoming.method, path: url.pathname });
+          items.set(key, { bytes, type: incoming.headers['content-type'] ?? '' });
+          if (key === 'zero.bin') return json(200, { success: true, result: {} });
+          return json(200, { success: true, result: { key, size: String(bytes.length), uploaded: '2026-12-07T00:00:00Z' } });
+        }
+        if (!items.has(key)) return json(404, { success: false });
+        if (incoming.method === 'DELETE') {
+          writes.push({ method: incoming.method, path: url.pathname });
+          items.delete(key);
+          return json(200, { success: true, result: { key } });
+        }
+        const item = items.get(key)!;
+        response.writeHead(200, { 'Content-Type': item.type, 'Content-Length': item.bytes.length });
+        response.end(item.bytes);
+      } catch {
+        json(500, { success: false });
+      }
+    });
+    await new Promise<void>(resolve => provider.listen(0, '127.0.0.1', resolve));
+    const address = provider.address();
+    assert.ok(address && typeof address === 'object');
+    const cloudflare = app.get(CloudflareService);
+    const originalBase = Object.getOwnPropertyDescriptor(cloudflare, 'BASE_URL');
+    Object.defineProperty(cloudflare, 'BASE_URL', { value: `http://127.0.0.1:${address.port}/client/v4`, configurable: true });
+    fixture.after(async () => {
+      if (originalBase) Object.defineProperty(cloudflare, 'BASE_URL', originalBase);
+      await new Promise<void>((resolve, reject) => provider.close(error => error ? reject(error) : resolve()));
+    });
+
+    const marker = 'Project %/';
+    const folder = (key: string) => request('POST', root + '/folders', { key }, token);
+    const objectPath = (key: string) => root + '/objects/' + encodeURIComponent(key);
+    const auth = { Authorization: 'Bearer ' + token };
+    const bytes = Buffer.from([0, 0xFF, 0x80, 60, 10]);
+    const upload = (key: string, body = bytes) => fetch(base + objectPath(key), { method: 'POST', headers: {
+      ...auth, 'Content-Type': 'application/octet-stream', 'X-CloudGate-Object-Content-Type': 'application/json',
+    }, body: new Uint8Array(body) });
+    const remove = (key: string) => request('DELETE', objectPath(key), undefined, token);
+
+    assert.equal((await request('POST', root + '/folders', { key: marker })).status, 401);
+    assert.equal((await fetch(base + objectPath('unauthorized'), { method: 'POST', body: new Uint8Array(bytes), headers: { 'Content-Type': 'application/octet-stream' } })).status, 401);
+    assert.equal(writes.length, 0);
+    assert.equal((await folder('invalid/../')).status, 400);
+    assert.deepEqual((await Promise.all([folder(marker), folder(marker)])).map(result => result.status).sort(), [201, 409]);
+    assert.equal(items.get(marker)?.bytes.length, 0);
+    assert.equal((await upload('Project %')).status, 409);
+
+    const key = marker + '本//notes #?%2F.json';
+    assert.equal((await upload(key)).status, 201);
+    assert.deepEqual(items.get(key), { bytes, type: 'application/json' });
+    assert.deepEqual(writes[1], { method: 'PUT', path: providerPath + '/Project%20%25/%E6%9C%AC//notes%20%23%3F%252F.json' });
+    assert.equal((await upload(key, Buffer.from('replacement'))).status, 409);
+    assert.equal((await folder(key + '/')).status, 409);
+    assert.equal((await upload(key + '/nested')).status, 409);
+    assert.deepEqual(items.get(key)?.bytes, bytes);
+    assert.equal((await upload('zero.bin', Buffer.alloc(0))).status, 201);
+
+    const listed = requireResult(await request<{ key: string; name: string; custom_metadata: object }[]>('GET', root + '/objects', undefined, token));
+    assert.deepEqual(listed.map(object => object.key), [marker, key, 'zero.bin']);
+    assert.equal(listed[0].name, 'Project %');
+    assert.deepEqual(listed[1].custom_metadata, { owner: 'test' });
+    const download = await fetch(base + objectPath(key), { headers: { ...auth, Accept: 'text/html' } });
+    assert.equal(download.status, 200);
+    assert.match(download.headers.get('content-type') ?? '', /^application\/json/);
+    assert.equal(download.headers.get('content-disposition'), 'attachment');
+    assert.deepEqual(Buffer.from(await download.arrayBuffer()), bytes);
+    assert.equal((await remove(marker)).status, 409);
+    assert.equal((await remove(key)).status, 200);
+    missingCursor = true;
+    assert.equal((await request('GET', root + '/objects', undefined, token)).status, 502);
+    assert.equal((await remove(marker)).status, 502);
+    assert.ok(items.has(marker));
+    missingCursor = false;
+    assert.equal((await remove(marker)).status, 200);
+    assert.deepEqual(writes.at(-1), { method: 'DELETE', path: providerPath + '/Project%20%25/' });
+    assert.ok(!items.has(marker));
   });
 
   await t.test('Gateway log status, activity, and insights require management access and use the configured account', async () => {

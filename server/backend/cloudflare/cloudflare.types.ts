@@ -580,12 +580,18 @@ export interface CloudflareR2Object {
   etag: string;
   last_modified: string;
   size: number;
-  http_metadata: {
-    contentType: string;
+  http_metadata?: {
+    contentType?: string;
   };
   storage_class?: string;
   custom_metadata?: Record<string, string>;
 }
+
+export type CloudflareR2Upload = Omit<CloudflareR2Object, 'size' | 'last_modified'> & {
+  size: string | number;
+  uploaded?: string;
+  last_modified?: string;
+};
 export interface CloudflareResponse<T> {
   result: T;
   success: boolean;
@@ -596,6 +602,7 @@ export interface CloudflareResponse<T> {
 
 export interface CloudflareResponseResultInfo {
   cursor?: string;
+  is_truncated?: boolean;
   page: number;
   per_page: number;
   total_pages: number;

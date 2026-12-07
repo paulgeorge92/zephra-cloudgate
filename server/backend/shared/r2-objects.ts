@@ -1,0 +1,17 @@
+export const R2_MAX_UPLOAD_BYTES = 300_000_000;
+export const R2_BINARY_CONTENT_TYPE = 'application/octet-stream';
+export const R2_OBJECT_CONTENT_TYPE_HEADER = 'x-cloudgate-object-content-type';
+
+export function isR2FolderMarker(key: string, size: number) {
+  return key.endsWith('/') && size === 0;
+}
+
+export function r2ObjectName(key: string, folder = false) {
+  const name = (folder ? key.slice(0, -1) : key).split('/').at(-1);
+  return name || (folder ? '(Empty folder name)' : key);
+}
+
+export function validR2FolderName(name: string) {
+  return !!name.trim() && name !== '.' && name !== '..' && !name.includes('/') &&
+    !Array.from(name).some(character => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127);
+}

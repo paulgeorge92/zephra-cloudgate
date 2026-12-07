@@ -3,11 +3,13 @@ import { PrismaService } from '../prisma.service';
 import { decrypt } from '../utils/crypto.util';
 import { normalizeEmail, requireEmail } from '../users/identity.util';
 import axios, { AxiosResponse } from 'axios';
+import type { Readable } from 'node:stream';
+import { R2_MAX_UPLOAD_BYTES } from '../shared/r2-objects';
 
 import { CloudflareTunnelConfig, CloudflareAccessApplication, CloudflareMember, CloudflareResponse, CloudflareNetworkRoute, CloudflareAccountRole, CloudflareZone, CloudflareTunnelWithToken, CloudflareTunnel, CloudflareDevice, CloudflareTunnelConnectionDetail, CloudflareDNSRecord, CloudflareAccessPolicy, CloudflareContentCategory, CloudflareDevicePostureRule, CloudflareGatewayRule, CloudflareTrafficLog, CloudflareHTTPLog, CloudflareDNSLog, CloudflareNetworkLog, CloudflareR2ObjectStorage, CloudflareR2BucketDomain, CloudflareR2Object } from './cloudflare.types';
 import { ApplicationExposureTypeEnum, FirewallAppType, ReusableList, ReusableListEntry, SetupVerificationResult } from '../shared/types';
 import { findPublishedTunnelHostnames, findTunnelRoutes, projectApplications, reconcileApplications } from './application-import';
-import type { CloudflareAccessApplicationWrite, CloudflareAccessGroup, CloudflareHostnameRoute, CloudflareVirtualNetwork } from './cloudflare.types';
+import type { CloudflareAccessApplicationWrite, CloudflareAccessGroup, CloudflareHostnameRoute, CloudflareR2Upload, CloudflareVirtualNetwork } from './cloudflare.types';
 import type { CreateReusableList, ReferencedResourceKind, ReusableListChange, ReusableListMetadata } from '../shared/types';
 import type { CloudflareDeviceHistory, CloudflareDeviceRegistration, CloudflareDeviceTelemetry, CloudflareSyntheticTests } from './cloudflare.types';
 import type { CloudflareDeviceDeploymentGroup, CloudflareDeviceDexTest, CloudflareDeviceSettingsProfile } from './cloudflare.types';
@@ -1378,91 +1380,39 @@ export class CloudflareService {
     }
   }
 
-  async getR2Objects(bucket: string): Promise<CloudflareResponse<CloudflareR2Object[]>> {
-    const { accountId } = await this.getClient();
-    try {
-      const res = await this.apiRequest('GET', `/accounts/${accountId}/r2/buckets/${bucket}/objects`);
-      return {
-        result: (res.result as any[]).map(
-          (object): CloudflareR2Object => ({
-            key: object.key,
-            etag: object.etag,
-            http_metadata: object.http_metadata,
-            last_modified: object.last_modified,
-            size: object.size,
-            storage_class: object.storage_class
-          })
-        ),
-        success: true,
-        messages: [],
-        errors: []
-      };
-    } catch (e: unknown) {
-      this.handleError('getR2Objects', e as Error);
-      return {
-        result: [],
-        success: false,
-        errors: [{ code: 500, message: (e as Error).message }],
-        messages: [(e as Error).message || 'An error occurred while fetching R2 Objects']
-      };
-    }
-  }
-
-  async deleteR2Object(bucket: string, objectKey: string): Promise<CloudflareResponse<null>> {
-    const { accountId } = await this.getClient();
-    try {
-      return await this.apiRequest('DELETE', `/accounts/${accountId}/r2/buckets/${bucket}/objects/${encodeURIComponent(objectKey)}`);
-    } catch (e: unknown) {
-      this.handleError('deleteR2Object', e as Error);
-      return {
-        result: null,
-        success: false,
-        errors: [{ code: 500, message: (e as Error).message }],
-        messages: [(e as Error).message || 'An error occurred while deleting R2 Object']
-      };
-    }
-  }
-
-  async createR2Object(bucket: string, objectKey: string, data: Buffer | ReadableStream | Blob): Promise<CloudflareResponse<CloudflareR2Object>> {
-    const { accountId } = await this.getClient();
-    try {
-      const res = await this.apiRequest('PUT', `/accounts/${accountId}/r2/buckets/${bucket}/objects/${objectKey}`, data);
-      const r2Object = res.result as any;
-      return {
-        result: {
-          key: objectKey,
-          etag: r2Object?.etag || '',
-          http_metadata: r2Object?.http_metadata || {},
-          last_modified: r2Object?.last_modified || '',
-          size: r2Object?.size || 0,
-          storage_class: r2Object?.storage_class || ''
-        },
-        success: true,
-        messages: [],
-        errors: []
-      };
-    } catch (e: unknown) {
-      this.handleError('createR2Object', e as Error);
-      return {
-        result: {} as CloudflareR2Object,
-        success: false,
-        errors: [{ code: 500, message: (e as Error).message }],
-        messages: [(e as Error).message || 'An error occurred while creating R2 Object']
-      };
-    }
-  }
-
-  async getR2Object(bucket: string, objectKey: string): Promise<any> {
-    const { headers, accountId } = await this.getClient();
-    try {
-      const url = `${this.BASE_URL}/accounts/${accountId}/r2/buckets/${bucket}/objects/${objectKey}`;
-      const res = await axios.get(url, { headers: { ...headers }, responseType: 'arraybuffer' });
-      const buffer = Buffer.from(res.data);
-      return buffer;
-    } catch (e: unknown) {
-      this.handleError('getR2Object', e as Error);
-      return null;
-    }
+  async r2Objects(bucket: string) {
+    const client = await this.getClient();
+    const path = `/accounts/${encodeURIComponent(client.accountId)}/r2/buckets/${encodeURIComponent(bucket)}/objects`;
+    const objectPath = (key: string) => `${path}/${key.split('/').map(segment => encodeURIComponent(segment)).join('/')}`;
+    return {
+      page: (perPage: number, prefix?: string, cursor?: string) =>
+        this.apiRequest<CloudflareR2Object[]>('GET', path, undefined, { per_page: perPage, prefix, cursor }, client),
+      remove: (key: string) => this.apiRequest<unknown>('DELETE', objectPath(key), undefined, undefined, client, true),
+      upload: async (key: string, body: Readable | Buffer, length: number, contentType: string, signal: AbortSignal) => {
+        try {
+          const { data } = await axios.put<CloudflareResponse<CloudflareR2Upload>>(this.BASE_URL + objectPath(key), body, {
+            headers: { ...client.headers, 'Content-Type': contentType, 'Content-Length': length },
+            maxBodyLength: R2_MAX_UPLOAD_BYTES, maxRedirects: 0, timeout: 120_000, signal,
+          });
+          return data;
+        } catch (error) {
+          if (!axios.isAxiosError(error)) throw error;
+          const detail = this.providerErrorDetail(error.response?.data, [client.headers['X-Auth-Key'], client.headers['X-Auth-Email']]);
+          throw new CloudflareRequestError(detail || 'Cloudflare did not confirm the object upload.', error.response?.status, detail);
+        }
+      },
+      download: async (key: string) => {
+        const result = await axios.get<Readable>(this.BASE_URL + objectPath(key), {
+          headers: { ...client.headers, 'Accept-Encoding': 'identity' },
+          maxRedirects: 0, timeout: 120_000, responseType: 'stream', decompress: false, validateStatus: () => true,
+        });
+        if (result.status !== 200) {
+          result.data.destroy();
+          throw new CloudflareRequestError('Cloudflare did not return the requested object.', result.status);
+        }
+        return { data: result.data, contentType: result.headers['content-type'], length: result.headers['content-length'] };
+      },
+    };
   }
 
   //#endregion

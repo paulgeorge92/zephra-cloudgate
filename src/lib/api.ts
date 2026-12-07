@@ -1,4 +1,5 @@
-import axios from 'axios';
+import axios, { isAxiosError } from 'axios';
+import { R2_BINARY_CONTENT_TYPE, R2_OBJECT_CONTENT_TYPE_HEADER } from '@shared/r2-objects';
 import type { GatewayLogColumn } from '@shared/gateway-log-columns';
 import type { AccessGrantEmailHistory } from '@shared/types';
 import type { ServiceAlertSettings, TelegramSettings, TelegramSettingsDraft } from '@shared/types';
@@ -341,7 +342,25 @@ export const createR2Bucket = (name: string) => api.post<RequestResponse<R2Bucke
 export const deleteR2Bucket = (name: string) => api.delete<RequestResponse<void>>(`/api/v1/r2/${encodeURIComponent(name)}`);
 export const getR2BucketDomain = (name: string) => api.get<RequestResponse<R2BucketURL>>(`/api/v1/r2/${encodeURIComponent(name)}/domain`);
 export const getR2BucketObjects = (name: string) => api.get<RequestResponse<R2Object[]>>(`/api/v1/r2/${encodeURIComponent(name)}/objects`);
-export const createR2Object = (bucket: string, key: string, body: Uint8Array, contentType: string = 'application/octet-stream') => api.post<RequestResponse<R2Object>>(`/api/v1/r2/${encodeURIComponent(bucket)}/objects/${encodeURIComponent(key)}`, body, {headers: { 'Content-Type': contentType }});
-export const previewR2Object = (bucket: string, key: string, contentType: string) => api.get<Blob>(`/api/v1/r2/${encodeURIComponent(bucket)}/objects/${encodeURIComponent(key)}`, {headers: { Accept: contentType, 'Content-Type': contentType }, responseType: 'blob'});
+export const createR2Folder = (bucket: string, key: string) =>
+  api.post<RequestResponse<R2Object>>(`/api/v1/r2/${encodeURIComponent(bucket)}/folders`, { key });
+export const createR2Object = (bucket: string, key: string, file: File) =>
+  api.post<RequestResponse<R2Object>>(`/api/v1/r2/${encodeURIComponent(bucket)}/objects/${encodeURIComponent(key)}`, file, {
+    headers: { 'Content-Type': R2_BINARY_CONTENT_TYPE, [R2_OBJECT_CONTENT_TYPE_HEADER]: file.type || R2_BINARY_CONTENT_TYPE },
+  });
+export async function previewR2Object(bucket: string, key: string) {
+  try {
+    return await api.get<Blob>(`/api/v1/r2/${encodeURIComponent(bucket)}/objects/${encodeURIComponent(key)}`, { responseType: 'blob' });
+  } catch (error) {
+    const response = isAxiosError<Blob>(error) ? error.response?.data : undefined;
+    if (response instanceof Blob && response.type.includes('application/json')) {
+      const data: RequestResponse<never> | undefined = await response.text().then(
+        text => { try { return JSON.parse(text); } catch { return undefined; } },
+      );
+      if (typeof data?.message === 'string') throw new Error(data.message);
+    }
+    throw error;
+  }
+}
 export const deleteR2Object = (bucket: string, key: string) => api.delete<RequestResponse<void>>(`/api/v1/r2/${encodeURIComponent(bucket)}/objects/${encodeURIComponent(key)}`);
 //#endregion

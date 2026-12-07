@@ -1,23 +1,18 @@
 'use client';
 import { requireActionSuccess, toast } from '@/lib/toast';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type DragEvent, type FormEvent } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import AppLayout from '@/components/layout/AppLayout';
 import { Modal } from '@/components/ui/Modal';
-import { createR2Object, deleteR2Object, getR2BucketObjects, getR2BucketDomain, previewR2Object, getR2Bucket } from '@/lib/api';
+import { createR2Folder, deleteR2Object, getR2BucketObjects, getR2BucketDomain, previewR2Object, getR2Bucket } from '@/lib/api';
 import { R2Bucket, R2Object } from '@shared/types';
-import { ArrowLeft, Upload, Trash2, RefreshCw, File, AlertTriangle, Folder, ChevronRight, Eye, Download, Copy, FileImage, FileText, Archive } from 'lucide-react';
+import { validR2FolderName } from '@shared/r2-objects';
+import { ArrowLeft, Upload, Trash2, RefreshCw, File, AlertTriangle, Folder, FolderPlus, ChevronRight, Eye, Download, Copy, FileImage, FileText, Archive } from 'lucide-react';
 import ManageInCloudflare, { useCloudflareAccountId } from '@/components/cloudflare/ManageInCloudflare';
-interface TreeNode {
-  name: string;
-  key: string;
-  isFolder: boolean;
-  children: TreeNode[];
-  size: number;
-  contentType: string;
-  last_modified: string;
-}
+import { bucketFolders, currentBucketFolder, folderBreadcrumbs, type BucketEntry } from './bucket-objects';
+import { isBucketFileDrop, scanBucketDrop, type BucketUploadSelection } from './bucket-drop';
+import BucketUpload from './bucket-upload';
 
 export default function BucketDetailPage() {
   const accountId = useCloudflareAccountId();
@@ -26,17 +21,16 @@ export default function BucketDetailPage() {
   const bucketName = decodeURIComponent(params.bucket as string);
   const [objects, setObjects] = useState<R2Object[]>([]);
   const [loading, setLoading] = useState(true);
-  const [uploading, setUploading] = useState(false);
-  const [selectedFiles, setSelectedFiles] = useState<FileList | null>(null);
-  const [activeFolder, setActiveFolder] = useState('');
-  const [uploadModalOpen, setUploadModalOpen] = useState(false);
+  const [objectsError, setObjectsError] = useState(false);
+  const [requestedFolder, setActiveFolder] = useState('');
+  const [upload, setUpload] = useState<{ prefix: string; initialDrop?: Promise<BucketUploadSelection> }>();
   const [dragActive, setDragActive] = useState(false);
   const [createFolderModalOpen, setCreateFolderModalOpen] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
   const [creatingFolder, setCreatingFolder] = useState(false);
   const [deletingKey, setDeletingKey] = useState<string | null>(null);
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
-  const [itemToDelete, setItemToDelete] = useState<{ key: string; name: string } | null>(null);
+  const [itemToDelete, setItemToDelete] = useState<{ key: string; name: string; folder: boolean } | null>(null);
   const [domain, setDomain] = useState<string | null>(null);
   const [previewModalOpen, setPreviewModalOpen] = useState(false);
   const [previewItem, setPreviewItem] = useState<{ key: string; name: string; contentType?: string } | null>(null);
@@ -45,12 +39,13 @@ export default function BucketDetailPage() {
   const [bucket, setBucket] = useState<R2Bucket>({} as R2Bucket);
   const fetchObjects = useCallback(async () => {
     setLoading(true);
+    setObjectsError(false);
     try {
       const res = await getR2BucketObjects(bucketName);
-      setObjects(res.data.result || []);
-    } catch (error) {
-      console.error('Failed to load bucket objects', error);
-      setObjects([]);
+      requireActionSuccess(res.data, 'Could not load bucket objects.');
+      setObjects(res.data.result ?? []);
+    } catch {
+      setObjectsError(true);
     } finally {
       setLoading(false);
     }
@@ -86,83 +81,26 @@ export default function BucketDetailPage() {
     fetchDomain();
   }, [bucketName, fetchObjects, fetchDomain, fetchBucket]);
 
-  const tree = useMemo(() => {
-    const root: TreeNode = { name: bucketName, key: '', isFolder: true, children: [], last_modified: bucket.creation_date, size: 0, contentType: '' };
+  const folders = useMemo(() => bucketFolders(objects), [objects]);
+  const currentFolder = currentBucketFolder(folders, requestedFolder);
+  const activeFolder = currentFolder.key;
+  const visibleEntries = [...currentFolder.entries].sort((a, b) => {
+    if (a.kind !== b.kind) return a.kind === 'folder' ? -1 : 1;
+    const nameA = a.kind === 'folder' ? a.name : a.object.name;
+    const nameB = b.kind === 'folder' ? b.name : b.object.name;
+    return nameA.localeCompare(nameB, undefined, { sensitivity: 'base' });
+  });
 
-    for (const object of objects) {
-      const parts = object.key.split('/').filter(Boolean);
-      let current = root;
-      for (let index = 0; index < parts.length; index += 1) {
-        const part = parts[index];
-        const isLast = index === parts.length - 1;
-        const childKey = parts.slice(0, index + 1).join('/');
-        let child = current.children.find((entry) => entry.name === part && entry.key === childKey);
-        if (!child) {
-          child = {
-            name: part,
-            key: childKey,
-            isFolder: !isLast || object.key.endsWith('/'),
-            children: [],
-            size: object.size,
-            contentType: object.contentType,
-            last_modified: object.last_modified,
-          };
-          current.children.push(child);
-        }
-        if (isLast) {
-          child.size = object.size;
-          child.contentType = object.contentType;
-          child.last_modified = object.last_modified;
-          child.isFolder = object.contentType === 'application/octet-stream';
-        }
-        current = child;
-      }
-    }
-
-    return root;
-  }, [objects, bucketName, bucket]);
-
-  const buildObjectKey = (file: File, basePath: string) => {
-    const extension = file.name.includes('.') ? file.name.slice(file.name.lastIndexOf('.')) : '';
-    const fileName = file.name.includes('.') ? file.name.slice(0, file.name.lastIndexOf('.')) : file.name;
-    const folderPath = basePath.trim().replace(/^\/+|\/+$/g, '');
-    const parts = [folderPath, `${fileName}${extension}`].filter(Boolean);
-    return parts.join('/');
-  };
-
-  const handleUpload = async () => {
-    if (!selectedFiles?.length) return;
-
-    setUploading(true);
-    try {
-      for (const file of Array.from(selectedFiles)) {
-        const key = buildObjectKey(file, activeFolder);
-        const arrayBuffer = await file.arrayBuffer();
-        const { data } = await createR2Object(bucketName, key, new Uint8Array(arrayBuffer));
-        requireActionSuccess(data, 'Could not upload all selected files.');
-      }
-      toast.success(selectedFiles.length === 1 ? 'File uploaded.' : 'Files uploaded.');
-      setSelectedFiles(null);
-      setUploadModalOpen(false);
-      await fetchObjects();
-    } catch (error) {
-      toast.failure(error, 'Could not upload all selected files.');
-    } finally {
-      setUploading(false);
-    }
-  };
-
-  const confirmCreateFolder = async () => {
-    const folderName = newFolderName?.trim();
-    if (!folderName) return;
+  const confirmCreateFolder = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!validR2FolderName(newFolderName) || creatingFolder) return;
     setCreatingFolder(true);
-    const sanitizedName = folderName.replace(/^\/+|\/+$/g, '').replace(/\//g, '-');
-    const folderPath = activeFolder.trim().replace(/^\/+|\/+$/g, '');
-    const key = folderPath ? `${folderPath}/${sanitizedName}/` : `${sanitizedName}/`;
+    const key = `${activeFolder}${newFolderName}/`;
 
     try {
-      const { data } = await createR2Object(bucketName, key, new Uint8Array(), 'application/octet-stream');
+      const { data } = await createR2Folder(bucketName, key);
       requireActionSuccess(data, 'Could not create the folder.');
+      if (data.result?.key !== key) throw new Error('CloudGate could not verify the saved folder.');
       toast.success('Folder created.');
       await fetchObjects();
       setCreateFolderModalOpen(false);
@@ -174,7 +112,7 @@ export default function BucketDetailPage() {
     }
   };
 
-  const openDeleteModal = (item: { key: string; name: string }) => {
+  const openDeleteModal = (item: { key: string; name: string; folder: boolean }) => {
     setItemToDelete(item);
     setDeleteModalOpen(true);
   };
@@ -185,7 +123,7 @@ export default function BucketDetailPage() {
     try {
       const { data } = await deleteR2Object(bucketName, itemToDelete.key);
       requireActionSuccess(data, 'Could not delete the item.');
-      toast.success('Item deleted.');
+      toast.success(itemToDelete.folder ? 'Folder deleted.' : 'File deleted.');
       setDeleteModalOpen(false);
       setItemToDelete(null);
       await fetchObjects();
@@ -217,7 +155,7 @@ export default function BucketDetailPage() {
 
     try {
       const contentType = item.contentType || 'application/octet-stream';
-      const response = await previewR2Object(bucketName, item.key, contentType);
+      const response = await previewR2Object(bucketName, item.key);
 
       const fileBlob = new Blob([response.data], { type: contentType });
 
@@ -235,10 +173,9 @@ export default function BucketDetailPage() {
     }
   };
 
-  const handleDownload = async (item: { key: string; name: string; contentType?: string }) => {
+  const handleDownload = async (item: { key: string; name: string }) => {
     try {
-      const contentType = item.contentType || 'application/octet-stream';
-      const response = await previewR2Object(bucketName, item.key, contentType);
+      const response = await previewR2Object(bucketName, item.key);
       const blob = response.data;
       const url = window.URL.createObjectURL(blob);
       const anchor = document.createElement('a');
@@ -247,7 +184,7 @@ export default function BucketDetailPage() {
       document.body.appendChild(anchor);
       anchor.click();
       document.body.removeChild(anchor);
-      window.URL.revokeObjectURL(url);
+      setTimeout(() => window.URL.revokeObjectURL(url), 1_000);
       toast.success('Download started.');
     } catch (error) {
       toast.failure(error, 'Could not download the file.');
@@ -270,28 +207,6 @@ export default function BucketDetailPage() {
   const publicUrl = useMemo(() => (domain ? `https://${domain}` : `https://${bucketName}.r2.dev`), [bucketName, domain]);
   const totalSizeBytes = useMemo(() => objects.reduce((sum, object) => sum + (object.size || 0), 0), [objects]);
 
-  const getNodeByKey = useCallback((node: TreeNode, targetKey: string): TreeNode | null => {
-    if (node.key === targetKey) return node;
-    for (const child of node.children) {
-      const found = getNodeByKey(child, targetKey);
-      if (found) return found;
-    }
-    return null;
-  }, []);
-
-  const currentFolderNode = useMemo(() => {
-    if (!activeFolder) return tree;
-    return getNodeByKey(tree, activeFolder) || tree;
-  }, [activeFolder, tree, getNodeByKey]);
-
-  const visibleEntries = useMemo(() => {
-    const children = currentFolderNode.children || [];
-    return [...children].sort((a, b) => {
-      if (a.isFolder && !b.isFolder) return -1;
-      if (!a.isFolder && b.isFolder) return 1;
-      return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
-    });
-  }, [currentFolderNode]);
   const formatBytes = (bytes: number) => {
     if (!bytes) return '0 B';
     const units = ['B', 'KB', 'MB', 'GB', 'TB'];
@@ -306,34 +221,49 @@ export default function BucketDetailPage() {
     return `${value.toFixed(value >= 10 || unitIndex === 0 ? 0 : 1)} ${units[unitIndex]}`;
   };
 
-  const renderExplorerEntry = (node: TreeNode) => {
-    if (node.isFolder) {
+  function openUpload() {
+    setUpload({ prefix: activeFolder });
+  }
+
+  function dropOnFolder(event: DragEvent<HTMLDivElement>) {
+    if (!isBucketFileDrop(event.dataTransfer)) return;
+    event.preventDefault();
+    setDragActive(false);
+    if (!loading && !objectsError && !upload) {
+      setUpload({ prefix: activeFolder, initialDrop: scanBucketDrop(event.dataTransfer) });
+    }
+  }
+
+  const renderExplorerEntry = (entry: BucketEntry) => {
+    if (entry.kind === 'folder') {
       return (
-        <div key={node.key} className="rounded-lg border border-white/10 bg-black/20 px-4 py-3">
+        <div key={`folder:${entry.key}`} className="flex items-center gap-1 rounded-lg border border-white/10 bg-black/20 px-3 py-3 sm:gap-2 sm:px-4">
           <button
-            onClick={() => {
-              setActiveFolder(node.key);
-            }}
-            className="flex w-full items-center justify-between gap-3 text-left"
+            aria-label={`Open folder ${entry.name}`}
+            onClick={() => setActiveFolder(entry.key)}
+            className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left"
           >
             <div className="flex items-center gap-3 min-w-0 flex-1">
-              <Folder className="w-5 h-5 text-[#f38020]" />
+              <Folder aria-hidden className="w-5 h-5 shrink-0 text-[#f38020]" />
               <div className="min-w-0 flex-1">
-                <p className="font-medium text-white truncate">{node.name}</p>
-                <p className="text-xs text-slate-500">{node.children.length} item{node.children.length === 1 ? '' : 's'}</p>
+                <p className="truncate font-medium text-white">{entry.name}</p>
+                <p className="text-xs text-slate-400">{entry.entries.length} item{entry.entries.length === 1 ? '' : 's'}</p>
               </div>
             </div>
-            <div className="flex items-center gap-2">
-              <span className="text-xs text-slate-500">Folder</span>
-              <ChevronRight className="w-4 h-4 text-slate-400" />
-            </div>
+            <ChevronRight aria-hidden className="h-4 w-4 shrink-0 text-slate-400" />
           </button>
+          {entry.marker && entry.entries.length === 0 && <button type="button" aria-label={`Delete folder ${entry.name}`}
+            onClick={() => openDeleteModal({ key: entry.key, name: entry.name, folder: true })}
+            className="rounded-lg p-2 text-slate-400 transition-colors hover:bg-red-500/10 hover:text-red-400">
+            <Trash2 aria-hidden className="h-4 w-4" />
+          </button>}
         </div>
       );
     }
 
+    const node = entry.object;
     return (
-      <div key={node.key} className="rounded-lg border border-white/10 bg-black/20 px-4 py-3 flex items-center justify-between gap-3">
+      <div key={`file:${node.key}`} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-black/20 px-3 py-3 sm:flex-nowrap sm:px-4">
         <div className="flex items-center gap-3 min-w-0 flex-1">
           {getIconForContentType(node.contentType)}
           <div className="min-w-0">
@@ -342,19 +272,19 @@ export default function BucketDetailPage() {
           </div>
         </div>
         <div className="flex items-center gap-2 shrink-0">
-          <span className="text-xs text-slate-500">{node.size ? `${(node.size / 1024).toFixed(1)} KB` : '-'}</span>
-          <button onClick={() => handlePreview({ key: node.key, name: node.name, contentType: node.contentType })} disabled={!getPreviewable(node.contentType)} className="rounded-lg border border-white/10 bg-black/20 p-2 text-slate-400 hover:text-white disabled:cursor-not-allowed disabled:opacity-40">
+          <span className="text-xs text-slate-400">{formatBytes(node.size)}</span>
+          <button aria-label={`Preview ${node.name}`} onClick={() => handlePreview(node)} disabled={!getPreviewable(node.contentType)} className="rounded-lg border border-white/10 bg-black/20 p-2 text-slate-400 hover:text-white disabled:cursor-not-allowed disabled:opacity-40">
             <Eye className="w-4 h-4" />
           </button>
-          <button onClick={() => handleDownload({ key: node.key, name: node.name, contentType: node.contentType })} className="rounded-lg border border-white/10 bg-black/20 p-2 text-slate-400 hover:text-white">
+          <button aria-label={`Download ${node.name}`} onClick={() => handleDownload(node)} className="rounded-lg border border-white/10 bg-black/20 p-2 text-slate-400 hover:text-white">
             <Download className="w-4 h-4" />
           </button>
           {domain &&
-            <button onClick={() => handleCopyUrl({ key: node.key, name: node.name })} className="rounded-lg border border-white/10 bg-black/20 p-2 text-slate-400 hover:text-white">
+            <button aria-label={`Copy URL for ${node.name}`} onClick={() => handleCopyUrl(node)} className="rounded-lg border border-white/10 bg-black/20 p-2 text-slate-400 hover:text-white">
               <Copy className="w-4 h-4" />
             </button>
           }
-          <button onClick={() => openDeleteModal({ key: node.key, name: node.name })} className="text-slate-500 hover:text-red-400 p-2 rounded-lg hover:bg-red-500/10 transition-all">
+          <button aria-label={`Delete file ${node.name}`} onClick={() => openDeleteModal({ key: node.key, name: node.name, folder: false })} className="text-slate-500 hover:text-red-400 p-2 rounded-lg hover:bg-red-500/10 transition-all">
             <Trash2 className="w-4 h-4" />
           </button>
         </div>
@@ -363,7 +293,7 @@ export default function BucketDetailPage() {
   };
 
   return (
-    <AppLayout>
+    <AppLayout compactNavigation>
       <div className="flex flex-col gap-6">
         <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
           <div className="flex items-center gap-3">
@@ -409,157 +339,81 @@ export default function BucketDetailPage() {
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 glass-panel p-4">
-          {activeFolder ? (
-            <div className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm text-slate-300">
-              <button onClick={() => setActiveFolder('')} className="text-[#f38020] hover:text-[#ff9a3c]">Root</button>
-              {activeFolder.split('/').filter(Boolean).map((segment, index, segments) => {
-                const path = segments.slice(0, index + 1).join('/');
-                const isLast = index === segments.length - 1;
-                return (
-                  <div key={path} className="flex items-center gap-2">
-                    <span>/</span>
-                    {isLast ? (
-                      <span className="text-white">{segment}</span>
-                    ) : (
-                      <button onClick={() => setActiveFolder(path)} className="text-[#f38020] hover:text-[#ff9a3c]">{segment}</button>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <div className="flex items-center gap-2 px-3 py-2 text-sm text-slate-300">
-              <span className="text-white">Root</span>
-            </div>
-          )}
-
-          <div className="">
-            <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-              <div className="flex flex-wrap items-center gap-3">
-                <button onClick={() => setUploadModalOpen(true)} className="btn-orange inline-flex items-center gap-2">
-                  <Upload className="w-4 h-4" /> Upload files
-                </button>
-                <button onClick={() => setCreateFolderModalOpen(true)} className="btn-ghost inline-flex items-center gap-2">
-                  <Folder className="w-4 h-4" /> Add folder
-                </button>
-              </div>
-            </div>
+          <nav aria-label="Bucket folders" className="flex min-w-0 flex-wrap items-center gap-2 text-sm text-slate-300">
+            {activeFolder ? <button type="button" onClick={() => setActiveFolder('')} className="text-orange-300 hover:underline">Root</button>
+              : <span aria-current="page" className="text-white">Root</span>}
+            {folderBreadcrumbs(activeFolder).map(folder => <span key={folder.key} className="flex min-w-0 items-center gap-2">
+              <span aria-hidden>/</span>
+              {folder.key === activeFolder ? <span aria-current="page" className="break-all text-white">{folder.name}</span>
+                : <button type="button" onClick={() => setActiveFolder(folder.key)} className="break-all text-orange-300 hover:underline">{folder.name}</button>}
+            </span>)}
+          </nav>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" onClick={openUpload} disabled={loading || objectsError}
+              className="btn-orange inline-flex items-center gap-2 text-sm disabled:opacity-50">
+              <Upload aria-hidden size={16} /> Upload
+            </button>
+            <button type="button" onClick={() => { setNewFolderName(''); setCreateFolderModalOpen(true); }}
+              disabled={loading || objectsError} className="btn-ghost inline-flex items-center gap-2 text-sm disabled:opacity-50">
+              <FolderPlus aria-hidden size={16} /> Add folder
+            </button>
           </div>
         </div>
 
-        {loading ? (
-          <div className="flex items-center justify-center h-64 w-full">
-            <div className="w-10 h-10 rounded-full border-4 border-[#f38020] border-t-transparent animate-spin" />
-          </div>
-        ) : (
-          <div className="space-y-3">
-            {visibleEntries.length === 0 ? (
-              <div className="glass-panel p-12 text-center">
-                <Upload className="w-20 h-20 text-slate-600 mx-auto mb-4" />
-                <h3 className="text-lg font-semibold text-white mb-2">This folder is empty.</h3>
-                <p className="text-slate-400 text-sm mb-3">
-                  Drag and drop or <button onClick={() => setUploadModalOpen(true)} className="text-[#f38020] underline">select from computer</button>
-                </p>
-                <p className="text-slate-500 text-xs">Files larger than 300 MB can be uploaded using the S3 Compatibility API or Workers</p>
-              </div>
-            ) : (
-              <div className="space-y-2">
-                {visibleEntries.map((child) => renderExplorerEntry(child))}
-              </div>
-            )}
-          </div>
-        )}
+        <div role="region" aria-label="Bucket contents"
+          onDragOver={event => {
+            if (!isBucketFileDrop(event.dataTransfer)) return;
+            event.preventDefault();
+            setDragActive(!loading && !objectsError);
+          }}
+          onDragLeave={event => {
+            if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDragActive(false);
+          }}
+          onDrop={dropOnFolder}
+          className={`min-h-48 space-y-2 rounded-xl border p-2 transition-colors sm:p-3 ${dragActive ? 'border-orange-400 bg-orange-400/10' : 'border-transparent'}`}>
+          {loading ? <div role="status" className="flex h-44 items-center justify-center">
+            <RefreshCw aria-label="Loading bucket contents" className="size-7 animate-spin text-orange-400" />
+          </div> : objectsError ? <div role="alert" className="glass-panel px-4 py-6 text-sm text-amber-200">
+            CloudGate could not load the bucket contents.{' '}
+            <button type="button" onClick={fetchObjects} className="underline">Try again</button>
+          </div> : <>
+            <button type="button" onClick={openUpload}
+              className={`flex w-full items-center justify-center gap-3 rounded-xl border border-dashed px-4 py-4 text-center text-sm text-slate-300 hover:text-white ${dragActive ? 'border-orange-400/60' : 'border-white/15'}`}>
+              <Upload aria-hidden className="size-4 shrink-0 text-orange-400" />
+              {dragActive ? 'Drop to review the upload' : 'Drop files or folders here, or browse your device'}
+            </button>
+            {visibleEntries.length === 0 ? <p className="py-9 text-center text-sm text-slate-400">This folder is empty.</p>
+              : visibleEntries.map(renderExplorerEntry)}
+          </>}
+        </div>
       </div>
 
-      {/* Upload Modal */}
-      <Modal
-        isOpen={uploadModalOpen}
-        onClose={() => {
-          setUploadModalOpen(false);
-          setDragActive(false);
-        }}
-        title="Upload files"
-        maxWidth="lg"
-        footer={(
-          <div className="flex gap-3 justify-end">
-            <button onClick={() => {
-              setUploadModalOpen(false);
-              setDragActive(false);
-            }} className="btn-ghost">Cancel</button>
-            <button onClick={handleUpload} disabled={!selectedFiles?.length || uploading} className="btn-orange inline-flex items-center gap-2 disabled:opacity-50">
-              {uploading ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />} Upload files
-            </button>
-          </div>
-        )}
-      >
-        <div className="space-y-4">
-          <div
-            onDragOver={(event) => {
-              event.preventDefault();
-              setDragActive(true);
-            }}
-            onDragLeave={() => setDragActive(false)}
-            onDrop={(event) => {
-              event.preventDefault();
-              setDragActive(false);
-              if (event.dataTransfer.files?.length) {
-                setSelectedFiles(event.dataTransfer.files);
-              }
-            }}
-            className={`rounded-xl border-2 border-dashed p-8 text-center transition-all ${dragActive ? 'border-[#f38020] bg-[#f38020]/10' : 'border-white/15 bg-black/20'}`}
-          >
-            <input
-              id="bucket-upload-input"
-              type="file"
-              multiple
-              className="hidden"
-              onChange={(event) => {
-                setSelectedFiles(event.target.files);
-              }}
-            />
-            <label htmlFor="bucket-upload-input" className="flex cursor-pointer flex-col items-center gap-3">
-              <Upload className="w-10 h-10 text-[#f38020]" />
-              <div>
-                <p className="text-lg font-semibold text-white">Drag and drop files here</p>
-                <p className="mt-1 text-sm text-slate-400">or click to browse from your device</p>
-              </div>
-            </label>
-          </div>
+      {upload && <BucketUpload bucket={bucketName} prefix={upload.prefix} initialDrop={upload.initialDrop}
+        onClose={() => setUpload(undefined)} onChanged={fetchObjects} />}
 
-          {selectedFiles?.length ? (
-            <div className="max-h-56 space-y-2 overflow-auto rounded-lg border border-white/10 bg-black/20 p-3">
-              {Array.from(selectedFiles).map((file) => (
-                <div key={`${file.name}-${file.size}`} className="flex items-center justify-between gap-3 rounded-lg border border-white/10 bg-black/10 px-3 py-2 text-sm text-slate-300">
-                  <span className="truncate">{file.name}</span>
-                  <span className="text-xs text-slate-500">{(file.size / 1024).toFixed(1)} KB</span>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <p className="text-sm text-slate-400">No files selected yet.</p>
-          )}
-        </div>
-      </Modal>
-
-      {/* Create Folder Modal */}
       <Modal
         isOpen={createFolderModalOpen}
-        onClose={() => setCreateFolderModalOpen(false)}
+        onClose={() => { if (!creatingFolder) setCreateFolderModalOpen(false); }}
         title="Create folder"
         maxWidth="sm"
-        footer={(
-          <div className="flex gap-3 justify-end">
-            <button onClick={() => setCreateFolderModalOpen(false)} disabled={creatingFolder} className="btn-ghost">Cancel</button>
-            <button onClick={confirmCreateFolder} disabled={!newFolderName.trim() || creatingFolder} className="px-4 py-2 rounded-lg bg-[#f38020] hover:bg-[#ff9a3c] text-white font-semibold">
-              {creatingFolder ? <RefreshCw className="w-4 h-4 animate-spin" /> : 'Create'}
-            </button>
-          </div>
-        )}
+        footer={<div className="flex justify-end gap-2">
+          <button type="button" onClick={() => setCreateFolderModalOpen(false)} disabled={creatingFolder} className="btn-ghost">Cancel</button>
+          <button type="submit" form="create-r2-folder" disabled={!validR2FolderName(newFolderName) || creatingFolder}
+            className="btn-orange inline-flex items-center gap-2 disabled:opacity-50">
+            {creatingFolder && <RefreshCw aria-hidden className="size-4 animate-spin" />} Create folder
+          </button>
+        </div>}
       >
-        <div className="space-y-3">
-          <p className="text-sm text-slate-400">Enter a name for the new folder. Folder names will be sanitized.</p>
-          <input value={newFolderName} onChange={(e) => setNewFolderName(e.target.value)} placeholder="Folder name" className="w-full rounded-md border border-white/10 bg-black/20 px-3 py-2 text-white" />
-        </div>
+        <form id="create-r2-folder" onSubmit={confirmCreateFolder} className="space-y-3">
+          <p className="break-all text-sm text-slate-300">Destination <span className="font-semibold text-white">{activeFolder || 'Bucket root'}</span></p>
+          <label className="grid gap-1.5 text-sm text-white">
+            Folder name
+            <input value={newFolderName} onChange={event => setNewFolderName(event.target.value)} disabled={creatingFolder}
+              className="input-dark min-w-0" />
+          </label>
+          {newFolderName && !validR2FolderName(newFolderName) &&
+            <p className="text-xs text-amber-200">Enter a folder name without slashes or dot-only names.</p>}
+        </form>
       </Modal>
 
       {/* Preview Modal */}
@@ -588,7 +442,7 @@ export default function BucketDetailPage() {
       <Modal
         isOpen={deleteModalOpen}
         onClose={() => !deletingKey && setDeleteModalOpen(false)}
-        title="Delete Object"
+        title={itemToDelete?.folder ? 'Delete folder' : 'Delete file'}
         maxWidth="sm"
         footer={(
           <div className="flex gap-3 justify-end">
@@ -605,8 +459,8 @@ export default function BucketDetailPage() {
             <AlertTriangle className="w-8 h-8 text-red-500" />
           </div>
           <div>
-            <p className="text-white font-semibold text-lg">Delete this file?</p>
-            <p className="text-slate-400 text-sm mt-1">{itemToDelete?.key}</p>
+            <p className="text-white font-semibold text-lg">{itemToDelete?.folder ? 'Delete this empty folder?' : 'Delete this file?'}</p>
+            <p className="mt-1 break-all text-sm text-slate-400">{itemToDelete?.key}</p>
           </div>
         </div>
       </Modal>

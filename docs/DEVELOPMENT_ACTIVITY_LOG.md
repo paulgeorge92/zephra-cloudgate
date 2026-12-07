@@ -479,3 +479,10 @@ This is an append-only operational record for meaningful repository work. It com
 - Committed NTF-02 through NTF-04 as `244bfee`. Added authenticated CSV downloads for the DNS, Network, and HTTP tabs using the current filters, group, and columns. Downloads use IST and share the event table's URL projection. They allow up to 30 days and 50,000 rows.
 - Added independent opt-in settings for checking published HTTP(S) origins and Cloudflare tunnels every five minutes. Persisted outage and recovery thresholds across restarts and queued in-app, email, and optional Telegram alerts in the same transaction as the state transition.
 - Verified the production build, 195 backend and launcher tests, changed-file lint, and fresh and upgraded disposable SQLite initialization with no Prisma schema difference. Desktop and mobile Chromium verified the CSV download and saved settings with mocked APIs. Origin checks used a local test server. Repository-wide lint reports six existing errors.
+
+## 2026-12-07 — Upload R2 files and folders and repair folder markers (R2-03)
+
+- Committed NTF-05 and NTF-06 as `5c12cee`. Added drop targets to the bucket browser and upload dialog. The dialog stages exact relative paths, preserves empty dropped folders, refreshes the object list, and can retry failed entries.
+- Replaced MIME-based folder recognition with zero-byte markers ending in a slash. Add folder and empty-folder deletion use exact marker keys. The server checks for existing names before creating an item and verifies that a marker's prefix is empty before deleting it.
+- Forwarded original upload bytes and MIME type through the authenticated API, preserved exact provider key encoding, followed list cursors, and returned downloads as streamed attachments.
+- Verified the production build, 196 backend and launcher tests, and changed-file lint. The authenticated R2 API tests used a local HTTP provider. Desktop and mobile Chromium verified folder navigation and deletion, file download, nested drops, empty folders, and selective retry with mocked API responses. Repository-wide lint reports six existing errors.
