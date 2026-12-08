@@ -14,7 +14,7 @@ if (!['win32', 'linux'].includes(process.platform) || process.arch !== 'x64' || 
 }
 
 function run(script, args, env) {
-  const result = spawnSync(process.execPath, [script, ...args], { cwd: root, stdio: 'inherit', env });
+  const result = spawnSync(process.execPath, [script, ...args], { cwd: root, stdio: 'inherit', env, windowsHide: true });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error('Release setup failed at ' + script);
 }

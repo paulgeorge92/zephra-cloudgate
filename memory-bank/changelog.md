@@ -10,6 +10,8 @@ This is the durable feature/change ledger requested for the memory bank. Dates r
 
 ### Fixed
 
+- Hide Windows console windows during dashboard telemetry and packaged startup under PM2 (`DASH-03`).
+
 - Bound scheduled Cloudflare traffic pagination, make log inserts safe to replay, and provision the SQLite tables used by the importer on fresh and legacy installations (`LOG-02`).
 - Verify posture saves against the edited settings, handle normalized durations and delayed readback, and show one error with a reload option when Cloudflare reports different values (`DEV-03`).
 - Show decoded, editable conditions on the Device Profile edit screen and preserve complex rules in Advanced Wirefilter (`DEV-03`).
@@ -104,6 +106,8 @@ This is the durable feature/change ledger requested for the memory bank. Dates r
 - Developer governance files: contributor instructions, existing technical memory bank, activity log, root changelog, and this six-document `memory-bank/` set.
 
 ### Changed
+
+- Share dashboard CPU, RAM, and network samples across tabs, refresh them together every three seconds, and pause while hidden (`DASH-03`).
 
 - Setup/configuration state is stored in SQLite with legacy `config.json` migration and duplicate-key cleanup.
 - Server configuration/profile and Cloudflare settings are surfaced in setup and settings UI.

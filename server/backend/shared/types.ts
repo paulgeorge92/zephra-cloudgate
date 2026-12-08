@@ -1091,7 +1091,10 @@ export interface AccessGrantEmailHistory {
   hasMore: boolean;
 }
 
+export const SYSTEM_STATS_INTERVAL_MS = 3000;
+
 export interface SystemStats {
+  sampledAt: number;
   cpu: CpuStats;
   memory: MemoryStats;
   network: NetworkStats;

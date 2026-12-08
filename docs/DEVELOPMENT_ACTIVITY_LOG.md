@@ -514,3 +514,14 @@ This is an append-only operational record for meaningful repository work. It com
 
 - Updated the Windows installer to download public GitHub Release files over HTTPS. The installer uses the selected version or resolves the latest published version from its checksum manifest. Direct PowerShell invocation defaults to a new `CloudGate` folder under the caller's working directory.
 - Verified public access to the repository script and published v1.0.0 release. Installed the actual release in a disposable folder using the script piped into PowerShell. Passed the Windows smoke test for checksum rejection, existing-install protection, fresh SQLite, and packaged startup. Changed-file lint and a Gitleaks scan of the installer changes passed.
+
+## 2026-12-08 — Hide Windows dashboard and startup console windows (DASH-03)
+
+- Opened the dashboard's recurring network counter command directly as hidden `netstat.exe`. Hid the consoles for the PowerShell storage query and the packaged startup initializer while retaining their output streams.
+- Verified the subprocess options with two regression tests and read live Windows network counters and disk telemetry. The production build, all 198 tests, and the Windows archive install and startup smoke test passed. Repository-wide lint reports three pre-existing errors.
+
+## 2026-12-08 — Share three-second dashboard telemetry samples (DASH-03)
+
+- Sample CPU, RAM, and network together on demand. Share in-flight collections and cache the latest sample for three seconds. Calculate network speeds from the actual elapsed time between counter reads.
+- Refresh immediately when the dashboard opens or its tab becomes visible. Pause metrics while hidden and append each sample once to the chart.
+- Passed the production build and all 200 tests. Headless Chromium with mocked API responses verified polling cadence, cached sample handling, hidden-tab pause, immediate resume, and slow requests without overlap. Repository-wide lint reports three pre-existing errors.

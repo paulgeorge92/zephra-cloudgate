@@ -103,7 +103,8 @@ export const completeSetup = () => api.post<RequestResponse<SetupVerificationRes
 
 //#region Dashboard API requests
 export const getDashboard = () => api.get<RequestResponse<DashboardSummary>>('/api/v1/dashboard');
-export const getSystemStats = () => api.get<RequestResponse<SystemStats>>('/api/v1/dashboard/system');
+export const getSystemStats = (signal?: AbortSignal) =>
+  api.get<RequestResponse<SystemStats>>('/api/v1/dashboard/system', { signal });
 export const getStorageStats = () => api.get<RequestResponse<DiskStats[]>>('/api/v1/dashboard/storage');
 export const getWeather = (lat?: number, lon?: number) => {
   const query = lat !== undefined && lon !== undefined ? `?lat=${lat}&lon=${lon}` : '';

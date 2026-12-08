@@ -8,6 +8,7 @@ export function executePowerShellCommand<T = unknown>(command: string): Promise<
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', command],
       {
         stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
       },
     );
 
@@ -41,7 +42,7 @@ export function executePowerShellCommand<T = unknown>(command: string): Promise<
 
       try {
         resolve(JSON.parse(trimmed) as T);
-      } catch (error) {
+      } catch {
         reject(
           new Error(
             `PowerShell output was not valid JSON. Command output: ${trimmed.slice(0, 500)}${trimmed.length > 500 ? '...' : ''}`,

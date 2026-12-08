@@ -4,6 +4,14 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ## Unreleased
 
+### Fixed
+
+- Keep Windows dashboard network and storage checks and the startup SQLite initializer from opening console windows under PM2.
+
+### Changed
+
+- Refresh CPU, RAM, and network together every three seconds while the dashboard tab is visible. Reuse each server sample across tabs.
+
 ### Added
 
 - Validate branch pushes with tracked-file and secret scans. Build and smoke-test Windows and Linux x64 archives on native GitHub Actions runners.

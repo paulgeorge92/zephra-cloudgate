@@ -167,6 +167,8 @@ Retain completed items and record validation or link to the relevant change befo
 - [x] **DASH-01** Show time and greeting, app/user/tunnel/device counts, CPU, memory, network activity, uptime, storage, and weather.
 - [ ] **DASH-02** **Partial.** Distinguish zero, unavailable, and stale counts, show refresh time, and refresh after Cloudflare results arrive.
 - [ ] **DASH-03** **Partial.** Verify Windows, Linux, and container telemetry. Label Docker metrics according to what the container can observe.
+  - [x] Hide Windows console windows during dashboard telemetry and packaged startup. Verified the subprocess options with regression tests, read live Windows network and storage telemetry, and smoke-tested the Windows archive.
+  - [x] Refresh CPU, RAM, and network together every three seconds. Share samples across tabs, stop polling while hidden, and refresh when the tab becomes visible. Verified sample reuse, expiry, and retry with [dashboard tests](../server/backend/dashboard/dashboard.service.spec.ts) and the polling lifecycle in Chromium.
 - [x] **UX-01** Provide the dark admin console, orange accent, shared panels, forms, selects, modals, loading, pagination, and navigation.
 - [ ] **UX-02** **Partial.** Standardize loading, empty, retry, and provider-error states. Replace misleading empty results and console-only errors with operator-facing messages.
 - [ ] **UX-03** Run browser acceptance with Firefox first, followed by Edge and Chrome. Verify keyboard access, dialogs, responsive layouts, and consistent labels.

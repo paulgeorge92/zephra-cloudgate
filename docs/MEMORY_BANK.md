@@ -187,7 +187,11 @@ The three log models preserve Cloudflare payloads, including JSON collections. E
 
 `server/backend/utils/powershell.ts` exports `executePowerShellCommand<T>(command)`, with a default export of the same function. It launches `powershell.exe` on Windows and `pwsh` on other platforms via `child_process.spawn`, using `-NoProfile`, `-NonInteractive`, `-ExecutionPolicy Bypass`, and `-Command`.
 
-The utility captures stdout/stderr, rejects on process launch errors or non-zero exits, and parses trimmed stdout as JSON into `T`. Empty stdout resolves as `null`; non-JSON stdout rejects with a truncated diagnostic. Callers must emit exactly one JSON value (for example, PowerShell `ConvertTo-Json -Compress`) and should treat the supplied `command` as trusted code: it is passed directly to the shell. Never compose it from unvalidated request input. This utility introduces a `pwsh` runtime dependency for non-Windows deployments.
+The utility hides the Windows console, captures stdout/stderr, rejects on process launch errors or non-zero exits, and parses trimmed stdout as JSON into `T`. Empty stdout resolves as `null`; non-JSON stdout rejects with a truncated diagnostic. Callers must emit exactly one JSON value (for example, PowerShell `ConvertTo-Json -Compress`) and should treat the supplied `command` as trusted code: it is passed directly to the shell. Never compose it from unvalidated request input. This utility introduces a `pwsh` runtime dependency for non-Windows deployments.
+
+The Windows dashboard reads byte counters by executing `netstat.exe -e` directly with the console hidden. The packaged Node launcher also hides the Windows console when it runs the SQLite initializer and forwards the child output to the host logs.
+
+The dashboard fetches CPU, RAM, and network together through `/api/v1/dashboard/system`. The server shares collection in flight and reuses a completed sample for three seconds. The browser fetches immediately on open or when a hidden tab becomes visible, waits three seconds after each response, and stops polling while hidden. The response includes the sample time so the browser adds only new samples to the network graph.
 
 ## Build, local run, and deployment
 

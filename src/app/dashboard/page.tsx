@@ -1,12 +1,12 @@
 'use client';
 
-import { useEffect, useState, useRef } from 'react';
+import { useEffect, useState } from 'react';
 import { Calendar, Grid, Network, Smartphone, Cloud, HardDrive, Usb, Globe2, Server, Wifi, EthernetPort } from 'lucide-react';
 import AppLayout from '@/components/layout/AppLayout';
 import { DonutChart, MiniCalendar, NetworkSparkline, StorageBar } from '@/components/dashboard/Charts';
 import { getDashboard, getSystemStats, getWeather, getMe, getStorageStats, getUnreadNotifications, markNotificationRead } from '@/lib/api';
 import LoadingScreen from '@/components/common/LoadingScreen';
-import { DashboardSummary, SystemStats, WeatherStats, User as AppUser, DiskStats } from '@shared/types';
+import { DashboardSummary, SystemStats, WeatherStats, User as AppUser, DiskStats, SYSTEM_STATS_INTERVAL_MS } from '@shared/types';
 import Link from 'next/link';
 import { requireActionSuccess, toast } from '@/lib/toast';
 
@@ -36,7 +36,6 @@ export default function DashboardPage() {
   const [networkHistory, setNetworkHistory] = useState<{ upload: number; download: number }[]>(
     Array(20).fill({ upload: 0, download: 0 })
   );
-  const tickRef = useRef(0);
   const [notifications, setNotifications] = useState<any[]>([]);
 
 
@@ -47,12 +46,10 @@ export default function DashboardPage() {
     setLoading(true);
     Promise.all([
       getDashboard(),
-      getSystemStats(),
       getMe()
-    ]).then(([statsRes, systemRes, userRes]) => {
+    ]).then(([statsRes, userRes]) => {
       if (cancelled) return;
       setStats(statsRes.data?.result || null);
-      setSystem(systemRes.data?.result || null);
       setUser(userRes.data?.result || null);
     }).catch(err => {
       console.error('Initial fetch failed:', err);
@@ -86,26 +83,59 @@ export default function DashboardPage() {
       .catch((err) => console.error('Weather fetch failed:', err));
 
     const clockInterval = setInterval(() => setNow(new Date()), 1000);
-    const metricsInterval = setInterval(async () => {
-      tickRef.current++;
-      const res = await getSystemStats()
-      const data = res.data.result
-      if (cancelled) return;
-      setNetworkHistory(prev => [...prev.slice(1), {
-        upload: data?.network?.uploadBps || 0,
-        download: data?.network?.downloadBps || 0
-      }]);
-      if (tickRef.current % 3 === 0) {
-        setSystem(data || null);
-      } else {
-        setSystem(prev => prev ? { ...prev, network: data?.network || prev.network } : data || null);
-      }
-    }, 1000);
-
     return () => {
       cancelled = true;
       clearInterval(clockInterval);
-      clearInterval(metricsInterval);
+    };
+  }, []);
+
+  useEffect(() => {
+    let timer: number | undefined;
+    let activeRequest: AbortController | null = null;
+    let lastSampledAt: number | null = null;
+
+    const stopPolling = () => {
+      window.clearTimeout(timer);
+      activeRequest?.abort();
+      activeRequest = null;
+    };
+
+    const refreshMetrics = async () => {
+      if (document.hidden || activeRequest) return;
+      const request = new AbortController();
+      activeRequest = request;
+
+      try {
+        const { data } = await getSystemStats(request.signal);
+        const sample = data.result;
+        if (request.signal.aborted || !sample || sample.sampledAt === lastSampledAt) return;
+        lastSampledAt = sample.sampledAt;
+        setSystem(sample);
+        setNetworkHistory(previous => [...previous.slice(1), {
+          upload: sample.network.uploadBps,
+          download: sample.network.downloadBps,
+        }]);
+      } catch (error) {
+        if (!request.signal.aborted) console.error('Failed to refresh dashboard metrics:', error);
+      } finally {
+        if (activeRequest === request) {
+          activeRequest = null;
+          timer = window.setTimeout(() => void refreshMetrics(), SYSTEM_STATS_INTERVAL_MS);
+        }
+      }
+    };
+
+    const handleVisibility = () => {
+      stopPolling();
+      if (!document.hidden) void refreshMetrics();
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    handleVisibility();
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      stopPolling();
     };
   }, []);
 

@@ -1,7 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
 import { CloudflareService } from '../cloudflare/cloudflare.service';
-import { DashboardSummary, DiskStats, SystemStats, WeatherStats } from '../shared/types';
+import { DashboardSummary, DiskStats, SYSTEM_STATS_INTERVAL_MS, SystemStats, WeatherStats } from '../shared/types';
+import { execFile } from 'node:child_process';
 import * as os from 'os';
 import * as fs from 'fs/promises';
 import * as si from 'systeminformation';
@@ -11,7 +12,9 @@ import { executePowerShellCommand } from '../utils/powershell';
 
 @Injectable()
 export class DashboardService {
-  private lastCpuStats: { time: number; total: number; idle: number }[] = [];
+  private systemStatsCache: { stats: SystemStats; collectedAt: number } | null = null;
+  private systemStatsInFlight: Promise<SystemStats> | null = null;
+  private lastCpuStats: { total: number; idle: number }[] = [];
   private lastNetworkStats: { time: number; rx: number; tx: number } | null = null;
   private interfaceName: string | null = null;
   private interfaceAddress: { ipv4: string; ipv6: string | null } | null = null;
@@ -111,9 +114,8 @@ export class DashboardService {
   }
 
   async getWindowsBytes(): Promise<{ currentRx: number; currentTx: number }> {
-    const { exec } = await import('child_process');
     return new Promise((resolve) => {
-      exec('netstat -e', (err, stdout) => {
+      execFile('netstat.exe', ['-e'], { windowsHide: true }, (err, stdout) => {
         if (err || !stdout) return resolve({ currentRx: 0, currentTx: 0 });
         const lines = stdout.split('\n');
         const bytesLine = lines.find((l) => l.trim().startsWith('Bytes'));
@@ -156,8 +158,23 @@ export class DashboardService {
   }
 
   async getSystemStats(): Promise<SystemStats> {
+    if (this.systemStatsCache && performance.now() - this.systemStatsCache.collectedAt < SYSTEM_STATS_INTERVAL_MS) {
+      return this.systemStatsCache.stats;
+    }
+
+    this.systemStatsInFlight ??= this.collectSystemStats()
+      .then((stats) => {
+        this.systemStatsCache = { stats, collectedAt: performance.now() };
+        return stats;
+      })
+      .finally(() => {
+        this.systemStatsInFlight = null;
+      });
+    return this.systemStatsInFlight;
+  }
+
+  private async collectSystemStats(): Promise<SystemStats> {
     const cpus = os.cpus();
-    const now = Date.now();
 
     // Calculate accurate CPU usage delta
     let cpuUsage = 0;
@@ -174,7 +191,6 @@ export class DashboardService {
         idleDiff += currentIdle - last.idle;
 
         this.lastCpuStats[i] = {
-          time: now,
           total: currentTotal,
           idle: currentIdle
         };
@@ -183,7 +199,6 @@ export class DashboardService {
       cpuUsage = totalDiff > 0 ? (1 - idleDiff / totalDiff) * 100 : 0;
     } else {
       this.lastCpuStats = cpus.map((cpu) => ({
-        time: now,
         total: Object.values(cpu.times).reduce((a, b) => a + b, 0),
         idle: cpu.times.idle
       }));
@@ -200,6 +215,7 @@ export class DashboardService {
     const interfaceName = networkInfo.name;
 
     const { currentRx, currentTx } = await this.getNetworkSnapshot();
+    const networkSampleTime = performance.now();
 
     let downloadSpeed = '0 B/s';
     let uploadSpeed = '0 B/s';
@@ -207,7 +223,7 @@ export class DashboardService {
     let uploadBps = 0;
 
     if (this.lastNetworkStats && currentRx > 0) {
-      const timeDiff = (now - this.lastNetworkStats.time) / 1000;
+      const timeDiff = (networkSampleTime - this.lastNetworkStats.time) / 1000;
       if (timeDiff > 0) {
         downloadBps = Math.max(0, currentRx - this.lastNetworkStats.rx) / timeDiff;
         uploadBps = Math.max(0, currentTx - this.lastNetworkStats.tx) / timeDiff;
@@ -224,7 +240,7 @@ export class DashboardService {
     }
 
     if (currentRx > 0) {
-      this.lastNetworkStats = { time: now, rx: currentRx, tx: currentTx };
+      this.lastNetworkStats = { time: networkSampleTime, rx: currentRx, tx: currentTx };
     }
 
     const totalMem = os.totalmem();
@@ -232,6 +248,7 @@ export class DashboardService {
     const usedMem = totalMem - freeMem;
 
     return {
+      sampledAt: Date.now(),
       cpu: {
         usage: Math.round(cpuUsage),
         cores: cpus.length,
