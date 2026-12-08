@@ -8,8 +8,9 @@ import { getMe, getServerProfile, saveServerProfile, updateAdminProfile } from '
 import { toast } from '@/lib/toast';
 import type { ServerProfile } from '@shared/types';
 import { SettingsCardHeader, SettingsResource, settingsActions, settingsCard } from './SettingsCard';
+import WeatherLocationSettings from './WeatherLocationSettings';
 
-export default function GeneralSettings() {
+export default function GeneralSettings({ active }: { active: boolean }) {
   return <div className="grid gap-5 lg:grid-cols-2">
     <section id="server" aria-labelledby="server-settings-heading" className={settingsCard}>
       <SettingsCardHeader id="server-settings-heading" title="Server Profile" icon={Server} accent="border-blue-400/20 bg-blue-400/10 text-blue-300" />
@@ -23,6 +24,7 @@ export default function GeneralSettings() {
         {user => user?.role === 'ADMIN' ? <AdminAccountForm email={user.email} /> : <p role="alert" className="text-sm text-amber-200">Could not load the admin account.</p>}
       </SettingsResource>
     </section>
+    <WeatherLocationSettings active={active} />
   </div>;
 }
 

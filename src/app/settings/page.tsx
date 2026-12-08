@@ -23,11 +23,27 @@ function SettingsTabs() {
   if (!visited.includes(tab)) setVisited([...visited, tab]);
 
   useEffect(() => {
-    tabBar.current?.closest('main')?.scrollTo({ top: 0 });
+    const main = tabBar.current?.closest('main');
+    const target = tab === 'general' && window.location.hash === '#weather-location' ? document.getElementById('weather-location') : null;
+    if (!target?.parentElement || !main) {
+      main?.scrollTo({ top: 0 });
+      return;
+    }
+    // The cards above the city picker grow as their independently loaded forms render.
+    const align = () => target.scrollIntoView({ block: 'nearest' });
+    const resize = new ResizeObserver(align);
+    const events = new AbortController();
+    const stop = () => { resize.disconnect(); events.abort(); };
+    for (const type of ['pointerdown', 'wheel', 'touchstart', 'keydown']) {
+      main.addEventListener(type, stop, { passive: true, signal: events.signal });
+    }
+    align();
+    resize.observe(target.parentElement);
+    return stop;
   }, [tab]);
 
   const panels = {
-    general: <GeneralSettings />,
+    general: <GeneralSettings active={tab === 'general'} />,
     cloudflare: <div className="grid gap-5 lg:grid-cols-2"><CloudflareSettings /><GatewayLogSettings /></div>,
     notifications: <NotificationSettings active={tab === 'notifications'} />,
     updates: <AppUpdates />,

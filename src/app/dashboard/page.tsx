@@ -1,12 +1,13 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Calendar, Grid, Network, Smartphone, Cloud, HardDrive, Usb, Globe2, Server, Wifi, EthernetPort } from 'lucide-react';
+import { Calendar, Grid, Network, Smartphone, Cloud, HardDrive, Usb, Server, Wifi, EthernetPort } from 'lucide-react';
 import AppLayout from '@/components/layout/AppLayout';
 import { DonutChart, MiniCalendar, NetworkSparkline, StorageBar } from '@/components/dashboard/Charts';
-import { getDashboard, getSystemStats, getWeather, getMe, getStorageStats, getUnreadNotifications, markNotificationRead } from '@/lib/api';
+import WeatherWidget from '@/components/dashboard/WeatherWidget';
+import { getDashboard, getSystemStats, getMe, getStorageStats, getUnreadNotifications, markNotificationRead } from '@/lib/api';
 import LoadingScreen from '@/components/common/LoadingScreen';
-import { DashboardSummary, SystemStats, WeatherStats, User as AppUser, DiskStats, SYSTEM_STATS_INTERVAL_MS } from '@shared/types';
+import { DashboardSummary, SystemStats, User as AppUser, DiskStats, SYSTEM_STATS_INTERVAL_MS } from '@shared/types';
 import Link from 'next/link';
 import { requireActionSuccess, toast } from '@/lib/toast';
 
@@ -17,19 +18,10 @@ function getGreeting() {
   return 'Good Evening';
 }
 
-function getWeatherIcon(code: number) {
-  if (code === 0) return '☀️'; // Clear
-  if (code < 4) return '⛅';  // Cloudy
-  if (code < 50) return '🌫️'; // Fog
-  if (code < 70) return '🌧️'; // Rain
-  return '⛈️'; // Storm
-}
-
 export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
   const [stats, setStats] = useState<DashboardSummary | null>(null);
   const [system, setSystem] = useState<SystemStats | null>(null);
-  const [weather, setWeather] = useState<WeatherStats | null>(null);
   const [user, setUser] = useState<AppUser | null>(null);
   const [storage, setStorage] = useState<DiskStats[]>([]);
   const [now, setNow] = useState(new Date());
@@ -73,12 +65,6 @@ export default function DashboardPage() {
         }
       })
       .catch((err) => console.error('Storage fetch failed:', err));
-
-    getWeather()
-      .then((weatherRes) => {
-        if (!cancelled) setWeather(weatherRes.data?.result || null);
-      })
-      .catch((err) => console.error('Weather fetch failed:', err));
 
     const clockInterval = setInterval(() => setNow(new Date()), 1000);
     return () => {
@@ -183,7 +169,7 @@ export default function DashboardPage() {
   if (loading) return <LoadingScreen />;
 
   return (
-    <AppLayout>
+    <AppLayout compactNavigation>
       {/* Header */}
       <header className="flex flex-wrap gap-6 justify-between items-start mb-8">
         <div>
@@ -195,30 +181,7 @@ export default function DashboardPage() {
           </p>
         </div>
 
-        {/* Weather Widget */}
-        <div className="glass-panel px-6 py-4 flex items-center gap-6">
-          {weather && !weather.error ? (
-            <>
-              <div className="flex items-center gap-3">
-                <div className="text-3xl">{getWeatherIcon(weather.weatherCode)}</div>
-                <div>
-                  <div className="text-2xl font-bold text-white">{weather.temperature?.toFixed(0)}°C</div>
-                  <div className="text-[10px] text-slate-400 font-medium uppercase tracking-tight truncate max-w-[80px]">
-                    {weather.city || 'Loading...'}
-                  </div>
-                </div>
-              </div>
-              <div className="h-10 w-px bg-white/10" />
-              <div className="flex gap-5 text-sm">
-                <div><div className="text-slate-400 text-[10px] mb-0.5 uppercase tracking-wide font-bold">Feels</div><div className="font-medium text-white text-xs">{weather.feelsLike?.toFixed(0)}°C</div></div>
-                <div><div className="text-slate-400 text-[10px] mb-0.5 uppercase tracking-wide font-bold">UV</div><div className="font-medium text-white text-xs">{weather.uvIndex?.toFixed(1)}</div></div>
-                <div><div className="text-slate-400 text-[10px] mb-0.5 uppercase tracking-wide font-bold">Humid</div><div className="font-medium text-white text-xs">{weather.humidity}%</div></div>
-              </div>
-            </>
-          ) : (
-            <div className="text-slate-500 text-sm">Weather unavailable</div>
-          )}
-        </div>
+        <WeatherWidget />
       </header>
 
       {/* Notifications */}

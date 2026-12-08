@@ -587,3 +587,9 @@ This is an append-only operational record for meaningful repository work. It com
 - Committed the previous release update feature as `03b6e99`. Replaced the Settings scroll navigation with General, Cloudflare, Notifications, and Updates tabs. Added direct tab links, first-visit loading, in-memory drafts, and an on-demand Access grant email history.
 - Verified the card layout and keyboard navigation in Chromium on desktop and at 320 px and 375 px. Exercised tab URLs and browser history, draft preservation including a logo upload, and the save, test, import, and update flows with API fixtures.
 - Added automated URL tests for supported tabs, invalid links, and query and fragment preservation. The production build, maintained tests, and lint on changed files passed. Repository-wide lint reports three existing errors in Tunnels and the dashboard chart.
+
+## 2026-12-08 — Configure dashboard weather by city (DASH-04)
+
+- Committed the Settings redesign as `6e838dd`. Added a searchable city picker under Settings → General, verified the selected ID against Open-Meteo, and persisted one instance-wide Configuration row. Weather forecasts use the saved coordinates. A throttled refresh can show the timestamped last reading for the selected city.
+- Verified live Open-Meteo search, lookup, and forecast responses. Exercised keyboard and 320 px mobile selection, same-name cities, out-of-order search results, authenticated settings, app restart, location changes, and simulated throttling in Chromium and automated tests. Enabled the existing compact Dashboard navigation so the weather card fits on narrow screens.
+- Passed the production build, all 220 tests, and lint on changed files. Repository-wide lint reports the three existing Tunnels and dashboard chart errors.

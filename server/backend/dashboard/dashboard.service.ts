@@ -1,12 +1,11 @@
 import { Injectable, type OnModuleDestroy } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
 import { CloudflareService } from '../cloudflare/cloudflare.service';
-import { DashboardSummary, DiskStats, SYSTEM_STATS_INTERVAL_MS, SystemStats, WeatherStats } from '../shared/types';
+import { DashboardSummary, DiskStats, SYSTEM_STATS_INTERVAL_MS, SystemStats } from '../shared/types';
 import * as os from 'os';
 import * as fs from 'fs/promises';
 import * as si from 'systeminformation';
 import { getDiskInfo } from 'node-disk-info';
-import { IPAPIJsonResponse, WeatherAPIResponse } from './dashboard.types';
 import { executePowerShellCommand } from '../utils/powershell';
 import { sampleNetworkCounters, WindowsNetworkSampler, type NetworkCounterSample, type NetworkCounterWindow } from './windows-network-sampler';
 
@@ -34,7 +33,6 @@ export class DashboardService implements OnModuleDestroy {
   private storageStats: DiskStats[] = [];
   private lastStorageCheck: number = 0;
   private storageRefreshInFlight: Promise<DiskStats[]> | null = null;
-  private weatherCache: { key: string; checkedAt: number; value: WeatherStats | { error: string; message: string } } | null = null;
 
   constructor(
     private prisma: PrismaService,
@@ -341,80 +339,4 @@ export class DashboardService implements OnModuleDestroy {
     
   }
 
-  async getLocationFromIP() {
-    try {
-      const axios = (await import('axios')).default;
-      const res: IPAPIJsonResponse = (await this.withTimeout(axios.get('https://ipapi.co/json/', { timeout: 2500 }), 3000)).data as IPAPIJsonResponse;
-      return {
-        lat: res.latitude,
-        lon: res.longitude,
-        city: res.city,
-        country: res.country_name
-      };
-    } catch (e) {
-      console.error('Failed to get location from IP:', e);
-      return null;
-    }
-  }
-
-  async getWeather(lat?: number, lon?: number): Promise<WeatherStats | { error: string; message: string }> {
-    const cacheKey = `${lat ?? 'auto'}:${lon ?? 'auto'}`;
-    const now = Date.now();
-    if (this.weatherCache?.key === cacheKey && now - this.weatherCache.checkedAt < 10 * 60 * 1000) {
-      return this.weatherCache.value;
-    }
-
-    try {
-      const axios = (await import('axios')).default;
-      let targetLat = lat;
-      let targetLon = lon;
-      let city = 'Detecting...';
-
-      if (!targetLat || !targetLon) {
-        const location = await this.getLocationFromIP();
-        if (location) {
-          targetLat = location.lat;
-          targetLon = location.lon;
-          city = location.city;
-        } else {
-          // Fallback to London
-          targetLat = 51.5074;
-          targetLon = -0.1278;
-          city = 'London';
-        }
-      }
-
-      const res: WeatherAPIResponse = (await this.withTimeout(axios.get(`https://api.open-meteo.com/v1/forecast?latitude=${targetLat}&longitude=${targetLon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,uv_index,wind_speed_10m,weather_code&wind_speed_unit=kmh`, { timeout: 2500 }), 3000)).data as WeatherAPIResponse;
-      const current = res.current;
-      const value = {
-        temperature: current.temperature_2m,
-        feelsLike: current.apparent_temperature,
-        humidity: current.relative_humidity_2m,
-        uvIndex: current.uv_index,
-        windSpeed: current.wind_speed_10m,
-        weatherCode: current.weather_code,
-        city,
-        lat: targetLat,
-        lon: targetLon
-      } as WeatherStats;
-      this.weatherCache = { key: cacheKey, checkedAt: now, value };
-      return value;
-    } catch (e: unknown) {
-      const value = {
-        temperature: 0,
-        feelsLike: 0,
-        humidity: 0,
-        uvIndex: 0,
-        windSpeed: 0,
-        weatherCode: 0,
-        city: 'Unknown',
-        lat: lat || 0,
-        lon: lon || 0,
-        error: 'Weather data unavailable',
-        message: (e as Error).message
-      };
-      this.weatherCache = { key: cacheKey, checkedAt: now, value };
-      return value;
-    }
-  }
 }

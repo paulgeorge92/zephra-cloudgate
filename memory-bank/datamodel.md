@@ -62,13 +62,15 @@ The table stores local-only records and published or imported projections. Local
 
 | Field | Type/constraint | Meaning |
 | --- | --- | --- |
-| `id` | UUID primary key | Row identity |
+| `id` | Text primary key with UUID default | Row identity |
 | `name` | text, not unique | Logical key |
 | `value` | text | Plain, JSON, or encrypted value |
 
 Known keys include `cf_account_id`, `cf_email`, `cf_global_api_key`, `cf_api_token`, `cf_team_name`, `setup_complete`, `smtp_host`, `smtp_port`, `smtp_user`, `smtp_pass`, `smtp_enc`, `server_profile`, and `gateway_log_import_schedule`. The schedule key stores a five-field cron expression evaluated in IST.
 
 Global API key, API token, and SMTP password are AES-256-GCM strings formatted `iv:authTag:ciphertext`. `server_profile` is JSON. Services keep the earliest row, update it, and delete duplicates, compensating for the lack of a unique index.
+
+Dashboard weather uses a single row with `id` and `name` set to `weather_location`. The JSON value holds provider `open-meteo`, the numeric place ID, city name, latitude, longitude, and optional region, country, ISO country code, and timezone. Saves verify the place ID before an upsert. The dashboard forecast cache lives in memory.
 
 ### `CloudflareDNSLog`
 

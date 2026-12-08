@@ -1,10 +1,11 @@
-import { Controller, Get, Query } from '@nestjs/common';
+import { Body, Controller, Get, Put, Query } from '@nestjs/common';
 import { DashboardService } from './dashboard.service';
-import { DashboardSummary, SystemStats, WeatherStats, RequestResponse, DiskStats } from '../shared/types';
+import { WeatherService } from './weather.service';
+import type { DashboardSummary, SystemStats, DashboardWeather, WeatherLocation, RequestResponse, DiskStats } from '../shared/types';
 
 @Controller('dashboard')
 export class DashboardController {
-  constructor(private dashboard: DashboardService) {}
+  constructor(private readonly dashboard: DashboardService, private readonly weather: WeatherService) {}
 
   @Get()
   async getSummary(): Promise<RequestResponse<DashboardSummary>> {
@@ -25,11 +26,22 @@ export class DashboardController {
   }
 
   @Get('weather')
-  async getWeather(@Query('lat') lat?: string, @Query('lon') lon?: string): Promise<RequestResponse<WeatherStats>> {
-    const stats = await this.dashboard.getWeather(
-      lat ? parseFloat(lat) : undefined,
-      lon ? parseFloat(lon) : undefined,
-    );
-    return { success: true, result: stats as WeatherStats };
+  async getWeather(): Promise<RequestResponse<DashboardWeather>> {
+    return { success: true, result: await this.weather.getWeather() };
+  }
+
+  @Get('weather/location')
+  async getWeatherLocation(): Promise<RequestResponse<WeatherLocation>> {
+    return { success: true, result: await this.weather.getLocation() };
+  }
+
+  @Put('weather/location')
+  async saveWeatherLocation(@Body('id') id: unknown): Promise<RequestResponse<WeatherLocation>> {
+    return { success: true, result: await this.weather.saveLocation(id) };
+  }
+
+  @Get('weather/locations')
+  async searchWeatherLocations(@Query('q') query: unknown): Promise<RequestResponse<WeatherLocation[]>> {
+    return { success: true, result: await this.weather.search(query) };
   }
 }

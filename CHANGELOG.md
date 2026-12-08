@@ -20,6 +20,7 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Added
 
+- Choose the dashboard weather city from a searchable location picker in Settings. CloudGate saves the selected city and shows a timestamped last reading when Open-Meteo rate-limits a refresh.
 - Show CloudGate's running version and latest public stable release in Settings. Admins can confirm in-app updates for supported native x64 PM2 installs, with a verified archive, SQLite backup, and rollback on failed startup.
 - Send branded HTML Access grant emails with a plain-text alternative, optional application logos, and a mobile-width Open application button. Private web links use a verified origin and include WARP instructions.
 - Send Compact Notice HTML for SMTP tests, Gateway import results, weekly insights, and service alerts. Application origin outage emails can include the app logo.

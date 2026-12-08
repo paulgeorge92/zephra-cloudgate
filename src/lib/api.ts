@@ -3,6 +3,7 @@ import { R2_BINARY_CONTENT_TYPE, R2_OBJECT_CONTENT_TYPE_HEADER } from '@shared/r
 import type { GatewayLogColumn } from '@shared/gateway-log-columns';
 import type { AccessGrantEmailHistory } from '@shared/types';
 import type { AppUpdateJob, AppUpdateStatus } from '@shared/types';
+import type { DashboardWeather, WeatherLocation } from '@shared/types';
 import type { ServiceAlertSettings, TelegramSettings, TelegramSettingsDraft } from '@shared/types';
 import type { CloudflareAccountContext } from '@shared/types';
 import type { R2BucketDeletePreview, R2DownloadGrant, R2MultipartStart, R2TransferOptions } from '@shared/types';
@@ -22,7 +23,7 @@ import type { ConfirmTunnelHostnameChange, TunnelHostnameChange, TunnelHostnameP
 import type { DeviceDetail, DeviceHistory, DeviceInventoryResponse, DeviceRegistration, DeviceSyntheticTest, DeviceTelemetry } from '@shared/types';
 import type { DeviceAction, DeviceActionPreview, DeviceAssignmentPreview, DeviceAssignmentRequest, DevicePostureChanges, DevicePostureDraft, DevicePostureReview, DeviceRevocationPreview, DeviceTagChanges } from '@shared/types';
 import type { DeviceProfile, DeviceProfileDeletePreview, DeviceProfileFallbackChange, DeviceProfileInventory, DeviceProfileRegistration, DeviceProfileRouting, DeviceProfileRoutingChange, DeviceProfileSettings, DeviceProfileType } from '@shared/types';
-import { User, Application, DashboardSummary, SystemStats, WeatherStats, Tunnel, TunnelDetail, FirewallPolicy, SetupStatus, ServerProfile, SetupAdminData, CloudflareConfigData, SmtpConfigData, CreateApplicationData, CreateUserData, UpdateUserData, IngressRule, AuthResponse, RequestResponse, AccessApp, DevicePostureRule, FirewallContentCategory, ReusableList, DiskStats, SetupVerificationResult, R2Object, R2Bucket, R2BucketURL } from '@shared/types';
+import { User, Application, DashboardSummary, SystemStats, Tunnel, TunnelDetail, FirewallPolicy, SetupStatus, ServerProfile, SetupAdminData, CloudflareConfigData, SmtpConfigData, CreateApplicationData, CreateUserData, UpdateUserData, IngressRule, AuthResponse, RequestResponse, AccessApp, DevicePostureRule, FirewallContentCategory, ReusableList, DiskStats, SetupVerificationResult, R2Object, R2Bucket, R2BucketURL } from '@shared/types';
 import type { CloudflareAccessApplication, CloudflareResponse } from '@cloudflare';
 import type { ApplicationAccessOption, ApplicationPolicyOption, ConfirmUserDeletion, ServerLogoUploadResult, UpdateAdminProfileData, UpdateAdminProfileResult, UpdateApplicationData, UserDeletionPreview } from '@shared/types';
 const api = axios.create({
@@ -112,10 +113,12 @@ export const getDashboard = () => api.get<RequestResponse<DashboardSummary>>('/a
 export const getSystemStats = (signal?: AbortSignal) =>
   api.get<RequestResponse<SystemStats>>('/api/v1/dashboard/system', { signal });
 export const getStorageStats = () => api.get<RequestResponse<DiskStats[]>>('/api/v1/dashboard/storage');
-export const getWeather = (lat?: number, lon?: number) => {
-  const query = lat !== undefined && lon !== undefined ? `?lat=${lat}&lon=${lon}` : '';
-  return api.get<RequestResponse<WeatherStats>>(`/api/v1/dashboard/weather${query}`);
-};
+export const getWeather = (signal?: AbortSignal) =>
+  api.get<RequestResponse<DashboardWeather>>('/api/v1/dashboard/weather', { signal });
+export const getWeatherLocation = () => api.get<RequestResponse<WeatherLocation>>('/api/v1/dashboard/weather/location');
+export const searchWeatherLocations = (q: string, signal?: AbortSignal) =>
+  api.get<RequestResponse<WeatherLocation[]>>('/api/v1/dashboard/weather/locations', { params: { q }, signal });
+export const saveWeatherLocation = (id: number) => api.put<RequestResponse<WeatherLocation>>('/api/v1/dashboard/weather/location', { id });
 
 export const getGatewayLogImportStatus = (signal?: AbortSignal) =>
   api.get<RequestResponse<GatewayLogImportStatus[]>>('/api/v1/logs/import-status', { signal });

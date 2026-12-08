@@ -1187,19 +1187,32 @@ export interface Notification {
   createdAt: string;
 }
 
+export interface WeatherLocation {
+  provider: 'open-meteo';
+  id: number;
+  name: string;
+  region: string | null;
+  country: string | null;
+  countryCode: string | null;
+  latitude: number;
+  longitude: number;
+  timezone: string | null;
+}
+
 export interface WeatherStats {
   temperature: number;
-  feelsLike: number;
-  humidity: number;
-  uvIndex: number;
-  windSpeed: number;
+  feelsLike: number | null;
+  humidity: number | null;
+  uvIndex: number | null;
+  windSpeed: number | null;
   weatherCode: number;
-  city: string;
-  lat: number;
-  lon: number;
-  error?: string;
-  message?: string;
+  observedAt: string;
 }
+
+export type DashboardWeather =
+  | { status: 'unconfigured' }
+  | { status: 'unavailable'; location: WeatherLocation }
+  | { status: 'current' | 'stale'; location: WeatherLocation; weather: WeatherStats };
 export interface ApplicationRecovery {
   id: string;
   applicationName: string;

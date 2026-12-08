@@ -23,6 +23,7 @@ import { FirewallModule } from '../firewall/firewall.module';
 import { DevicesModule } from '../devices/devices.module';
 import { DeviceProfilesModule } from '../device-profiles/device-profiles.module';
 import { LogsModule } from '../logs/logs.module';
+import { DashboardModule } from '../dashboard/dashboard.module';
 import { R2Module } from '../r2/r2.module';
 import { R2MultipartService } from '../r2/r2-multipart.service';
 import { R2_MULTIPART_PART_BYTES } from '../shared/r2-objects';
@@ -51,7 +52,7 @@ function requireResult<T>({ data }: { data: RequestResponse<T> }): T {
   return data.result;
 }
 
-@Module({ imports: [ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true }), ApiAccessModule, ApplicationsModule, DnsModule, UsersModule, TunnelsModule, PoliciesModule, ListsModule, FirewallModule, DevicesModule, DeviceProfilesModule, LogsModule, R2Module] })
+@Module({ imports: [ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true }), ApiAccessModule, ApplicationsModule, DnsModule, UsersModule, TunnelsModule, PoliciesModule, ListsModule, FirewallModule, DevicesModule, DeviceProfilesModule, LogsModule, R2Module, DashboardModule] })
 class AdminTestModule {}
 
 test('identity migration preserves legacy admin credentials and separates an imported membership', () => {
@@ -155,6 +156,8 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
   assert.equal((await request('GET', '/users')).status, 401);
   assert.equal((await request('GET', '/dns/application/unknown')).status, 401);
   assert.equal((await request('PATCH', '/dns', {})).status, 401);
+  assert.equal((await request('GET', '/dashboard/weather/locations?q=Kochi')).status, 401);
+  assert.equal((await request('PUT', '/dashboard/weather/location', { id: 1273874 })).status, 401);
   const setup = await Promise.all([
     request<AuthResponse>('POST', '/auth/setup', original),
     request<AuthResponse>('POST', '/auth/setup', original),
@@ -210,6 +213,7 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
     assert.equal((await request('GET', '/setup/cloudflare', undefined, token)).status, 403);
     assert.equal((await request('GET', '/cloudflare/account', undefined, token)).status, 403);
     assert.equal((await request('GET', '/setup/smtp', undefined, token)).status, 403);
+    assert.equal((await request('PUT', '/dashboard/weather/location', { id: 1273874 }, token)).status, 403);
     assert.equal((await request('POST', '/setup/reset', undefined, token)).status, 403);
     assert.equal((await request('PATCH', '/auth/me', { currentPassword: original.password }, token)).status, 403);
 
@@ -228,6 +232,9 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
     assert.equal((await request('GET', '/cloudflare/account')).status, 401);
     assert.deepEqual(requireResult(await request('GET', '/cloudflare/account', undefined, token)), { accountId: 'a'.repeat(32) });
     assert.equal((await request('GET', '/setup/smtp', undefined, token)).status, 200);
+    assert.deepEqual(requireResult(await request('GET', '/dashboard/weather?lat=1&lon=1', undefined, token)), { status: 'unconfigured' });
+    assert.deepEqual(requireResult(await request('GET', '/dashboard/weather/locations?q=Ko', undefined, token)), []);
+    assert.equal((await request('PUT', '/dashboard/weather/location', { id: 'bad' }, token)).status, 400);
     assert.equal((await request('GET', '/users')).status, 401);
   });
 
