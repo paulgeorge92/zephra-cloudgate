@@ -581,3 +581,9 @@ This is an append-only operational record for meaningful repository work. It com
 - Adopted Prisma migration history after legacy SQLite schema repair so subsequent committed migrations run on portable installations. Verified a new column and table were added once with existing records preserved.
 - Verified authorized release discovery and unsupported-install rejection. In Chromium, exercised the mobile confirmation, cancellation, temporary outage, and update completion. An isolated packaged Windows installation verified a complete upgrade with npm dependencies, Prisma generation, and the production Next.js and NestJS startup check. A separate PM2 fixture verified checksum rejection before downtime and failed-start rollback while an unrelated PM2 process kept its PID.
 - Passed the production build, disposable SQLite initialization, all 215 tests, and lint on changed files. Repository-wide lint still reports three existing errors in Tunnels and the dashboard chart. Native Linux PM2 acceptance and an update between published releases remain open.
+
+## 2026-12-08 — Redesign Settings with tabs (UX-06)
+
+- Committed the previous release update feature as `03b6e99`. Replaced the Settings scroll navigation with General, Cloudflare, Notifications, and Updates tabs. Added direct tab links, first-visit loading, in-memory drafts, and an on-demand Access grant email history.
+- Verified the card layout and keyboard navigation in Chromium on desktop and at 320 px and 375 px. Exercised tab URLs and browser history, draft preservation including a logo upload, and the save, test, import, and update flows with API fixtures.
+- Added automated URL tests for supported tabs, invalid links, and query and fragment preservation. The production build, maintained tests, and lint on changed files passed. Repository-wide lint reports three existing errors in Tunnels and the dashboard chart.

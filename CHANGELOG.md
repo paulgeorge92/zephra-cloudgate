@@ -13,6 +13,7 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Changed
 
+- Organize Settings into General, Cloudflare, Notifications, and Updates tabs. Keep unsaved edits when switching tabs and open Access grant delivery history on demand.
 - Record migration history for legacy SQLite installations so later committed migrations apply automatically and exactly once.
 - Refresh CPU, RAM, and network together every second while the dashboard tab is visible. Reuse each server sample across tabs.
 - Stream Windows network counters from one hidden PowerShell process and stop it after five sampling intervals without a dashboard request.

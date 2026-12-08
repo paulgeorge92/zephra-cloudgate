@@ -45,6 +45,8 @@ Path aliases: `@/*` maps to `src/*`; `@shared/*` maps to `server/backend/shared/
 
 `AppLayout` is a client-side auth gate for management pages. It checks `auth_token`, calls `getMe`, fetches server branding, and uses `Sidebar`. The sidebar defines the primary navigation: Dashboard, Users, Tunnels, Applications, Devices, Firewall, Policies, Reusable Lists, R2 Storage, Logs, and Settings. Login/setup entry is at `/` and `/login`.
 
+Settings uses Base UI tabs. `/settings` defaults to General, and the `tab` query parameter opens Cloudflare, Notifications, or Updates directly. Panel contents mount on first visit and keep form drafts in memory until the user leaves Settings. Access grant delivery history only loads while expanded on Notifications. The Updates panel continues to track an active job after the first visit.
+
 Feature routes live in `src/app`: dashboard; users; tunnels and tunnel detail; applications and detail; devices, device detail, device profiles, and device posture; firewall list/create/detail; policies list/create/detail; reusable lists list/create/detail; R2 buckets list/detail; logs; settings. `src/app/api/config` is a legacy Next route handler. Reusable specialised components include `SetupWizard`, `LoginPage`, `AddApplicationModal`, `ExpressionBuilder`, charts, pagination, modal, and select.
 
 Styling is Tailwind CSS v4 with shared global styling in `src/app/globals.css`, Lucide icons, and a dark visual theme. Most pages are client components that fetch via the centralized API layer.

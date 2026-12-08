@@ -84,7 +84,7 @@ After starting a manual replacement, verify the home page, login, `/api/v1/auth/
 
 ### Update from Settings with PM2
 
-Install a release that includes OPS-08 through the regular deployment process first. Under **Settings → Software version**, check the running version and latest public stable release. Select **Install update** and confirm **Install and restart**. Development, Docker, and unmanaged installations can check versions from the same screen and update through their existing deployment process.
+Install a release that includes OPS-08 through the regular deployment process first. Open **Settings → Updates** and check the running version and latest public stable release under **Software version**. Select **Install update** and confirm **Install and restart**. Development, Docker, and unmanaged installations can check versions from the same screen and update through their existing deployment process.
 
 In-app updates require a native Windows or Linux x64 release, Node.js with npm, `tar`, and a single PM2 fork identified by its CloudGate installation directory and Node entry point. The PM2 service account needs write access to the installation, its parent directory, and the database directory. It also needs outbound HTTPS to public GitHub release assets, the npm registry, and Prisma's binary download host. Allow disk space for the staged release, retained runtime files, and SQLite copy. Release downloads use anonymous HTTPS without GitHub CLI or a GitHub token.
 

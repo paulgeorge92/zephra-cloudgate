@@ -64,10 +64,9 @@ export default function AccessGrantEmails() {
   }
 
   return (
-    <div className="mt-8 border-t border-white/10 pt-6">
-      <div className="mb-4 flex items-center justify-between gap-3">
-        <h3 className="font-semibold text-white">Access grant emails</h3>
-        <button type="button" className="btn-secondary text-sm" disabled={loading || !!retrying} onClick={() => void refresh()}>
+    <div className="mt-4 border-t border-white/10 pt-4">
+      <div className="mb-4 flex justify-end">
+        <button type="button" className="btn-ghost text-sm" disabled={loading || !!retrying} onClick={() => void refresh()}>
           Refresh
         </button>
       </div>

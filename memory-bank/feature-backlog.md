@@ -186,6 +186,7 @@ Retain completed items and record validation or link to the relevant change befo
 - [x] **UX-05** Use the shared Manage in Cloudflare shortcut for Firewall rules, Tunnels, Devices, Reusable Lists, Access Policies, and R2 buckets. The shared switch builds account-scoped URLs from the resource ID or bucket name.
   - [x] Update the [URL tests](../src/lib/cloudflare-dashboard.spec.ts) for all six current paths.
   - [ ] Verify the destinations in a signed-in Cloudflare session.
+- [x] **UX-06** Organize Settings into General, Cloudflare, Notifications, and Updates tabs with responsive cards, direct links, and in-memory drafts. Load panels on demand and open email delivery history separately within Notifications. Verified desktop and 320 px and 375 px Chromium layouts, keyboard navigation, browser history, and existing Settings actions with API fixtures. [Settings page](../src/app/settings/page.tsx).
 
 ## Persistence security and release readiness
 

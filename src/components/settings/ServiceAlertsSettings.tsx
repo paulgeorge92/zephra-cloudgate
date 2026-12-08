@@ -5,6 +5,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import type { ServiceAlertSettings } from '@shared/types';
 import { getServiceAlertSettings, saveServiceAlertSettings } from '@/lib/api';
 import { requireActionSuccess, toast } from '@/lib/toast';
+import { SettingsCardHeader, settingsCard } from './SettingsCard';
 
 const options = [
   { key: 'applicationOrigins', title: 'Published application origins', detail: 'Check the configured HTTP or HTTPS origins from CloudGate.' },
@@ -50,16 +51,9 @@ export default function ServiceAlertsSettings() {
     }
   }
 
-  return <section id="service-alerts" aria-labelledby="service-alerts-heading" className="glass-panel p-5 sm:p-8">
-    <div className="mb-4 flex items-start gap-3">
-      <div className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-orange-400/20 bg-orange-400/10 text-orange-300">
-        <Activity aria-hidden size={18} />
-      </div>
-      <div>
-        <h2 id="service-alerts-heading" className="text-lg font-bold text-white">Service alerts</h2>
-        <p className="mt-1 text-sm text-slate-400">CloudGate checks enabled services every five minutes. It alerts after three consecutive failures and again after two consecutive healthy checks.</p>
-      </div>
-    </div>
+  return <section id="service-alerts" aria-labelledby="service-alerts-heading" className={settingsCard}>
+    <SettingsCardHeader id="service-alerts-heading" title="Service Alerts" icon={Activity} accent="border-orange-400/20 bg-orange-400/10 text-orange-300" />
+    <p className="mb-4 text-sm text-slate-400">CloudGate checks enabled services every five minutes. It alerts after three consecutive failures and again after two consecutive healthy checks.</p>
     {loadError ? <p role="alert" className="text-sm text-amber-200">
       CloudGate could not load service alert settings.{' '}
       <button type="button" className="underline" onClick={() => { setLoadError(false); setAttempt(value => value + 1); }}>Try again</button>
@@ -77,10 +71,11 @@ export default function ServiceAlertsSettings() {
           </label>)}
         </div>
         <p className="text-xs text-slate-400">Alerts appear in CloudGate and go to the administrator by email and to Telegram when configured.</p>
-        <button type="submit" disabled={saving || !changed}
-          className="btn-orange inline-flex items-center gap-2 px-3 py-2 text-sm disabled:opacity-50">
-          <Save aria-hidden size={15} /> {saving ? 'Saving…' : 'Save service alerts'}
-        </button>
+        <div className="flex justify-end">
+          <button type="submit" disabled={saving || !changed} className="btn-orange text-sm disabled:opacity-50">
+            <Save aria-hidden size={15} /> {saving ? 'Saving…' : 'Save service alerts'}
+          </button>
+        </div>
       </form>}
   </section>;
 }

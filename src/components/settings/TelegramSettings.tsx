@@ -5,6 +5,7 @@ import { Save, Send } from 'lucide-react';
 import type { TelegramSettings as SavedTelegram } from '@shared/types';
 import { getTelegramSettings, removeTelegramSettings, saveTelegramSettings, sendTelegramTest } from '@/lib/api';
 import { requireActionSuccess, toast } from '@/lib/toast';
+import { settingsCard } from './SettingsCard';
 
 export default function TelegramSettings({ onboarding = false }: { onboarding?: boolean }) {
   const [settings, setSettings] = useState<SavedTelegram>();
@@ -83,16 +84,17 @@ export default function TelegramSettings({ onboarding = false }: { onboarding?: 
 
   return <section id="telegram" aria-labelledby="telegram-settings-heading" className={onboarding
     ? 'mt-6 max-w-2xl rounded-xl border border-white/10 bg-white/3 p-4'
-    : 'glass-panel p-5 sm:p-8'}>
-    <div className="mb-4 flex items-start gap-3">
+    : settingsCard}>
+    <div className={onboarding ? 'mb-4 flex items-start gap-3' : 'mb-5 flex items-center gap-3 border-b border-white/10 pb-4'}>
       <div className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-sky-400/20 bg-sky-400/10 text-sky-300">
         <Send aria-hidden size={18} />
       </div>
       <div>
-        <h2 id="telegram-settings-heading" className="text-lg font-bold text-white">Telegram</h2>
-        <p className="mt-1 text-sm text-slate-400">Optional notifications for Gateway imports and weekly insights every Monday at 18:00 IST.</p>
+        <h2 id="telegram-settings-heading" className={onboarding ? 'text-lg font-bold text-white' : 'text-lg font-bold text-white sm:text-xl'}>Telegram</h2>
+        {onboarding && <p className="mt-1 text-sm text-slate-400">Optional notifications for Gateway imports and weekly insights every Monday at 18:00 IST.</p>}
       </div>
     </div>
+    {!onboarding && <p className="mb-4 text-sm text-slate-400">Optional notifications for Gateway imports and weekly insights every Monday at 18:00 IST.</p>}
     {loadError ? <p role="alert" className="text-sm text-amber-200">
       CloudGate could not load Telegram settings.{' '}
       <button type="button" className="underline" onClick={() => { setLoadError(false); setRevision(value => value + 1); }}>Try again</button>
@@ -112,7 +114,7 @@ export default function TelegramSettings({ onboarding = false }: { onboarding?: 
           </label>
         </div>
         <p className="text-xs text-slate-400">Start a private chat with the bot, or give it permission to post in your group or channel.</p>
-        <div className="flex flex-wrap gap-2">
+        <div className={`flex flex-wrap gap-2 ${onboarding ? '' : 'justify-end'}`}>
           <button type="submit" disabled={!!busy || !canSend || !changed}
             className="btn-orange inline-flex items-center gap-2 px-3 py-2 text-sm disabled:opacity-50">
             <Save aria-hidden size={15} /> {busy === 'saving' ? 'Saving…' : 'Save Telegram'}

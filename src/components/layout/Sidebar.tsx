@@ -24,6 +24,7 @@ export default function Sidebar({ serverName, logoUrl, compact = false }: { serv
   const router = useRouter();
   const compactLink = compact ? 'max-md:justify-center max-md:px-0' : '';
   const compactLabel = compact ? 'max-md:sr-only' : undefined;
+  const settingsActive = pathname === '/settings';
 
   function logout() {
     localStorage.removeItem('auth_token');
@@ -64,7 +65,10 @@ export default function Sidebar({ serverName, logoUrl, compact = false }: { serv
       </div>
 
       <div className={`p-6 space-y-1 ${compact ? 'max-md:p-1.5' : ''}`}>
-        <Link href="/settings" title={compact ? 'Settings' : undefined} className={`flex items-center gap-3 px-4 py-3 rounded-xl text-sm text-slate-400 hover:text-white hover:bg-white/5 transition-all ${compactLink}`}>
+        <Link href="/settings" title={compact ? 'Settings' : undefined} aria-current={settingsActive ? 'page' : undefined}
+          className={`flex items-center gap-3 px-4 py-3 rounded-xl text-sm transition-all ${compactLink} ${settingsActive
+            ? 'bg-[#f38020]/10 text-[#f38020] border border-[#f38020]/20 shadow-sm'
+            : 'text-slate-400 hover:text-white hover:bg-white/5'}`}>
           <Settings aria-hidden className="w-4 h-4 shrink-0" /> <span className={compactLabel}>Settings</span>
         </Link>
         <button onClick={logout} title={compact ? 'Logout' : undefined} className={`flex items-center gap-3 px-4 py-3 rounded-xl text-sm text-slate-400 hover:text-red-400 hover:bg-red-500/5 transition-all w-full text-left ${compactLink}`}>
