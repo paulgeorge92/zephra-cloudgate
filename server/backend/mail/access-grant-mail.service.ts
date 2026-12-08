@@ -1,10 +1,13 @@
 import { ConflictException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import type { AccessGrantEmail } from '@prisma/client';
 import { isIP } from 'node:net';
+import { getPrivateAccessDestination } from '../applications/application-fields';
+import { matchesWarpDestination } from '../applications/application-private-routing';
 import { CloudflareRequestError, CloudflareService } from '../cloudflare/cloudflare.service';
 import type { CloudflareAccessApplication } from '../cloudflare/cloudflare.types';
 import { PrismaService } from '../prisma.service';
-import type { AccessGrantEmailHistory, AccessGrantEmailStatus } from '../shared/types';
+import { ApplicationExposureTypeEnum, type AccessGrantEmailHistory, type AccessGrantEmailStatus } from '../shared/types';
+import type { AccessGrantMessage } from './access-grant-email';
 import { AccessGrantsService } from './access-grants.service';
 import { SmtpDeliveryError, SmtpService } from './smtp.service';
 
@@ -85,11 +88,11 @@ export class AccessGrantMailService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async attempt(row: AccessGrantEmail): Promise<{ status: AccessGrantEmailStatus['status']; failure: string | null }> {
-    let app;
+    let message: AccessGrantMessage;
     try {
       const response = await this.cloudflare.getAccessApp(row.accessAppId);
       if (!response.success || response.result?.id !== row.accessAppId) throw new Error('Access application was not confirmed.');
-      app = response.result;
+      const app = response.result;
       const permission = app.type === 'bookmark' ? 'denied' : await this.grants.recipientDecision(row.accessAppId, row.recipient);
       if (permission === 'unknown') return { status: 'FAILED', failure: 'CloudGate could not verify this recipient’s current Access rules.' };
       if (permission !== 'explicit') {
@@ -98,6 +101,18 @@ export class AccessGrantMailService implements OnModuleInit, OnModuleDestroy {
       if (row.accountId !== await this.cloudflare.getConfiguredAccountId()) {
         return { status: 'FAILED', failure: 'Reconnect the original Cloudflare account before retrying.' };
       }
+      const projection = await this.db.application.findUnique({
+        where: { accessAppId: row.accessAppId }, select: { name: true, exposureType: true, destinationUrl: true, logoUrl: true },
+      });
+      const publicAddress = publicLink(app);
+      const privateAccess = projection?.exposureType === ApplicationExposureTypeEnum.WARP ||
+        (!publicAddress && app.destinations?.some(destination => destination.type === 'private') === true);
+      message = {
+        name: projection?.name || row.applicationName,
+        logoUrl: projection ? projection.logoUrl : app.logo_url,
+        privateAccess,
+        link: privateAccess ? privateLink(app, projection?.destinationUrl) : publicAddress,
+      };
     } catch (error) {
       if (error instanceof CloudflareRequestError && error.status === 404) {
         return { status: 'CANCELLED', failure: 'The Cloudflare Access application was removed.' };
@@ -105,7 +120,7 @@ export class AccessGrantMailService implements OnModuleInit, OnModuleDestroy {
       return { status: 'FAILED', failure: 'CloudGate could not recheck Access. Check the Cloudflare connection before retrying.' };
     }
     try {
-      await this.smtp.sendGrant(row.recipient, row.applicationName, publicLink(app));
+      await this.smtp.sendGrant(row.recipient, message);
       return { status: 'SENT', failure: null };
     } catch (error) {
       if (error instanceof SmtpDeliveryError) return { status: error.uncertain ? 'UNCERTAIN' : 'FAILED', failure: error.message };
@@ -122,9 +137,22 @@ function publicLink(app: CloudflareAccessApplication) {
     try {
       const url = new URL(destination.includes('://') ? destination : 'https://' + destination);
       if (url.protocol === 'https:' && url.hostname.includes('.') && !isIP(url.hostname) && !url.hostname.includes('*') &&
-          !url.username && !url.password && !url.search && !url.hash) return url.href;
+          !url.username && !url.password && !url.search && !url.hash) return url;
     } catch {
       continue;
     }
+  }
+}
+
+function privateLink(app: CloudflareAccessApplication, origin?: string) {
+  if (!origin) return;
+  try {
+    const url = new URL(origin);
+    if (!['https:', 'http:'].includes(url.protocol) || url.search || url.hash) return;
+    const expected = getPrivateAccessDestination(origin);
+    if (app.destinations?.some(destination => destination.type === 'private' &&
+        matchesWarpDestination(destination, { ...expected, vnet_id: destination.vnet_id }))) return url;
+  } catch {
+    // The saved origin may be missing or may be a destination for a native client.
   }
 }

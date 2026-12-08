@@ -1,11 +1,17 @@
 import { BadGatewayException, Injectable } from '@nestjs/common';
-import nodemailer from 'nodemailer';
+import nodemailer, { type SendMailOptions } from 'nodemailer';
 import { SetupService } from '../setup/setup.service';
 import { decrypt } from '../utils/crypto.util';
-import type { SmtpConfigData } from '../shared/types';
+import type { ServerProfile, SmtpConfigData } from '../shared/types';
+import { accessGrantContent, type AccessGrantMessage } from './access-grant-email';
 import { mailAddress } from './mail-address';
 
 type SmtpSettings = NonNullable<Awaited<ReturnType<SetupService['getSmtpDeliverySettings']>>>;
+type MailContent = Pick<SendMailOptions, 'text' | 'html' | 'attachments'>;
+
+function displayName(profile: ServerProfile | null) {
+  return profile?.name.replace(/[\x00-\x1f\x7f]+/g, ' ').trim() || 'CloudGate';
+}
 
 export class SmtpDeliveryError extends Error {
   constructor(message: string, readonly uncertain = false) {
@@ -24,30 +30,28 @@ export class SmtpService {
   async test(recipient: string, draft: SmtpConfigData) {
     const settings = await this.setup.getSmtpTestSettings(draft);
     try {
-      await this.send(settings, recipient, 'CloudGate SMTP test', 'CloudGate can send email using the SMTP settings you tested.');
+      await this.send(settings, recipient, 'CloudGate SMTP test', { text: 'CloudGate can send email using the SMTP settings you tested.' });
     } catch (error) {
       throw new BadGatewayException(error instanceof SmtpDeliveryError ? error.message : 'CloudGate could not send the SMTP test email.');
     }
   }
 
-  async sendGrant(recipient: string, name: string, link?: string) {
+  async sendGrant(recipient: string, message: AccessGrantMessage) {
     const settings = await this.setup.getSmtpDeliverySettings();
     if (!settings) throw new SmtpDeliveryError('Save complete SMTP settings before retrying this email.');
-    await this.send(settings, recipient, 'CloudGate application access', [
-      `You have been granted access to ${name} through Cloudflare Access.`,
-      link ? `Open the application at ${link} and sign in with ${recipient}.`
-        : `Sign in as ${recipient} and use the application address provided by your administrator. Connect to Cloudflare WARP first if the application requires it.`,
-      'This email was sent by CloudGate.',
-    ].join('\n\n'));
+    const profile = await this.setup.getServerProfile();
+    const senderName = displayName(profile);
+    const content = await accessGrantContent(recipient, message, senderName, profile?.logoUrl);
+    await this.send(settings, recipient, 'CloudGate application access', content, senderName);
   }
 
   async sendNotification(recipient: string, subject: string, text: string) {
     const settings = await this.setup.getSmtpDeliverySettings();
     if (!settings) throw new SmtpDeliveryError('Save complete SMTP settings to send job notifications.');
-    await this.send(settings, recipient, subject, text);
+    await this.send(settings, recipient, subject, { text });
   }
 
-  private async send(settings: SmtpSettings, recipient: string, subject: string, text: string) {
+  private async send(settings: SmtpSettings, recipient: string, subject: string, content: MailContent, senderName?: string) {
     const to = mailAddress(recipient);
     if (!to) throw new SmtpDeliveryError('The recipient email address is invalid.');
     let pass: string;
@@ -56,8 +60,7 @@ export class SmtpService {
     } catch {
       throw new SmtpDeliveryError('CloudGate could not read the saved SMTP password. Save it again in Settings.');
     }
-    const profile = await this.setup.getServerProfile();
-    const senderName = profile?.name.replace(/[\x00-\x1f\x7f]+/g, ' ').trim() || 'CloudGate';
+    senderName ??= displayName(await this.setup.getServerProfile());
     const transport = nodemailer.createTransport({
       host: settings.host, port: settings.port, secure: settings.encryption === 'SSL', requireTLS: settings.encryption === 'TLS',
       ignoreTLS: settings.encryption === 'NONE', auth: { user: settings.username, pass },
@@ -65,7 +68,7 @@ export class SmtpService {
       disableFileAccess: true, disableUrlAccess: true,
     });
     try {
-      const result = await transport.sendMail({ from: { name: senderName, address: settings.sender }, to: { name: '', address: to }, subject, text });
+      const result = await transport.sendMail({ from: { name: senderName, address: settings.sender }, to: { name: '', address: to }, subject, ...content });
       if (!result.accepted.length || result.rejected.length) throw new SmtpDeliveryError('The SMTP server rejected the recipient.');
     } catch (error) {
       if (error instanceof SmtpDeliveryError) throw error;

@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CloudGate · Access grant email designs</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #e9ecf0; color: #161b24; font: 15px/1.5 "Segoe UI", Arial, sans-serif; }
+    main { max-width: 1640px; margin: auto; padding: 38px 32px 30px; }
+    header { display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; gap: 24px; margin-bottom: 30px; }
+    header h1 { margin: 0 0 5px; font-size: clamp(25px, 4vw, 36px); line-height: 1.15; letter-spacing: -0.9px; }
+    header p { margin: 0; color: #485568; }
+    form { display: flex; flex-wrap: wrap; gap: 12px; }
+    label { display: grid; gap: 3px; color: #465266; font-size: 12px; font-weight: 600; }
+    select { border: 1px solid #adb6c3; border-radius: 7px; background: #fff; color: #1d2634; font: 600 14px/1.4 "Segoe UI", Arial, sans-serif; padding: 8px; }
+    .designs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; gap: 20px; }
+    article { min-width: 0; overflow: hidden; border: 1px solid #c7cfd9; border-radius: 14px; background: #fff; }
+    .caption { padding: 13px 17px 15px; }
+    h2 { margin: 0 0 2px; font-size: 17px; }
+    .caption p { margin: 0; color: #485568; font-size: 13px; }
+    .frame { display: grid; justify-items: center; background: #dce1e8; }
+    iframe { display: block; width: 100%; border: 0; background: white; }
+    [data-viewport="mobile"] iframe { max-width: 375px; }
+    @media (max-width: 1090px) { .designs { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @media (max-width: 720px) { main { padding: 24px 12px; } .designs { grid-template-columns: minmax(0, 1fr); } }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <h1>Access grant email designs</h1>
+        <p>CloudGate design review using sample recipient and application details.</p>
+      </div>
+      <form aria-label="Preview options">
+        <label>Layout
+          <select id="layout"><option value="wide">Wide</option><option value="mobile">Mobile</option></select>
+        </label>
+        <label>Application link
+          <select id="link"><option value="public">Public URL</option><option value="private">Private access</option></select>
+        </label>
+        <label>Server Profile
+          <select id="profile"><option value="configured">Name and logo</option><option value="name-only">Name only</option><option value="logo-only">Logo only</option><option value="default">Default</option></select>
+        </label>
+        <label>App logo
+          <select id="app-logo"><option value="shown">Configured</option><option value="none">None</option></select>
+        </label>
+        <label>Images
+          <select id="images"><option value="shown">Show</option><option value="hidden">Blocked</option></select>
+        </label>
+      </form>
+    </header>
+    <div class="designs" data-viewport="wide">
+      <article>
+        <div class="caption"><h2>A · Signature</h2><p>A charcoal header and a full-width layout with more room on mobile.</p></div>
+        <div class="frame"><iframe id="signature" title="Signature email design" sandbox="allow-same-origin"></iframe></div>
+      </article>
+      <article>
+        <div class="caption"><h2>B · Dark console</h2><p>Near-black panels and the dashboard’s orange accent.</p></div>
+        <div class="frame"><iframe id="console" title="Dark console email design" sandbox="allow-same-origin"></iframe></div>
+      </article>
+      <article>
+        <div class="caption"><h2>C · Compact notice</h2><p>A light layout with fewer sections and the sign-in details up front.</p></div>
+        <div class="frame"><iframe id="compact" title="Compact notice email design" sandbox="allow-same-origin"></iframe></div>
+      </article>
+    </div>
+  </main>
+  <script>
+    const defaultName = 'CloudGate';
+    const configuredName = 'Zephra Cloud';
+    const application = 'Cloud Gate';
+    const recipient = 'teammate@example.com';
+    const publicUrl = 'https://cloudgate.example.com/';
+    const privateUrl = 'https://cloudgate.internal.example.com/';
+    const configuredLogo = new URL('../../public/logo.png', location.href).href;
+    // Demo application art from the supplied sample. The production email will use the saved app logo.
+    const sampleAppLogo = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADQAAAA0CAIAAABKGoy8AAAAXklEQVR4nO3UsQnAMAxFQQ2TsTJpxknvCdJ4hBhbYGEOXvvFVYq3fWWL7QI4uELBwcGdhrvuJzE4uLNwg6vFORwcXDru91/AwcHBzV+Hg4ODg0vBbQkODg4ODg4utw79zQfGa8OoQQAAAABJRU5ErkJggg==';
+    const profiles = {
+      configured: { name: configuredName, logo: configuredLogo },
+      'name-only': { name: configuredName },
+      'logo-only': { logo: configuredLogo },
+      default: {},
+    };
+    const orange = '#f38020';
+    const table = '<table role="presentation" cellspacing="0" cellpadding="0" border="0"';
+    const label = 'font-size:12px;line-height:17px;font-weight:700;letter-spacing:0.6px;';
+
+    function logoRow(textColor, subtitle, options) {
+      let logo = '';
+      if (options.showImages && options.profileLogo) {
+        logo = `<td width="40" valign="middle"><img src="${options.profileLogo}" alt="" width="40" height="40" style="display:block;border:0;width:40px;height:40px;"></td>`;
+      } else if (options.showImages) {
+        logo = `<td width="40" height="40" align="center" valign="middle" bgcolor="${orange}" style="width:40px;height:40px;border-radius:9px;color:#ffffff;font-size:24px;line-height:30px;"><span aria-hidden="true">&#9729;&#65038;</span></td>`;
+      }
+      return `${table}><tr>${logo ? `${logo}<td width="12" style="font-size:0;line-height:0;">&nbsp;</td>` : ''}<td valign="middle" style="font-size:17px;line-height:22px;font-weight:700;color:${textColor};"><span>${options.instanceName}</span><br><span style="font-size:12px;line-height:17px;font-weight:400;color:${subtitle};">Application access</span></td></tr></table>`;
+    }
+
+    function status(color) {
+      return `<div style="${label}color:${color};">ACCESS GRANTED</div>`;
+    }
+
+    function introduction(color, secondary) {
+      return `<h1 style="margin:7px 0 9px;font-size:30px;line-height:35px;color:${color};">Your access is ready</h1>
+        <p style="margin:0;font-size:15px;line-height:23px;color:${secondary};">You can now sign in to <strong>${application}</strong> through Cloudflare Access.</p>`;
+    }
+
+    function appIdentity(nameMarkup, appLogo) {
+      if (!appLogo) return nameMarkup;
+      return `${table}><tr><td width="36" valign="middle"><img src="${appLogo}" alt="" width="36" height="36" style="display:block;border:0;border-radius:7px;width:36px;height:36px;"></td><td width="10" style="font-size:0;line-height:0;">&nbsp;</td><td valign="middle">${nameMarkup}</td></tr></table>`;
+    }
+
+    function signInDetails(color, muted, appLogo, includeApplication = true) {
+      const name = `<div style="${label}color:${muted};">APPLICATION</div><div style="margin-top:2px;font-size:18px;line-height:24px;font-weight:700;color:${color};">${application}</div>`;
+      const app = includeApplication ? `<div style="margin-bottom:12px;">${appIdentity(name, appLogo)}</div>` : '';
+      return `${app}<div style="${label}color:${muted};">SIGN IN WITH</div><div style="margin-top:2px;font-size:15px;line-height:22px;font-weight:700;overflow-wrap:anywhere;color:${color};">${recipient}</div>`;
+    }
+
+    function action(privateAccess, textColor, linkColor, width = 'content') {
+      const applicationUrl = privateAccess ? privateUrl : publicUrl;
+      const note = privateAccess ? `<p style="margin:0 0 12px;font-size:14px;line-height:21px;color:${textColor};"><strong>Private access.</strong> If you’re outside the private network, connect to Cloudflare WARP before opening the application.</p>` : '';
+      const buttonSize = width === 'responsive' ? ' class="grant-button" width="100%" style="width:100%;max-width:280px;"'
+        : width === 'full' ? ' width="100%"' : '';
+      return `${note}${table}${buttonSize}><tr><td align="center" bgcolor="${orange}" style="background-color:${orange};border-radius:6px;mso-padding-alt:13px 22px;">
+        <a href="${applicationUrl}" style="display:block;color:#15161a;font-size:15px;line-height:20px;font-weight:700;padding:13px 22px;text-decoration:none;mso-padding-alt:0;">Open application</a>
+        </td></tr></table><p style="margin:9px 0 0;font-size:12px;line-height:18px;overflow-wrap:anywhere;"><a href="${applicationUrl}" style="color:${linkColor};text-decoration:underline;">${applicationUrl}</a></p>`;
+    }
+
+    function support(color, instanceName) {
+      return `<p style="margin:0;font-size:13px;line-height:20px;color:${color};">If you weren’t expecting this access, contact your ${instanceName} administrator.</p>`;
+    }
+
+    function signature(options) {
+      const app = `<div style="${label}color:#535d6c;">APPLICATION</div><div style="margin-top:2px;font-size:19px;line-height:25px;font-weight:700;color:#191a1e;">${application}</div>`;
+      return `
+        <tr><td height="4" bgcolor="${orange}" style="height:4px;line-height:4px;font-size:0;">&nbsp;</td></tr>
+        <tr><td bgcolor="#191a1e" style="padding:17px 20px;">${logoRow('#ffffff', '#c8cbd3', options)}</td></tr>
+        <tr><td bgcolor="#ffffff" style="padding:25px 20px 22px;">
+          <h1 style="margin:0 0 8px;font-size:29px;line-height:35px;color:#191a1e;">Your access is ready</h1>
+          <p style="margin:0;font-size:15px;line-height:23px;color:#475264;">You can now sign in through Cloudflare Access.</p>
+        </td></tr>
+        <tr><td bgcolor="#ffffff" style="padding:0 20px;">
+          ${table} width="100%" style="width:100%;border-top:1px solid #e8e0d8;border-bottom:1px solid #e8e0d8;">
+            <tr><td style="padding:15px 0 0;">${appIdentity(app, options.appLogo)}</td></tr>
+            <tr><td style="padding:13px 0 15px;">${signInDetails('#191a1e', '#535d6c', null, false)}</td></tr>
+          </table>
+        </td></tr>
+        <tr><td bgcolor="#ffffff" style="padding:20px 20px 24px;">${action(options.privateAccess, '#475264', '#4c5667', 'full')}</td></tr>
+        <tr><td bgcolor="#f6f4f1" style="padding:16px 20px;border-top:1px solid #e8e0d8;">${support('#525c6b', options.instanceName)}</td></tr>`;
+    }
+
+    function darkConsole(options) {
+      return `
+        <tr><td bgcolor="#141519" style="padding:21px 24px;border-bottom:1px solid #34353a;">${logoRow('#faf9f6', '#bfc5d0', options)}</td></tr>
+        <tr><td bgcolor="#141519" style="padding:24px 24px 17px;">${status('#77e0aa')}${introduction('#faf9f6', '#cdd2dc')}</td></tr>
+        <tr><td bgcolor="#141519" style="padding:0 24px 18px;">${table} width="100%" bgcolor="#1e2026" style="background-color:#1e2026;border:1px solid #3a3d46;border-radius:8px;"><tr><td style="padding:14px 16px;">${signInDetails('#faf9f6', '#bfc5d0', options.appLogo)}</td></tr></table></td></tr>
+        <tr><td bgcolor="#141519" style="padding:0 24px 21px;">${action(options.privateAccess, '#cdd2dc', '#fac292')}</td></tr>
+        <tr><td bgcolor="#191a1f" style="padding:15px 24px;border-top:1px solid #34353a;">${support('#cdd2dc', options.instanceName)}</td></tr>`;
+    }
+
+    function compact(options) {
+      const title = `<h1 style="margin:6px 0 5px;font-size:28px;line-height:34px;color:#1e2735;">You have access to ${application}</h1>`;
+      return `
+        <tr><td bgcolor="#ffffff" style="padding:22px 24px 17px;border-bottom:1px solid #e5e8ee;">${logoRow('#1e2735', '#535f71', options)}</td></tr>
+        <tr><td bgcolor="#ffffff" style="padding:24px 24px 9px;">${status('#146043')}${appIdentity(title, options.appLogo)}<p style="margin:0;font-size:15px;line-height:23px;color:#4a586c;">Sign in through Cloudflare Access with the address below.</p></td></tr>
+        <tr><td bgcolor="#ffffff" style="padding:9px 24px 17px;">${table} width="100%" bgcolor="#f6f8fb" style="background-color:#f6f8fb;border-left:3px solid ${orange};"><tr><td style="padding:11px 14px;">${signInDetails('#1e2735', '#535f71', null, false)}</td></tr></table></td></tr>
+        <tr><td bgcolor="#ffffff" style="padding:0 24px 20px;">${action(options.privateAccess, '#4a586c', '#475569', 'responsive')}</td></tr>
+        <tr><td bgcolor="#ffffff" style="padding:14px 24px 19px;border-top:1px solid #e5e8ee;">${support('#535f71', options.instanceName)}</td></tr>`;
+    }
+
+    function email(rows, background, surface, border, foreground, gutter = '18px 11px') {
+      return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Access granted to ${application}</title>
+        <style>@media only screen and (max-width:480px) { .grant-button { max-width:100% !important; } }</style></head>
+        <body style="margin:0;padding:0;background-color:${background};color:${foreground};font-family:Arial,Helvetica,sans-serif;-webkit-text-size-adjust:100%;">
+        <div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all;">You can now sign in to ${application}.</div>
+        ${table} width="100%" bgcolor="${background}" style="width:100%;background-color:${background};"><tr><td align="center" style="padding:${gutter};">
+        <!--[if mso]><table role="presentation" width="560" cellspacing="0" cellpadding="0" border="0"><tr><td><![endif]-->
+        ${table} width="100%" bgcolor="${surface}" style="width:100%;max-width:560px;border:1px solid ${border};text-align:left;font-family:Arial,Helvetica,sans-serif;">${rows}</table>
+        <!--[if mso]></td></tr></table><![endif]-->
+        </td></tr></table></body></html>`;
+    }
+
+    const previews = [
+      { id: 'signature', rows: signature, colors: ['#f4efea', '#ffffff', '#ddd3c9', '#191a1e'], gutter: '12px 0' },
+      { id: 'console', rows: darkConsole, colors: ['#090a0d', '#141519', '#34353a', '#faf9f6'] },
+      { id: 'compact', rows: compact, colors: ['#f0f3f7', '#ffffff', '#dbe2eb', '#1e2735'] },
+    ];
+    const layout = document.querySelector('#layout');
+    const link = document.querySelector('#link');
+    const profileSelect = document.querySelector('#profile');
+    const appLogo = document.querySelector('#app-logo');
+    const images = document.querySelector('#images');
+    const designs = document.querySelector('.designs');
+
+    for (const preview of previews) {
+      const frame = document.getElementById(preview.id);
+      frame.addEventListener('load', () => {
+        const emailDocument = frame.contentDocument;
+        const emailTable = emailDocument?.querySelector('body > table');
+        if (!emailTable) return;
+        frame.height = Math.ceil(emailTable.getBoundingClientRect().height);
+        emailDocument.addEventListener('click', event => {
+          if (event.target.closest('a')) event.preventDefault();
+        });
+      });
+    }
+
+    function update() {
+      designs.dataset.viewport = layout.value;
+      const profile = profiles[profileSelect.value];
+      const showImages = images.value === 'shown';
+      const options = {
+        instanceName: profile.name || defaultName,
+        profileLogo: profile.logo,
+        showImages,
+        appLogo: showImages && appLogo.value === 'shown' ? sampleAppLogo : null,
+        privateAccess: link.value === 'private',
+      };
+      for (const { id, rows, colors, gutter } of previews) {
+        document.getElementById(id).srcdoc = email(rows(options), ...colors, gutter);
+      }
+    }
+
+    document.querySelector('form').addEventListener('change', update);
+    window.addEventListener('resize', update);
+    update();
+  </script>
+</body>
+</html>

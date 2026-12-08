@@ -56,7 +56,7 @@ test('SMTP uses the saved instance name, tests draft settings without saving, an
   const config = {
     smtp_host: settings.host, smtp_port: String(settings.port), smtp_user: settings.username, smtp_enc: settings.encryption,
     smtp_from: settings.sender, smtp_pass: settings.encryptedPassword,
-    server_profile: JSON.stringify({ name: 'Zephra Office', logoUrl: '' }),
+    server_profile: JSON.stringify({ name: 'Zephra Office', logoUrl: '/logo.png' }),
   };
   const database = { configuration: {
     count: async () => Object.keys(config).length,
@@ -65,13 +65,18 @@ test('SMTP uses the saved instance name, tests draft settings without saving, an
   const setup = new SetupService(database, {} as CloudflareService);
   const smtp = new SmtpService(setup);
 
-  await smtp.sendGrant('staff@example.test', 'Example app', 'https://app.example.test/');
+  await smtp.sendGrant('staff@example.test', { name: 'Example app', link: new URL('https://app.example.test/'), privateAccess: false });
   assert.ok(commands.includes('MAIL FROM:<sender@example.test>'));
   assert.ok(commands.includes('RCPT TO:<staff@example.test>'));
   assert.ok(commands.includes('AUTH PLAIN ' + Buffer.from('\0login@smtp.example.test\0test-password').toString('base64')));
   assert.match(messages[0], /^From: Zephra Office <sender@example.test>$/m);
   assert.match(messages[0], /Example app/);
   assert.match(messages[0], /https:\/\/app\.example\.test\//);
+  assert.match(messages[0], /Content-Type: multipart\/alternative/i);
+  assert.match(messages[0], /Content-Type: text\/plain/i);
+  assert.match(messages[0], /Content-Type: text\/html/i);
+  assert.match(messages[0], /Content-Type: image\/png/i);
+  assert.match(messages[0], /Content-ID: <instance-logo@cloudgate>/i);
 
   commands.length = 0;
   await smtp.test('admin@example.test', { ...settings, sender: 'draft@example.test', username: 'draft-login', password: 'draft-pass' });
@@ -100,4 +105,5 @@ test('SMTP uses the saved instance name, tests draft settings without saving, an
   assert.match(messages[3], /^From: Zephra Office <sender@example.test>$/m);
   assert.match(messages[3], /^Subject: CloudGate Gateway import failed$/m);
   assert.match(messages[3], /One DNS window was skipped/);
+  assert.doesNotMatch(messages[3], /Content-Type: text\/html/i);
 });

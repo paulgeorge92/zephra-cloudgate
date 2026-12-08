@@ -1,10 +1,10 @@
 import { BadRequestException, Logger } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import { mkdir, unlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import express from 'express';
 import sharp from 'sharp';
-import { isLegacyLogoFilename, isServerLogoFilename, serverLogoFilename } from '../shared/server-branding';
+import { isLegacyLogoFilename, isServerLogoFilename, SERVER_LOGO_MAX_BYTES, serverLogoFilename } from '../shared/server-branding';
 
 const logger = new Logger('ServerLogo');
 const maxInputPixels = 16_777_216;
@@ -14,14 +14,17 @@ export function createServerLogoStorage() {
   const directory = resolve(process.env.UPLOADS_DIR || legacyDirectory);
   const hasSeparateLegacyDirectory = directory !== legacyDirectory;
 
+  function locations(filename: string) {
+    const directories = hasSeparateLegacyDirectory && isLegacyLogoFilename(filename) ? [directory, legacyDirectory] : [directory];
+    return directories.map(dir => join(dir, filename));
+  }
+
   async function remove(url?: string) {
     const filename = serverLogoFilename(url);
     if (!filename) return;
-    const directories = hasSeparateLegacyDirectory && isLegacyLogoFilename(filename)
-      ? [directory, legacyDirectory] : [directory];
-    await Promise.all(directories.map(async (dir) => {
+    await Promise.all(locations(filename).map(async file => {
       try {
-        await unlink(join(dir, filename));
+        await unlink(file);
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
           logger.warn(`Could not remove server logo ${filename}: ${(error as NodeJS.ErrnoException).code || 'file error'}`);
@@ -31,6 +34,23 @@ export function createServerLogoStorage() {
   }
 
   return {
+    async read(url: string) {
+      const filename = serverLogoFilename(url);
+      if (!filename) return;
+      for (const file of locations(filename)) {
+        try {
+          const metadata = await lstat(file);
+          if (metadata.isFile() && metadata.size <= SERVER_LOGO_MAX_BYTES) {
+            const bytes = await readFile(file);
+            if (bytes.length <= SERVER_LOGO_MAX_BYTES) return bytes;
+          }
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+            logger.warn('Could not read the uploaded logo for email.');
+          }
+        }
+      }
+    },
     async write(buffer: Buffer) {
       const bytes = await encodeLogo(buffer);
       const filename = `logo-${randomUUID()}.webp`;
