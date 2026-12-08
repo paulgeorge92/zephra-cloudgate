@@ -921,10 +921,11 @@ export interface MemoryStats {
 }
 
 export interface NetworkStats {
+  sampledAt: number | null;
   upload: string;
   download: string;
-  uploadBps: number;
-  downloadBps: number;
+  uploadBps: number | null;
+  downloadBps: number | null;
   interfaceName: string;
   interfaceAddress: {
     ipv4: string;
@@ -1091,7 +1092,7 @@ export interface AccessGrantEmailHistory {
   hasMore: boolean;
 }
 
-export const SYSTEM_STATS_INTERVAL_MS = 3000;
+export const SYSTEM_STATS_INTERVAL_MS = 1000;
 
 export interface SystemStats {
   sampledAt: number;

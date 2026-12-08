@@ -31,6 +31,7 @@ async function bootstrap() {
   });
   nestApp.useGlobalFilters(new HttpExceptionFilter());
   nestApp.setGlobalPrefix('v1');
+  nestApp.enableShutdownHooks(['SIGINT', 'SIGTERM']);
   await nestApp.init();
 
   server.use('/uploads', createServerLogoStorage().router());

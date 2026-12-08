@@ -33,9 +33,7 @@ export default function DashboardPage() {
   const [user, setUser] = useState<AppUser | null>(null);
   const [storage, setStorage] = useState<DiskStats[]>([]);
   const [now, setNow] = useState(new Date());
-  const [networkHistory, setNetworkHistory] = useState<{ upload: number; download: number }[]>(
-    Array(20).fill({ upload: 0, download: 0 })
-  );
+  const [networkHistory, setNetworkHistory] = useState<{ upload: number; download: number }[]>([]);
   const [notifications, setNotifications] = useState<any[]>([]);
 
 
@@ -93,6 +91,7 @@ export default function DashboardPage() {
     let timer: number | undefined;
     let activeRequest: AbortController | null = null;
     let lastSampledAt: number | null = null;
+    let lastNetworkSampledAt: number | null = null;
 
     const stopPolling = () => {
       window.clearTimeout(timer);
@@ -111,10 +110,14 @@ export default function DashboardPage() {
         if (request.signal.aborted || !sample || sample.sampledAt === lastSampledAt) return;
         lastSampledAt = sample.sampledAt;
         setSystem(sample);
-        setNetworkHistory(previous => [...previous.slice(1), {
-          upload: sample.network.uploadBps,
-          download: sample.network.downloadBps,
-        }]);
+        const { sampledAt, uploadBps, downloadBps } = sample.network;
+        if (sampledAt !== null && sampledAt !== lastNetworkSampledAt && uploadBps !== null && downloadBps !== null) {
+          lastNetworkSampledAt = sampledAt;
+          setNetworkHistory(previous => [...previous.slice(-19), {
+            upload: uploadBps,
+            download: downloadBps,
+          }]);
+        }
       } catch (error) {
         if (!request.signal.aborted) console.error('Failed to refresh dashboard metrics:', error);
       } finally {
@@ -317,8 +320,8 @@ export default function DashboardPage() {
           </div> */}
 
           <NetworkSparkline
-            upload={system?.network?.upload ?? "0 B/s"}
-            download={system?.network?.download ?? "0 B/s"}
+            upload={system?.network?.upload ?? "—"}
+            download={system?.network?.download ?? "—"}
             history={networkHistory}
           />
         </div>

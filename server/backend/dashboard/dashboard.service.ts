@@ -1,21 +1,29 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, type OnModuleDestroy } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
 import { CloudflareService } from '../cloudflare/cloudflare.service';
 import { DashboardSummary, DiskStats, SYSTEM_STATS_INTERVAL_MS, SystemStats, WeatherStats } from '../shared/types';
-import { execFile } from 'node:child_process';
 import * as os from 'os';
 import * as fs from 'fs/promises';
 import * as si from 'systeminformation';
 import { getDiskInfo } from 'node-disk-info';
 import { IPAPIJsonResponse, WeatherAPIResponse } from './dashboard.types';
 import { executePowerShellCommand } from '../utils/powershell';
+import { sampleNetworkCounters, WindowsNetworkSampler, type NetworkCounterSample, type NetworkCounterWindow } from './windows-network-sampler';
+
+function formatNetworkSpeed(bps: number | null): string {
+  if (bps === null) return '—';
+  if (bps > 1024 * 1024) return `${(bps / (1024 * 1024)).toFixed(1)} MB/s`;
+  if (bps > 1024) return `${(bps / 1024).toFixed(1)} KB/s`;
+  return `${Math.round(bps)} B/s`;
+}
 
 @Injectable()
-export class DashboardService {
+export class DashboardService implements OnModuleDestroy {
   private systemStatsCache: { stats: SystemStats; collectedAt: number } | null = null;
   private systemStatsInFlight: Promise<SystemStats> | null = null;
   private lastCpuStats: { total: number; idle: number }[] = [];
-  private lastNetworkStats: { time: number; rx: number; tx: number } | null = null;
+  private readonly windowsNetwork = new WindowsNetworkSampler();
+  private lastLinuxNetwork: NetworkCounterSample | null = null;
   private interfaceName: string | null = null;
   private interfaceAddress: { ipv4: string; ipv6: string | null } | null = null;
   private lastInterfaceCheck: number = 0;
@@ -32,6 +40,10 @@ export class DashboardService {
     private prisma: PrismaService,
     private cloudflare: CloudflareService
   ) {}
+
+  onModuleDestroy(): Promise<void> {
+    return this.windowsNetwork.close();
+  }
 
   async getSummary(): Promise<DashboardSummary> {
     // Cloudflare can be slow or unavailable on home networks; never block the dashboard shell on it.
@@ -113,21 +125,6 @@ export class DashboardService {
     return { name, address };
   }
 
-  async getWindowsBytes(): Promise<{ currentRx: number; currentTx: number }> {
-    return new Promise((resolve) => {
-      execFile('netstat.exe', ['-e'], { windowsHide: true }, (err, stdout) => {
-        if (err || !stdout) return resolve({ currentRx: 0, currentTx: 0 });
-        const lines = stdout.split('\n');
-        const bytesLine = lines.find((l) => l.trim().startsWith('Bytes'));
-        if (bytesLine) {
-          const parts = bytesLine.trim().split(/\s+/);
-          return resolve({ currentRx: parseInt(parts[1], 10), currentTx: parseInt(parts[2], 10) });
-        }
-        resolve({ currentRx: 0, currentTx: 0 });
-      });
-    });
-  }
-
   async getLinuxBytes(): Promise<{ currentRx: number; currentTx: number }> {
     try {
       const data = await fs.readFile('/proc/net/dev', 'utf8');
@@ -150,11 +147,15 @@ export class DashboardService {
     }
   }
 
-  async getNetworkSnapshot(): Promise<{ currentRx: number; currentTx: number }> {
+  async getNetworkSnapshot(): Promise<NetworkCounterWindow | null> {
     const platform = os.platform();
-    if (platform === 'win32') return await this.getWindowsBytes();
-    if (platform === 'linux') return this.getLinuxBytes(); // Linux is sync but incredibly fast (file system memory read)
-    return { currentRx: 0, currentTx: 0 };
+    if (platform === 'win32') return this.windowsNetwork.read();
+    if (platform !== 'linux') return null;
+    const { currentRx, currentTx } = await this.getLinuxBytes();
+    if (currentRx === 0 && currentTx === 0) return null;
+    const sample = sampleNetworkCounters(currentRx, currentTx, this.lastLinuxNetwork);
+    this.lastLinuxNetwork = sample.current;
+    return sample;
   }
 
   async getSystemStats(): Promise<SystemStats> {
@@ -214,33 +215,16 @@ export class DashboardService {
     const networkInfo = await this.getNetworkInterfaceName();
     const interfaceName = networkInfo.name;
 
-    const { currentRx, currentTx } = await this.getNetworkSnapshot();
-    const networkSampleTime = performance.now();
+    const network = await this.getNetworkSnapshot();
+    let downloadBps: number | null = null;
+    let uploadBps: number | null = null;
 
-    let downloadSpeed = '0 B/s';
-    let uploadSpeed = '0 B/s';
-    let downloadBps = 0;
-    let uploadBps = 0;
-
-    if (this.lastNetworkStats && currentRx > 0) {
-      const timeDiff = (networkSampleTime - this.lastNetworkStats.time) / 1000;
-      if (timeDiff > 0) {
-        downloadBps = Math.max(0, currentRx - this.lastNetworkStats.rx) / timeDiff;
-        uploadBps = Math.max(0, currentTx - this.lastNetworkStats.tx) / timeDiff;
-
-        const formatSpeed = (bps: number) => {
-          if (bps > 1024 * 1024) return `${(bps / (1024 * 1024)).toFixed(1)} MB/s`;
-          if (bps > 1024) return `${(bps / 1024).toFixed(1)} KB/s`;
-          return `${Math.round(bps)} B/s`;
-        };
-
-        downloadSpeed = formatSpeed(downloadBps);
-        uploadSpeed = formatSpeed(uploadBps);
-      }
-    }
-
-    if (currentRx > 0) {
-      this.lastNetworkStats = { time: networkSampleTime, rx: currentRx, tx: currentTx };
+    if (network?.previous) {
+      const { current, previous } = network;
+      // Pipe delivery can bunch multiple counter readings into one event-loop turn.
+      const timeDiff = Math.max(current.elapsedAt - previous.elapsedAt, SYSTEM_STATS_INTERVAL_MS) / 1000;
+      downloadBps = Math.max(0, current.received - previous.received) / timeDiff;
+      uploadBps = Math.max(0, current.sent - previous.sent) / timeDiff;
     }
 
     const totalMem = os.totalmem();
@@ -261,8 +245,9 @@ export class DashboardService {
         usagePercent: Math.round((usedMem / totalMem) * 100)
       },
       network: {
-        upload: uploadSpeed,
-        download: downloadSpeed,
+        sampledAt: network?.current.sampledAt ?? null,
+        upload: formatNetworkSpeed(uploadBps),
+        download: formatNetworkSpeed(downloadBps),
         uploadBps,
         downloadBps,
         interfaceName,

@@ -3,27 +3,123 @@ import childProcess from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
-import type { CloudflareService } from '../cloudflare/cloudflare.service';
-import type { PrismaService } from '../prisma.service';
+import { SYSTEM_STATS_INTERVAL_MS } from '../shared/types';
 import { executePowerShellCommand } from '../utils/powershell';
-import { DashboardService } from './dashboard.service';
+import { WindowsNetworkSampler } from './windows-network-sampler';
 
-test('reads Windows network counters from a hidden netstat process', async (t) => {
-  const execFile = t.mock.method(childProcess, 'execFile', (
-    _file: string,
-    _args: string[],
-    _options: childProcess.ExecFileOptions,
-    callback: (error: Error | null, stdout: string, stderr: string) => void,
-  ) => {
-    callback(null, 'Interface Statistics\r\n    Bytes   125000   64000\r\n', '');
-    return {} as childProcess.ChildProcess;
+function fakeCounterProcess() {
+  const child = Object.assign(new EventEmitter(), {
+    stdout: new PassThrough(),
+    kill() {
+      queueMicrotask(() => this.emit('close', null, 'SIGTERM'));
+      return true;
+    },
   });
-  const dashboard = new DashboardService({} as PrismaService, {} as CloudflareService);
+  return child as unknown as childProcess.ChildProcessByStdio<null, PassThrough, null>;
+}
 
-  assert.deepEqual(await dashboard.getWindowsBytes(), { currentRx: 125000, currentTx: 64000 });
-  assert.deepEqual(execFile.mock.calls[0].arguments.slice(0, 3), [
-    'netstat.exe', ['-e'], { windowsHide: true },
-  ]);
+test('streams fresh Windows adapter counters from one hidden PowerShell process', async (t) => {
+  const child = fakeCounterProcess();
+  const spawn = t.mock.method(childProcess, 'spawn', () => child);
+  const kill = t.mock.method(child, 'kill');
+  const sampler = new WindowsNetworkSampler();
+  t.after(() => sampler.close());
+  const first = sampler.read();
+  const concurrent = sampler.read();
+  child.stdout.write('invalid row\r\n720012');
+  child.stdout.write('5000 64000 adapter-a\r\n');
+  assert.equal((await first)?.current.received, 7_200_125_000);
+  assert.equal(await concurrent, await first);
+
+  child.stdout.write('7200126000 64500 adapter-a\r\n7200130000 65000 adapter-a\r\n');
+  const latest = await sampler.read();
+  assert.equal(latest?.current.sent, 65000);
+  assert.equal(latest?.previous?.received, 7_200_126_000);
+  assert.equal(spawn.mock.callCount(), 1);
+  const [command, args, options] = spawn.mock.calls[0].arguments;
+  assert.equal(command, 'powershell.exe');
+  assert.deepEqual(args?.slice(0, 3), ['-NoProfile', '-NonInteractive', '-Command']);
+  assert.match(args?.[3] ?? '', /while \(\$true\)[\s\S]+GetIPStatistics\(\)/);
+  assert.match(args?.[3] ?? '', new RegExp(`\\$remainingMs = ${SYSTEM_STATS_INTERVAL_MS} -`));
+  assert.deepEqual(options, { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+  await sampler.close();
+  assert.equal(kill.mock.callCount(), 1);
+  assert.equal(await sampler.read(), null);
+});
+
+test('resets the baseline when the adapter set changes or counters roll back', async (t) => {
+  const child = fakeCounterProcess();
+  t.mock.method(childProcess, 'spawn', () => child);
+  const sampler = new WindowsNetworkSampler();
+  t.after(() => sampler.close());
+
+  const first = sampler.read();
+  child.stdout.write('100 50 adapter-a\r\n');
+  await first;
+
+  child.stdout.write('90000 80000 adapter-a,adapter-b\r\n');
+  assert.equal((await sampler.read())?.previous, null);
+  child.stdout.write('91000 81000 adapter-a,adapter-b\r\n');
+  assert.equal((await sampler.read())?.previous?.received, 90000);
+  child.stdout.write('100 50 adapter-a,adapter-b\r\n');
+  assert.equal((await sampler.read())?.previous, null);
+  child.stdout.write('1100 1050 adapter-a,adapter-b\r\n');
+  assert.equal((await sampler.read())?.previous?.received, 100);
+});
+
+test('stops the Windows collector when idle and restarts only on demand', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const firstChild = fakeCounterProcess();
+  const secondChild = fakeCounterProcess();
+  const kill = t.mock.method(firstChild, 'kill');
+  const spawn = t.mock.method(childProcess, 'spawn', () => secondChild);
+  spawn.mock.mockImplementationOnce(() => firstChild);
+  const sampler = new WindowsNetworkSampler();
+  t.after(() => sampler.close());
+  const first = sampler.read();
+  firstChild.stdout.write('100 50 adapter-a\r\n');
+  await first;
+
+  for (let sample = 1; sample <= 4; sample++) {
+    t.mock.timers.tick(SYSTEM_STATS_INTERVAL_MS);
+    firstChild.stdout.write(`${100 + sample} 50 adapter-a\r\n`);
+  }
+  t.mock.timers.tick(SYSTEM_STATS_INTERVAL_MS - 1);
+  assert.equal(kill.mock.callCount(), 0);
+  t.mock.timers.tick(1);
+  await Promise.resolve();
+  assert.equal(kill.mock.callCount(), 1);
+  assert.equal(spawn.mock.callCount(), 1);
+
+  const next = sampler.read();
+  secondChild.stdout.write('200 100 adapter-a\r\n');
+  assert.equal((await next)?.previous, null);
+  assert.equal(spawn.mock.callCount(), 2);
+});
+
+test('a stalled or exited collector releases waiting callers and can recover', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const stalled = fakeCounterProcess();
+  const exited = fakeCounterProcess();
+  const healthy = fakeCounterProcess();
+  const spawn = t.mock.method(childProcess, 'spawn', () => healthy);
+  spawn.mock.mockImplementationOnce(() => stalled);
+  spawn.mock.mockImplementationOnce(() => exited, 1);
+  const sampler = new WindowsNetworkSampler();
+  t.after(() => sampler.close());
+
+  const first = sampler.read();
+  t.mock.timers.tick(2 * SYSTEM_STATS_INTERVAL_MS);
+  assert.equal(await first, null);
+
+  const second = sampler.read();
+  exited.emit('close', 1, null);
+  assert.equal(await second, null);
+
+  const third = sampler.read();
+  healthy.stdout.write('300 150 adapter-a\r\n');
+  assert.equal((await third)?.current.received, 300);
+  assert.equal(spawn.mock.callCount(), 3);
 });
 
 test('reads storage telemetry JSON from a hidden PowerShell process', async (t) => {

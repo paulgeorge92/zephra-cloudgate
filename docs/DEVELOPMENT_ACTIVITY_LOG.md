@@ -525,3 +525,18 @@ This is an append-only operational record for meaningful repository work. It com
 - Sample CPU, RAM, and network together on demand. Share in-flight collections and cache the latest sample for three seconds. Calculate network speeds from the actual elapsed time between counter reads.
 - Refresh immediately when the dashboard opens or its tab becomes visible. Pause metrics while hidden and append each sample once to the chart.
 - Passed the production build and all 200 tests. Headless Chromium with mocked API responses verified polling cadence, cached sample handling, hidden-tab pause, immediate resume, and slow requests without overlap. Repository-wide lint reports three pre-existing errors.
+
+## 2026-12-08 — Stream Windows network counters on demand (DASH-03)
+
+- Replaced one-shot Windows network probes with one hidden `netstat.exe -e 3` stream. Calculate rates from the latest two counter readings. Stop the stream after 15 seconds without a request or six seconds without a valid row, and close it on application shutdown. The chart uses the network counter timestamp to avoid duplicate points.
+- Verified the production build and all 202 tests. An isolated Windows PM2 run of CloudGate verified one PID across requests, consecutive samples, recovery after a terminated child, idle cleanup, and cleanup on stop and restart. Headless Chromium with mocked responses verified that a new CPU and RAM sample reusing network counters adds no chart point. Repository-wide lint reports three pre-existing errors.
+
+## 2026-12-08 — Distinguish pending network rates from measured zero (DASH-03)
+
+- Return nullable rates when the network collector lacks a pair of readings. Show a dash in the dashboard and plot only measured rates. Retain the one-second interval configured for dashboard polling and counter collection.
+- Passed the production build and all 203 tests. Headless Chromium with mocked responses verified the waiting and unavailable states, a measured zero, chart points, and one-second polling. Repository-wide lint reports three pre-existing errors.
+
+## 2026-12-08 — Correct stale Windows network readings during downloads (DASH-03)
+
+- Reproduced a repeating netstat command reporting unchanged counters while fresh reads gained about 200 MB in six seconds. Replaced it with one hidden PowerShell process that reads 64-bit Windows adapter counters each interval. Start a new baseline if the adapters change or counters drop.
+- Verified four consecutive live dashboard rates of roughly 4 to 6 MB/s on Windows, shared process reuse, and shutdown cleanup. Passed the production build and all 204 tests. Repository-wide lint reports three pre-existing errors.

@@ -107,7 +107,10 @@ This is the durable feature/change ledger requested for the memory bank. Dates r
 
 ### Changed
 
-- Share dashboard CPU, RAM, and network samples across tabs, refresh them together every three seconds, and pause while hidden (`DASH-03`).
+- Share dashboard CPU, RAM, and network samples across tabs, refresh them together at the shared one-second interval, and pause while hidden (`DASH-03`).
+- Stream Windows network counters from a single hidden process during dashboard use and stop it when idle (`DASH-03`).
+- Show a dash while dashboard network rates are unavailable and add only measured rates to the chart (`DASH-03`).
+- Read fresh Windows adapter counters each interval to fix stale rates during active transfers (`DASH-03`).
 
 - Setup/configuration state is stored in SQLite with legacy `config.json` migration and duplicate-key cleanup.
 - Server configuration/profile and Cloudflare settings are surfaced in setup and settings UI.

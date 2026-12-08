@@ -7,10 +7,13 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 ### Fixed
 
 - Keep Windows dashboard network and storage checks and the startup SQLite initializer from opening console windows under PM2.
+- Show a dash while dashboard network rates are unavailable. Chart only measured rates, including measured zeros.
+- Read fresh Windows adapter counters each interval so an active transfer appears in the dashboard when netstat's repeating output would otherwise stay unchanged.
 
 ### Changed
 
-- Refresh CPU, RAM, and network together every three seconds while the dashboard tab is visible. Reuse each server sample across tabs.
+- Refresh CPU, RAM, and network together every second while the dashboard tab is visible. Reuse each server sample across tabs.
+- Stream Windows network counters from one hidden PowerShell process and stop it after five sampling intervals without a dashboard request.
 
 ### Added
 
