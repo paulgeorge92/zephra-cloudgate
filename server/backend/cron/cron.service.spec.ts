@@ -881,7 +881,7 @@ test('service alerts are opt-in, debounce failures and recoveries, and persist a
   assert.ok(address && typeof address === 'object');
   const origin = `http://127.0.0.1:${address.port}/health`;
   await prisma.application.createMany({ data: [
-    { id: 'origin', name: 'Test origin', destinationType: 'URI', destinationUrl: origin, exposureType: 'PUBLIC', publicUrl: 'https://example.test' },
+    { id: 'origin', name: 'Test origin', logoUrl: 'https://assets.example.test/app.png', destinationType: 'URI', destinationUrl: origin, exposureType: 'PUBLIC', publicUrl: 'https://example.test' },
     { id: 'local', name: 'Local only', destinationType: 'URI', destinationUrl: origin + '/local', exposureType: 'LOCAL' },
   ] });
   let tunnelStatus = 'down';
@@ -911,9 +911,13 @@ test('service alerts are opt-in, debounce failures and recoveries, and persist a
     await afterRestart.check(at(4));
     assert.equal(await count(), 2);
     assert.equal(await prisma.gatewayNotificationDelivery.count(), 4);
+    const outage = await prisma.gatewayNotificationDelivery.findFirstOrThrow({ where: { channel: 'email', subject: 'Application origin down' } });
+    assert.match(outage.emailDetails!, /"logoUrl":"https:\/\/assets.example.test\/app.png"/);
+    assert.equal(await prisma.gatewayNotificationDelivery.count({ where: { channel: 'telegram', emailDetails: { not: null } } }), 0);
     await delivery.drain();
     assert.equal(sendEmail.mock.callCount(), 2);
     assert.equal(sendTelegram.mock.callCount(), 2);
+    assert.equal(await prisma.gatewayNotificationDelivery.count({ where: { emailDetails: { not: null } } }), 0);
 
     originStatus = 401;
     tunnelStatus = 'healthy';
@@ -1038,6 +1042,9 @@ test('weekly insights cover the previous IST week, disclose gaps, and enqueue on
   await delivery.weekly(weeklyDue);
   const entries = await prisma.gatewayNotificationDelivery.findMany();
   assert.equal(entries.length, 2);
+  const email = entries.find(entry => entry.channel === 'email');
+  assert.match(email?.emailDetails ?? '', /"kind":"weekly"/);
+  assert.doesNotMatch(email?.emailDetails ?? '', /key=private|user@example\.test/);
   const body = entries[0].body ?? '';
   assert.match(body, /30 Nov 2026, 00:00 IST through 7 Dec 2026, 00:00 IST/);
   assert.match(body, /DNS queries: 1 total, 1 blocked\.\nTop destinations: example\.test \(1\)/);

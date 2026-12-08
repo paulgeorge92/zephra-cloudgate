@@ -40,21 +40,25 @@ test('the development runtime prevents Node watch messages from reaching Next.js
   const fixture = mkdtempSync(path.join(tmpdir(), 'cloudgate-watch-worker-'));
   t.after(() => rmSync(fixture, { recursive: true, force: true }));
   const worker = path.join(fixture, 'worker.cjs');
+  const program = path.join(fixture, 'run-worker.cjs');
   writeFileSync(worker, "exports.ping = () => 'pong';");
-  const program = `
-    const { Worker } = require('next/dist/compiled/jest-worker');
-    const worker = new Worker(process.argv[1], { numWorkers: 1, maxRetries: 0 });
+  // Next's worker inherits execArgv. A script path keeps the test program out of those flags.
+  writeFileSync(program, `
+    const { Worker } = require(${JSON.stringify(require.resolve('next/dist/compiled/jest-worker'))});
+    const worker = new Worker(process.argv[2], { numWorkers: 1, maxRetries: 0 });
     async function run() {
-      const result = await worker.ping();
-      await worker.end();
-      console.log(result);
+      try {
+        console.log(await worker.ping());
+      } finally {
+        await worker.end();
+      }
     }
     run().catch(error => { console.error(error); process.exitCode = 1; });
-  `;
+  `);
   const env = { ...process.env, WATCH_REPORT_DEPENDENCIES: '1' };
   delete env.NODE_OPTIONS;
   const result = spawnSync(process.execPath, [
-    '-r', path.join(__dirname, 'dev-watch-runtime.js'), '-e', program, worker,
+    '-r', path.join(__dirname, 'dev-watch-runtime.js'), program, worker,
   ], { cwd: path.join(__dirname, '..'), env, encoding: 'utf8', timeout: 10000 });
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr);
@@ -212,6 +216,9 @@ test('SQLite startup provisions traffic tables on fresh and legacy databases wit
       ALTER TABLE "LogImportHistory" DROP COLUMN "trigger";
       ALTER TABLE "LogImportHistory" DROP COLUMN "leaseUntil";
       INSERT INTO "Notification" (id, title, message) VALUES ('existing-notification', 'Saved notification', 'Test');
+      INSERT INTO "GatewayNotificationDelivery" (id, accountId, eventKey, channel, recipient, subject, body, updatedAt)
+      VALUES ('queued-email', 'account', 'import:old', 'email', 'admin@example.test', 'Old notification', 'Pending body', CURRENT_TIMESTAMP);
+      ALTER TABLE "GatewayNotificationDelivery" DROP COLUMN "emailDetails";
       DROP TABLE "CloudflareHTTPLog";
       DROP INDEX "CloudflareDNSLog_sourceAccountId_eventTimeMs_id_idx";
       DROP INDEX "CloudflareDNSLog_eventTimeMs_id_idx";
@@ -232,6 +239,9 @@ test('SQLite startup provisions traffic tables on fresh and legacy databases wit
       { runId: 'existing-run', status: 'SKIPPED', attempts: 2, reason: 'Provider fetch failed' },
     ]);
     assert.equal(db.prepare('SELECT title FROM "Notification" WHERE id = ?').get('existing-notification').title, 'Saved notification');
+    assert.deepEqual(db.prepare('SELECT body, status, emailDetails FROM "GatewayNotificationDelivery" WHERE id = ?').get('queued-email'), {
+      body: 'Pending body', status: 'PENDING', emailDetails: null,
+    });
     assert.equal(db.prepare('SELECT count(*) AS count FROM "CloudflareHTTPLog"').get().count, 0);
     assert.ok(db.pragma('index_list(CloudflareHTTPLog)').some(index => index.name === 'CloudflareHTTPLog_request_id_key' && index.unique));
     assert.ok(db.pragma('index_list(CloudflareDNSLog)').some(index => index.name === 'CloudflareDNSLog_sourceAccountId_eventTimeMs_id_idx'));

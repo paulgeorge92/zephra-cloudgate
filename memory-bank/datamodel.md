@@ -110,7 +110,7 @@ The composite key is `runId`, `category`, and `windowStart`. The row records the
 
 ### `GatewayNotificationDelivery`
 
-Each row records a queued message and delivery outcome for an account, event, and channel. Import outcomes carry their run ID, while weekly digests are keyed by the IST week boundary. The queue stores the destination and transient message text. Terminal records retain the subject, status, and sanitized failure reason and clear the body. Telegram tokens use the existing encryption utility and are stored under `telegram_notifications` in Configuration.
+Each row records a queued message and delivery outcome for an account, event, and channel. Import outcomes carry their run ID, while weekly digests are keyed by the IST week boundary. The queue stores the destination and transient message text. The additive `20261208000000_add_notification_email_details` migration adds nullable `emailDetails` for the SMTP template’s structured counts, coverage, or service state. Rows created before that migration still send using their saved plain text. Terminal records retain the subject, status, and sanitized failure reason and clear the body and email details. Telegram tokens use the existing encryption utility and are stored under `telegram_notifications` in Configuration.
 
 ### ServiceMonitorState
 

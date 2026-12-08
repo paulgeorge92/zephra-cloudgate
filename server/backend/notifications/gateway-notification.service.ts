@@ -3,6 +3,7 @@ import { Prisma, type GatewayNotificationDelivery } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { CloudflareService } from '../cloudflare/cloudflare.service';
 import { mailAddress } from '../mail/mail-address';
+import type { ImportEmailSummary, NotificationEmailDetails, ServiceEmailDetails } from '../mail/notification-email';
 import { SmtpDeliveryError, SmtpService } from '../mail/smtp.service';
 import { readGatewayAnalytics } from '../logs/gateway-log-analytics';
 import { gatewayLogRange } from '../logs/gateway-log-range';
@@ -10,16 +11,17 @@ import { PrismaService } from '../prisma.service';
 import { SetupService } from '../setup/setup.service';
 import { formatGatewayLogTime } from '../shared/gateway-log-time';
 import type { GatewayNotificationDeliveryStatus } from '../shared/types';
-import { formatGatewayWeek, gatewayWeekEnd } from './gateway-weekly-insights';
+import { formatGatewayWeek, gatewayWeekEnd, summarizeGatewayWeek } from './gateway-weekly-insights';
 import { TelegramDeliveryError, TelegramService } from './telegram.service';
 
 const pollMs = 10_000;
 const interruptedMs = 5 * 60_000;
 type Destination = { channel: GatewayNotificationDeliveryStatus['channel']; recipient: string };
-type Message = { accountId: string; eventKey: string; runId: string | null; subject: string; body: string };
+type Message = { accountId: string; eventKey: string; runId: string | null; subject: string; body: string; emailDetails?: NotificationEmailDetails };
 type FinalImport = {
   accountId: string; runId: string; trigger: 'manual' | 'scheduled'; startedAt: Date;
   completed_at: Date; status: 'SUCCESS' | 'FAILED'; message: string;
+  emailSummary?: ImportEmailSummary;
 };
 
 @Injectable()
@@ -52,7 +54,7 @@ export class GatewayNotificationService implements OnModuleInit, OnModuleDestroy
       this.logger.warn('Could not read Gateway notification settings.');
       return [];
     });
-    const delivery = {
+    const delivery: Message = {
       accountId, eventKey: `import:${runId}`, runId,
       subject: status === 'SUCCESS' ? 'CloudGate Gateway import completed' : 'CloudGate Gateway import failed',
       body: [
@@ -61,6 +63,10 @@ export class GatewayNotificationService implements OnModuleInit, OnModuleDestroy
         `Finished ${formatGatewayLogTime(completed_at.toISOString(), true)}`,
         '', message,
       ].join('\n'),
+      emailDetails: run.emailSummary && {
+        kind: 'import', ...run.emailSummary, trigger: run.trigger, failed: status === 'FAILED',
+        startedAt: run.startedAt.toISOString(), finishedAt: completed_at.toISOString(),
+      },
     };
     await this.db.$transaction(async tx => {
       await tx.logImportHistory.update({ where: { id: runId, accountId }, data: { status, completed_at, message, leaseUntil: null } });
@@ -76,16 +82,17 @@ export class GatewayNotificationService implements OnModuleInit, OnModuleDestroy
     const until = gatewayWeekEnd(scheduledAt);
     const analytics = await readGatewayAnalytics(this.db, accountId, 'overview', gatewayLogRange('7', String(until)));
     if (accountId !== await this.readyAccount()) return;
+    const summary = summarizeGatewayWeek(analytics);
     await enqueue(this.db, {
       accountId, runId: null, eventKey: `weekly:${until}`,
-      subject: 'CloudGate weekly Gateway insights', body: formatGatewayWeek(analytics),
+      subject: 'CloudGate weekly Gateway insights', body: formatGatewayWeek(summary), emailDetails: { kind: 'weekly', ...summary },
     }, recipients);
   }
 
   async prepareServiceAlerts(accountId: string) {
     const recipients = await this.destinationsForAccount(accountId);
-    return (tx: Prisma.TransactionClient, eventKey: string, subject: string, body: string) =>
-      enqueue(tx, { accountId, eventKey, subject, body, runId: null }, recipients);
+    return (tx: Prisma.TransactionClient, eventKey: string, subject: string, body: string, emailDetails: ServiceEmailDetails) =>
+      enqueue(tx, { accountId, eventKey, subject, body, runId: null, emailDetails }, recipients);
   }
 
   async drain() {
@@ -94,7 +101,7 @@ export class GatewayNotificationService implements OnModuleInit, OnModuleDestroy
     try {
       await this.db.gatewayNotificationDelivery.updateMany({
         where: { status: 'SENDING', updatedAt: { lt: new Date(Date.now() - interruptedMs) } },
-        data: { status: 'UNCERTAIN', failure: 'Delivery was interrupted before CloudGate received confirmation.', body: null },
+        data: { status: 'UNCERTAIN', failure: 'Delivery was interrupted before CloudGate received confirmation.', body: null, emailDetails: null },
       });
       const accountId = await this.readyAccount();
       if (!accountId) return;
@@ -145,7 +152,7 @@ export class GatewayNotificationService implements OnModuleInit, OnModuleDestroy
     if (recipient !== row.recipient || !row.body) {
       await this.db.gatewayNotificationDelivery.updateMany({
         where: { id: row.id, status: 'PENDING' },
-        data: { status: 'CANCELLED', failure: 'The saved account or notification destination changed.', body: null },
+        data: { status: 'CANCELLED', failure: 'The saved account or notification destination changed.', body: null, emailDetails: null },
       });
       return;
     }
@@ -156,7 +163,7 @@ export class GatewayNotificationService implements OnModuleInit, OnModuleDestroy
     let status: GatewayNotificationDeliveryStatus['status'] = 'SENT';
     let failure: string | null = null;
     try {
-      if (row.channel === 'email') await this.smtp.sendNotification(row.recipient, row.subject, row.body);
+      if (row.channel === 'email') await this.smtp.sendNotification(row.recipient, row.subject, row.body, row.emailDetails);
       else await this.telegram.sendNotification(row.recipient, row.subject, row.body);
     } catch (error) {
       if (error instanceof SmtpDeliveryError || error instanceof TelegramDeliveryError) {
@@ -168,7 +175,7 @@ export class GatewayNotificationService implements OnModuleInit, OnModuleDestroy
       }
     }
     await this.db.gatewayNotificationDelivery.updateMany({
-      where: { id: row.id, status: 'SENDING' }, data: { status, failure, body: null },
+      where: { id: row.id, status: 'SENDING' }, data: { status, failure, body: null, emailDetails: null },
     });
   }
 }
@@ -176,13 +183,14 @@ export class GatewayNotificationService implements OnModuleInit, OnModuleDestroy
 async function enqueue(db: Pick<PrismaService, '$executeRaw'>, message: Message, recipients: Destination[]) {
   if (!recipients.length) return;
   const now = new Date().toISOString();
+  const details = message.emailDetails ? JSON.stringify(message.emailDetails) : null;
   const rows = recipients.map(({ channel, recipient }) => Prisma.sql`(
     ${randomUUID()}, ${message.accountId}, ${message.eventKey}, ${message.runId}, ${channel}, ${recipient},
-    ${message.subject}, ${message.body}, 'PENDING', ${now}, ${now}
+    ${message.subject}, ${message.body}, ${channel === 'email' ? details : null}, 'PENDING', ${now}, ${now}
   )`);
   await db.$executeRaw`
     INSERT INTO "GatewayNotificationDelivery"
-      ("id", "accountId", "eventKey", "runId", "channel", "recipient", "subject", "body", "status", "createdAt", "updatedAt")
+      ("id", "accountId", "eventKey", "runId", "channel", "recipient", "subject", "body", "emailDetails", "status", "createdAt", "updatedAt")
     VALUES ${Prisma.join(rows)}
     ON CONFLICT ("accountId", "eventKey", "channel") DO NOTHING
   `;

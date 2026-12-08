@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CloudGate · Notification email designs</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #e9ecf0; color: #161b24; font: 15px/1.5 "Segoe UI", Arial, sans-serif; }
+    main { max-width: 1260px; margin: auto; padding: 32px 24px 36px; }
+    header { display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; gap: 18px; margin-bottom: 28px; }
+    header h1 { margin: 0 0 5px; font-size: clamp(25px, 4vw, 36px); line-height: 1.15; letter-spacing: -0.9px; }
+    header p { margin: 0; color: #485568; }
+    form { display: flex; flex-wrap: wrap; gap: 10px; }
+    label { display: grid; gap: 3px; color: #465266; font-size: 12px; font-weight: 600; }
+    select { border: 1px solid #adb6c3; border-radius: 7px; background: #fff; color: #1d2634; font: 600 14px/1.4 "Segoe UI", Arial, sans-serif; padding: 8px; }
+    .designs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 20px; }
+    .designs[data-layout="mobile"] { max-width: 900px; margin: auto; }
+    article { min-width: 0; overflow: hidden; border: 1px solid #c7cfd9; border-radius: 13px; background: #fff; }
+    .caption { margin: 0; padding: 12px 16px; border-bottom: 1px solid #c7cfd9; font-size: 15px; }
+    .frame { display: grid; justify-items: center; background: #f0f3f7; }
+    iframe { display: block; width: 100%; border: 0; }
+    [data-layout="mobile"] iframe { max-width: 375px; }
+    @media (max-width: 750px) { main { padding: 22px 12px; } .designs { grid-template-columns: minmax(0, 1fr); } }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <h1>Notification email designs</h1>
+        <p>Compact Notice · Sample data for design review</p>
+      </div>
+      <form aria-label="Preview options">
+        <label>Show
+          <select id="group"><option value="operations">Mail and Gateway</option><option value="alerts">Service alerts</option><option value="all">All emails</option></select>
+        </label>
+        <label>Layout
+          <select id="layout"><option value="wide">Wide</option><option value="mobile">Mobile</option></select>
+        </label>
+        <label>Branding
+          <select id="branding"><option value="saved">Server Profile</option><option value="default">CloudGate default</option><option value="blocked">Images blocked</option></select>
+        </label>
+      </form>
+    </header>
+    <div class="designs" data-layout="wide" aria-label="Email previews"></div>
+  </main>
+  <script>
+    const focus = document.querySelector('.designs');
+    const group = document.querySelector('#group');
+    const layout = document.querySelector('#layout');
+    const branding = document.querySelector('#branding');
+    const logoSrc = new URL('../../public/logo.png', location.href).href;
+    const sampleAppLogo = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADQAAAA0CAIAAABKGoy8AAAAXklEQVR4nO3UsQnAMAxFQQ2TsTJpxknvCdJ4hBhbYGEOXvvFVYq3fWWL7QI4uELBwcGdhrvuJzE4uLNwg6vFORwcXDru91/AwcHBzV+Hg4ODg0vBbQkODg4ODg4utw79zQfGa8OoQQAAAABJRU5ErkJggg==';
+    const table = '<table role="presentation" cellspacing="0" cellpadding="0" border="0"';
+    const labelStyle = 'font-size:12px;line-height:18px;font-weight:700;letter-spacing:0.5px;color:#535f71;';
+    const paragraphStyle = 'margin:0;font-size:14px;line-height:21px;color:#485568;';
+    const colors = { success: '#146043', error: '#a02127', neutral: '#285b93' };
+
+    const smtpTest = {
+      title: 'SMTP test succeeded', channel: 'Mail settings', notice: 'TEST EMAIL', tone: 'success',
+      description: 'This test email was sent using the SMTP settings you entered in CloudGate.',
+      body: infoPanel('DELIVERED TO', 'admin@example.com'),
+      footer: 'Save your SMTP settings in CloudGate to use them for future notifications.',
+    };
+
+    function importEmail(failed) {
+      const saved = failed ? ['3,470', '2,166', '418'] : ['21,405', '4,823', '768'];
+      const timing = `<p style="${paragraphStyle}">${failed ? 'Manual' : 'Scheduled'} import · 8 Dec 2026<br>
+        ${failed ? '17:10–17:12' : '16:36–16:38'} IST</p>`;
+      const results = summary(`
+        <p style="${labelStyle}margin:0 0 9px;">EVENTS SAVED</p>
+        <table width="100%" cellspacing="0" cellpadding="0" border="0" style="width:100%;text-align:left;">
+          <thead><tr>${['DNS', 'Network', 'HTTP'].map(name => `<th scope="col" style="padding:0 8px 2px 0;font-size:12px;line-height:17px;text-align:left;color:#535f71;">${name}</th>`).join('')}</tr></thead>
+          <tbody><tr>${saved.map(value => `<td style="padding:0 8px 0 0;font-size:18px;line-height:24px;font-weight:700;color:#1e2735;">${value}</td>`).join('')}</tr></tbody>
+        </table>
+        <p style="${paragraphStyle}margin-top:8px;">${failed ? '86' : '1,027'} duplicates skipped</p>`);
+      const deferred = failed ? `
+        <h2 style="margin:0 0 9px;font-size:16px;line-height:22px;color:#1e2735;">Windows needing attention</h2>
+        ${issue('DNS', '7 Dec, 16:36 to 8 Dec, 16:36 IST', 'Will retry on the next scheduled run. Cloudflare returned an incomplete log page.')}
+        ${issue('HTTP', '6 Dec, 16:36 to 7 Dec, 16:36 IST', 'Skipped after the retry failed. Cloudflare returned an incomplete log page.')}` : '';
+      return {
+        title: failed ? 'Gateway import failed' : 'Gateway import completed', channel: 'Gateway logs',
+        notice: failed ? 'PARTIAL RESULTS SAVED' : 'IMPORT COMPLETE', tone: failed ? 'error' : 'success',
+        description: failed ? 'Some log windows could not be imported. Events already received were saved.' : 'DNS, Network, and HTTP logs are ready to review.',
+        body: `<div style="margin:0 0 14px;">${timing}</div>${results}${deferred ? `<div style="margin-top:16px;">${deferred}</div>` : ''}`,
+        footer: 'In CloudGate, open Logs → Import history to review this run.',
+      };
+    }
+
+    const weekly = {
+      title: 'Weekly Gateway insights', channel: 'Gateway logs', notice: '7-DAY REPORT', tone: 'neutral',
+      description: '30 Nov to 6 Dec 2026 · IST<br>Totals reflect imported Gateway activity.',
+      body: [
+        weeklyCategory('DNS queries', '28,460', '312', '7 of 7 days imported', ['docs.example.com', 'updates.example.com', 'media.example.com']),
+        weeklyCategory('Network sessions', '7,810', '43', '7 of 7 days imported', ['192.0.2.25', '198.51.100.14', '203.0.113.9']),
+        weeklyCategory('HTTP requests', '5,208', '112', '5 of 7 days imported', ['portal.example.com', 'media.example.com'], true),
+      ].join(''),
+      footer: 'In CloudGate, open Logs → Overview to explore traffic by category.',
+    };
+
+    function serviceEmail(kind, recovered) {
+      const origin = kind === 'origin';
+      const service = origin ? 'Application origin' : 'Cloudflare tunnel';
+      const target = origin ? 'Team Library' : 'Office tunnel';
+      const when = `8 Dec 2026 · ${recovered ? '17:05' : '16:50'} IST`;
+      const details = recovered ? 'Passed two consecutive health checks' : 'Failed three consecutive health checks';
+      return {
+        title: `${service} ${recovered ? 'recovered' : 'down'}`, channel: 'Service monitoring',
+        notice: recovered ? 'SERVICE RECOVERED' : 'OUTAGE DETECTED', tone: recovered ? 'success' : 'error',
+        description: origin
+          ? recovered ? 'This published application’s origin is passing CloudGate’s health checks again.' : 'This published application’s origin failed CloudGate’s health checks.'
+          : recovered ? 'Cloudflare reports that this tunnel is healthy again.' : 'Cloudflare reports that this tunnel is down.',
+        body: mode => infoPanel(origin ? 'APPLICATION' : 'TUNNEL', target,
+          `<p style="${paragraphStyle}margin-top:8px;">${details}<br>${when}</p>`,
+          origin && !recovered && mode !== 'blocked' ? sampleAppLogo : undefined),
+        footer: recovered ? 'CloudGate continues checking every five minutes.'
+          : origin ? 'Open Applications in CloudGate to review the configured origin.' : 'Open Tunnels in CloudGate to review connector status.',
+      };
+    }
+
+    function summary(content) {
+      return `${table} width="100%" bgcolor="#f6f8fb" style="width:100%;background-color:#f6f8fb;border-left:3px solid #f38020;"><tr><td style="padding:12px 14px;">${content}</td></tr></table>`;
+    }
+
+    function infoPanel(title, value, detail = '', logo) {
+      const identity = `<p style="${labelStyle}margin:0 0 3px;">${title}</p><p style="margin:0;font-size:17px;line-height:23px;font-weight:700;color:#1e2735;overflow-wrap:anywhere;">${value}</p>`;
+      const target = logo ? `${table}><tr><td width="36" valign="middle"><img src="${logo}" alt="" width="36" height="36" style="display:block;width:36px;height:36px;border:0;border-radius:7px;"></td><td width="10" style="font-size:0;line-height:0;">&nbsp;</td><td valign="middle">${identity}</td></tr></table>` : identity;
+      return summary(`${target}${detail}`);
+    }
+
+    function issue(category, window, detail) {
+      return `<p style="${paragraphStyle}margin:0 0 9px;"><strong style="color:#1e2735;">${category} · ${window}</strong><br>${detail}</p>`;
+    }
+
+    function weeklyCategory(name, total, blocked, coverage, destinations, incomplete = false) {
+      return `<div style="margin:0;padding:12px 0;border-top:1px solid #e5e8ee;">
+        <h2 style="margin:0 0 3px;font-size:16px;line-height:22px;color:#1e2735;">${name}</h2>
+        <p style="${paragraphStyle}"><strong style="color:#1e2735;">${total}</strong> total &nbsp;·&nbsp; <strong style="color:#1e2735;">${blocked}</strong> blocked</p>
+        <p style="margin:3px 0 0;font-size:13px;line-height:19px;color:${incomplete ? '#935010' : '#535f71'};">${incomplete ? '<strong>Incomplete coverage.</strong> ' : ''}${coverage}.</p>
+        <p style="${paragraphStyle}margin-top:5px;overflow-wrap:anywhere;">Top destinations: ${destinations.join(', ')}</p>
+      </div>`;
+    }
+
+    function logoMarkup(mode) {
+      if (mode === 'blocked') return '';
+      const graphic = mode === 'default'
+        ? '<td width="40" height="40" align="center" valign="middle" bgcolor="#f38020" aria-hidden="true" style="width:40px;height:40px;border-radius:9px;color:#fff;font-size:24px;line-height:30px;">&#9729;&#65038;</td>'
+        : `<td width="40" valign="middle"><img src="${logoSrc}" alt="" width="40" height="40" style="display:block;width:40px;height:40px;border:0;"></td>`;
+      return `${graphic}<td width="12" style="font-size:0;line-height:0;">&nbsp;</td>`;
+    }
+
+    function email(design, mode) {
+      const instanceName = mode === 'default' ? 'CloudGate' : 'Zephra Cloud';
+      const body = typeof design.body === 'function' ? design.body(mode) : design.body;
+      return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${design.title}</title></head>
+        <body style="margin:0;padding:0;background-color:#f0f3f7;color:#1e2735;font-family:Arial,Helvetica,sans-serif;-webkit-text-size-adjust:100%;">
+          <div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all;">${design.title} at ${instanceName}.</div>
+          ${table} width="100%" bgcolor="#f0f3f7" style="width:100%;background-color:#f0f3f7;"><tr><td align="center" style="padding:16px 8px;">
+            <!--[if mso]><table role="presentation" width="560" cellspacing="0" cellpadding="0" border="0"><tr><td><![endif]-->
+            ${table} width="100%" bgcolor="#ffffff" style="width:100%;max-width:560px;background-color:#ffffff;border:1px solid #dbe2eb;text-align:left;font-family:Arial,Helvetica,sans-serif;">
+              <tr><td style="padding:19px 20px 16px;border-bottom:1px solid #e5e8ee;">
+                ${table}><tr>${logoMarkup(mode)}<td valign="middle" style="font-size:17px;line-height:22px;font-weight:700;color:#1e2735;"><span>${instanceName}</span><br>
+                  <span style="font-size:12px;line-height:17px;font-weight:400;color:#535f71;">${design.channel}</span></td></tr></table>
+              </td></tr>
+              <tr><td style="padding:22px 20px 16px;">
+                <p style="${labelStyle}margin:0 0 7px;color:${colors[design.tone]};">${design.notice}</p>
+                <h1 style="margin:0;font-size:27px;line-height:33px;color:#1e2735;">${design.title}</h1>
+                <p style="margin:8px 0 0;font-size:15px;line-height:23px;color:#4a586c;">${design.description}</p>
+              </td></tr>
+              <tr><td style="padding:0 20px 19px;">${body}</td></tr>
+              <tr><td style="padding:14px 20px 18px;border-top:1px solid #e5e8ee;"><p style="margin:0;font-size:13px;line-height:20px;color:#535f71;">${design.footer}</p></td></tr>
+            </table>
+            <!--[if mso]></td></tr></table><![endif]-->
+          </td></tr></table>
+        </body></html>`;
+    }
+
+    const groups = {
+      operations: [smtpTest, importEmail(false), importEmail(true), weekly],
+      alerts: [serviceEmail('origin', false), serviceEmail('origin', true), serviceEmail('tunnel', false), serviceEmail('tunnel', true)],
+    };
+
+    function sizeFrame(frame) {
+      const body = frame.contentDocument?.querySelector('body > table');
+      if (body) frame.height = Math.ceil(body.getBoundingClientRect().height);
+    }
+
+    function render() {
+      const selected = group.value === 'all' ? [...groups.operations, ...groups.alerts] : groups[group.value];
+      focus.dataset.layout = layout.value;
+      focus.replaceChildren(...selected.map(design => {
+        const article = document.createElement('article');
+        const caption = document.createElement('h2');
+        caption.className = 'caption';
+        caption.textContent = design.title;
+        const wrapper = document.createElement('div');
+        wrapper.className = 'frame';
+        const frame = document.createElement('iframe');
+        frame.title = design.title;
+        frame.setAttribute('sandbox', 'allow-same-origin');
+        frame.addEventListener('load', () => sizeFrame(frame));
+        frame.srcdoc = email(design, branding.value);
+        wrapper.append(frame);
+        article.append(caption, wrapper);
+        return article;
+      }));
+    }
+
+    document.querySelector('form').addEventListener('change', render);
+    window.addEventListener('resize', () => focus.querySelectorAll('iframe').forEach(sizeFrame));
+    render();
+  </script>
+</body>
+</html>

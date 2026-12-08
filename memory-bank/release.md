@@ -38,6 +38,8 @@ The release command needs Git and Python 3. It runs Prisma generation, Next's pr
 
 ## Branch CI and tagged publishing
 
+Use the [release checklist](release-checklist.md) to publish a version from `main`.
+
 - Branch pushes run [CI](../.github/workflows/ci.yml). The shared workflow excludes tracked runtime and credential files and uses Gitleaks to scan the checked-out source and pushed commit range. The native Windows and Linux x64 jobs install from the lockfile, run the maintained tests, build native archives, and smoke-test fresh installs. The workflow verifies both digests before uploading the combined artifact.
 - Version tags use the [publish workflow](../.github/workflows/release.yml). Update the root package and lockfile to the same stable version before creating the approved `vX.Y.Z` tag on the validated commit. The build checks that the checkout is clean and the tag resolves to that commit.
 - Successful tagged runs publish the Windows ZIP, Linux tar.gz, `install.ps1`, `install.sh`, and `SHA256SUMS` to the GitHub Release. Only the publishing job has repository write permissions.

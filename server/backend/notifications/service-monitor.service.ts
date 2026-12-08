@@ -129,11 +129,13 @@ export class ServiceMonitorService {
       const setting = await tx.configuration.findUnique({ where: { id: `service-alerts:${accountId}` } });
       if (setting?.value !== revision) return false;
       for (const target of targets) {
+        let logoUrl: string | null = null;
         if (target.kind === 'origin') {
           const current = await tx.application.findUnique({ where: { id: target.id } });
           const url = current && monitoredOrigin(current.destinationUrl);
           if (!current || !url || !published(current.exposureType, current.publicUrl) ||
               originFingerprint(url) !== target.fingerprint) continue;
+          logoUrl = current.logoUrl;
         }
         const key = { accountId, kind: target.kind, targetId: target.id };
         const where = { accountId_kind_targetId: key };
@@ -147,9 +149,12 @@ export class ServiceMonitorService {
         const label = target.kind === 'origin' ? 'Application origin' : 'Cloudflare tunnel';
         const subject = `${label} ${state.down ? 'down' : 'recovered'}`;
         const name = target.name.replace(/[\r\n\u0000-\u001f]+/g, ' ').trim().slice(0, 160) || target.id;
-        const message = `${name} ${state.down ? 'failed three consecutive checks' : 'passed two consecutive checks'}. ${formatGatewayLogTime(new Date(slot * intervalMs).toISOString(), true)}`;
+        const checkedAt = new Date(slot * intervalMs).toISOString();
+        const message = `${name} ${state.down ? 'failed three consecutive checks' : 'passed two consecutive checks'}. ${formatGatewayLogTime(checkedAt, true)}`;
         await tx.notification.create({ data: { title: subject, message, type: state.down ? 'error' : 'success' } });
-        await queue(tx, `service:${target.kind}:${target.id}:${slot}`, subject, message);
+        await queue(tx, `service:${target.kind}:${target.id}:${slot}`, subject, message, {
+          kind: 'service', target: target.kind, name, checkedAt, recovered: !state.down, logoUrl: state.down ? logoUrl : null,
+        });
       }
       return true;
     });

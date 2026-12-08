@@ -319,18 +319,19 @@ model GatewayLogImportWindow {
 }
 
 model GatewayNotificationDelivery {
-  id         String   @id @default(uuid())
-  accountId  String
-  eventKey   String
-  runId      String?
-  channel    String
-  recipient  String
-  subject    String
-  body       String?
-  status     String   @default("PENDING")
-  failure    String?
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
+  id           String   @id @default(uuid())
+  accountId    String
+  eventKey     String
+  runId        String?
+  channel      String
+  recipient    String
+  subject      String
+  body         String?
+  emailDetails String?
+  status       String   @default("PENDING")
+  failure      String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 
   @@unique([accountId, eventKey, channel])
   @@index([status, createdAt])

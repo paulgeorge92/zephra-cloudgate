@@ -84,6 +84,8 @@ test('SMTP uses the saved instance name, tests draft settings without saving, an
   assert.ok(commands.includes('RCPT TO:<admin@example.test>'));
   assert.ok(commands.includes('AUTH PLAIN ' + Buffer.from('\0draft-login\0draft-pass').toString('base64')));
   assert.match(messages[1], /^From: Zephra Office <draft@example.test>$/m);
+  assert.match(messages[1], /Content-Type: text\/html/i);
+  assert.match(messages[1], /SMTP test succeeded/);
   assert.equal(settings.sender, 'sender@example.test');
 
   commands.length = 0;
@@ -105,5 +107,5 @@ test('SMTP uses the saved instance name, tests draft settings without saving, an
   assert.match(messages[3], /^From: Zephra Office <sender@example.test>$/m);
   assert.match(messages[3], /^Subject: CloudGate Gateway import failed$/m);
   assert.match(messages[3], /One DNS window was skipped/);
-  assert.doesNotMatch(messages[3], /Content-Type: text\/html/i);
+  assert.match(messages[3], /Content-Type: text\/html/i);
 });

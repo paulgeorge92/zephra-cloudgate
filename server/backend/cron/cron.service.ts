@@ -212,7 +212,8 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
     const duplicates = { dns: counts.dns.duplicates, l4: counts.l4.duplicates, http: counts.http.duplicates };
     const expired = counts.dns.expired + counts.l4.expired + counts.http.expired;
     if (expired) notes.push(`Skipped ${expired} events older than 365 days.`);
-    const summary = `Saved ${inserted.dns} DNS, ${inserted.l4} Network, ${inserted.http} HTTP logs. Skipped ${duplicates.dns + duplicates.l4 + duplicates.http} duplicates.`;
+    const duplicateCount = duplicates.dns + duplicates.l4 + duplicates.http;
+    const summary = `Saved ${inserted.dns} DNS, ${inserted.l4} Network, ${inserted.http} HTTP logs. Skipped ${duplicateCount} duplicates.`;
     if (historyId) {
       try {
         const data = {
@@ -221,6 +222,7 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
         };
         const queued = account && this.gatewayNotifications ? await this.gatewayNotifications.completeImport({
           ...data, accountId: account, runId: historyId, startedAt, trigger: retryPending ? 'scheduled' : 'manual',
+          emailSummary: { counts: { dns: inserted.dns, network: inserted.l4, http: inserted.http, duplicates: duplicateCount }, problems, notes },
         }).then(() => true).catch(() => {
           this.logger.warn('Could not queue notifications for the Gateway import.');
           return false;

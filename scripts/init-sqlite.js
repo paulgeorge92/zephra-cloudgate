@@ -146,6 +146,10 @@ function initializeLegacyDatabase() {
   applyMigration(deliveryMigration, readMigration(deliveryMigration));
   const serviceMonitorMigration = '20261207000000_track_service_monitor_state';
   applyMigration(serviceMonitorMigration, readMigration(serviceMonitorMigration));
+  if (!db.pragma('table_info(GatewayNotificationDelivery)').some(column => column.name === 'emailDetails')) {
+    const emailDetailsMigration = '20261208000000_add_notification_email_details';
+    applyMigration(emailDetailsMigration, readMigration(emailDetailsMigration));
+  }
 }
 
 try {

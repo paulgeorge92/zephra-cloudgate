@@ -9,6 +9,7 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 - Keep Windows dashboard network and storage checks and the startup SQLite initializer from opening console windows under PM2.
 - Show a dash while dashboard network rates are unavailable. Chart only measured rates, including measured zeros.
 - Read fresh Windows adapter counters each interval so an active transfer appears in the dashboard when netstat's repeating output would otherwise stay unchanged.
+- Prevent the development worker test from recursively starting Node processes during CI and release validation.
 
 ### Changed
 
@@ -17,6 +18,8 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Added
 
+- Send branded HTML Access grant emails with a plain-text alternative, optional application logos, and a mobile-width Open application button. Private web links use a verified origin and include WARP instructions.
+- Send Compact Notice HTML for SMTP tests, Gateway import results, weekly insights, and service alerts. Application origin outage emails can include the app logo.
 - Validate branch pushes with tracked-file and secret scans. Build and smoke-test Windows and Linux x64 archives on native GitHub Actions runners.
 - Publish tested ZIP and tar.gz archives, installers, and SHA-256 checksums from version tags that match the package and lockfile.
 - Install CloudGate on Windows with PowerShell directly from a public GitHub release. The installer verifies the archive and provisions fresh SQLite storage and instance secrets before publishing the installation directory.

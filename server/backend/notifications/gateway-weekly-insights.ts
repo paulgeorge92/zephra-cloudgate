@@ -10,18 +10,33 @@ export function gatewayWeekEnd(scheduledAt: Date) {
   return Math.floor((scheduledAt.getTime() + istOffsetMs) / dayMs) * dayMs - istOffsetMs;
 }
 
-export function formatGatewayWeek(data: GatewayLogAnalytics) {
+export function summarizeGatewayWeek(data: GatewayLogAnalytics) {
+  return {
+    from: data.from,
+    to: data.to,
+    categories: data.series.map(series => ({
+      name: labels[series.category],
+      total: series.total,
+      blocked: series.buckets.reduce((sum, bucket) => sum + (bucket.actions.Block ?? 0), 0),
+      complete: series.buckets.filter(bucket => bucket.coverage === 'complete').length,
+      days: series.buckets.length,
+      destinations: data.rankings.find(ranking => ranking.category === series.category && ranking.kind === 'target')?.entries
+        .slice(0, 3).map(({ value, count }) => ({ value, count })) ?? [],
+    })),
+  };
+}
+
+export type GatewayWeekSummary = ReturnType<typeof summarizeGatewayWeek>;
+
+export function formatGatewayWeek(data: GatewayWeekSummary) {
   const lines = [
     `${formatGatewayLogTime(data.from)} through ${formatGatewayLogTime(data.to)} (end exclusive)`,
     'Totals reflect imported Gateway activity.',
   ];
-  for (const series of data.series) {
-    const blocked = series.buckets.reduce((sum, bucket) => sum + (bucket.actions.Block ?? 0), 0);
-    const complete = series.buckets.filter(bucket => bucket.coverage === 'complete').length;
-    const top = data.rankings.find(ranking => ranking.category === series.category && ranking.kind === 'target')?.entries.slice(0, 3) ?? [];
-    lines.push('', `${labels[series.category]}: ${counts.format(series.total)} total, ${counts.format(blocked)} blocked.`);
-    if (complete < series.buckets.length) lines.push(`Incomplete import coverage (${complete} of ${series.buckets.length} days fully imported).`);
-    if (top.length) lines.push(`Top destinations: ${top.map(entry => `${entry.value} (${counts.format(entry.count)})`).join(', ')}.`);
+  for (const category of data.categories) {
+    lines.push('', `${category.name}: ${counts.format(category.total)} total, ${counts.format(category.blocked)} blocked.`);
+    if (category.complete < category.days) lines.push(`Incomplete import coverage (${category.complete} of ${category.days} days fully imported).`);
+    if (category.destinations.length) lines.push(`Top destinations: ${category.destinations.map(entry => `${entry.value} (${counts.format(entry.count)})`).join(', ')}.`);
   }
   return lines.join('\n');
 }

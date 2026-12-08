@@ -540,3 +540,37 @@ This is an append-only operational record for meaningful repository work. It com
 
 - Reproduced a repeating netstat command reporting unchanged counters while fresh reads gained about 200 MB in six seconds. Replaced it with one hidden PowerShell process that reads 64-bit Windows adapter counters each interval. Start a new baseline if the adapters change or counters drop.
 - Verified four consecutive live dashboard rates of roughly 4 to 6 MB/s on Windows, shared process reuse, and shutdown cleanup. Passed the production build and all 204 tests. Repository-wide lint reports three pre-existing errors.
+
+## 2026-12-08 — Stop recursive Node workers in release validation (OPS-05)
+
+- Investigated the `v1.0.4` Linux release job. Build, installer smoke test, and artifact upload passed. One attempt received a runner shutdown signal during cleanup, and the next reported a checkout cleanup failure. The successful branch CI run for the same commit logged 1,649 orphaned Node processes.
+- Confirmed with a mocked fork that Next passed the regression test's inline Node program to its child worker. Switched the test to a temporary script and closed the worker on both success and failure. All 204 tests and lint on the changed script passed locally. Hosted validation of the fix is pending.
+- Downloaded the existing Windows and Linux CI archives for `v1.0.4` and verified both SHA-256 sidecars, manifest versions, and commit IDs against the tag.
+
+## 2026-12-08 — Document the release checklist
+
+- Added a [release checklist](../memory-bank/release-checklist.md) for working on `main`, validating the release commit, pushing a version tag, and verifying the published assets. Linked it from the build and release runbook.
+
+## 2026-12-08 — Preview branded Access grant emails (APP-13)
+
+- Created three [Access grant design previews](<Email Template/Access Granted Previews.html>) using CloudGate’s orange accent, logo, and sample sign-in details. The gallery supports wide and mobile layouts, public or private access, and hidden logos.
+- Verified the preview layouts and controls in Chromium, including a 320-pixel viewport. HTML delivery and email-client testing await design approval.
+- Revised all three previews to use sample Server Profile branding with independent name and logo fallbacks, display an optional application logo, and show a private web application button with WARP instructions. Verified the new variants, including blocked images and narrow layouts, in Chromium.
+- Redrew Signature as a single-column layout with a separate app and sign-in section and a full-width action. Verified its public and private previews in Chromium, including at 375 and 320 pixels.
+
+## 2026-12-08 — Send Compact Notice Access grant emails (APP-13)
+
+- Implemented the approved HTML and plain-text email. Resolve the Instance Name and Logo from Server Profile, show the application logo when available, and use a saved private web origin after matching it to the live Access destination. Private emails include WARP connection instructions.
+- Verified inline PNG and HTML and plain-text MIME parts with a local SMTP fixture. Chromium verified the 280 px cap at 768 and 1024 px and full available width at 320, 375, and 480 px. The production build, all 207 tests, and lint on the changed TypeScript files passed. Repository-wide lint reports three pre-existing errors. Testing in actual mail clients remains pending.
+
+## 2026-12-08 — Preview Compact Notice operational emails
+
+- Created eight [notification email previews](<Email Template/Notification Email Previews.html>) for SMTP confirmation, Gateway import success and failure, weekly insights, and application-origin and tunnel outages and recoveries. The designs use Server Profile branding with a default option and show the operational data already available to each email path.
+- Verified desktop and 375 px previews, all eight layouts at 320 px, default branding, and the images-blocked state in Chromium. Email delivery changes await design approval.
+- Added the optional app logo beside the application name in the origin outage preview. Verified rendering at 320 px and that the name remains visible with images blocked.
+
+## 2026-12-08 — Send Compact Notice operational emails (APP-13, NTF-02, NTF-04, NTF-06)
+
+- Committed the previously approved Access Granted template as `b17a074`. Implemented the eight approved operational email variants using the same branded layout, inline image handling, and a plain-text alternative. Application-origin outages include the saved application logo where available.
+- Added a nullable queue field for email template data. Delivery retains the pre-existing text for SMTP and Telegram, and older pending rows render using their saved text. Verified fresh, legacy, and Prisma-managed SQLite databases with the CloudGate initializer, including preservation of a pending message and idempotent startup. The standalone Prisma deploy command returned a schema-engine error without diagnostic detail on this Windows machine.
+- Passed the production build, all 211 tests, and lint on changed source and test files. Chromium rendered all eight production templates at desktop and mobile widths. Repository-wide lint reports three pre-existing errors. Rendering in actual Outlook, Gmail, and Proton Mail inboxes remains pending.

@@ -1,13 +1,14 @@
 import { BadGatewayException, Injectable } from '@nestjs/common';
-import nodemailer, { type SendMailOptions } from 'nodemailer';
+import nodemailer from 'nodemailer';
 import { SetupService } from '../setup/setup.service';
 import { decrypt } from '../utils/crypto.util';
 import type { ServerProfile, SmtpConfigData } from '../shared/types';
 import { accessGrantContent, type AccessGrantMessage } from './access-grant-email';
+import type { MailContent } from './compact-notice';
 import { mailAddress } from './mail-address';
+import { notificationEmailContent, smtpTestContent } from './notification-email';
 
 type SmtpSettings = NonNullable<Awaited<ReturnType<SetupService['getSmtpDeliverySettings']>>>;
-type MailContent = Pick<SendMailOptions, 'text' | 'html' | 'attachments'>;
 
 function displayName(profile: ServerProfile | null) {
   return profile?.name.replace(/[\x00-\x1f\x7f]+/g, ' ').trim() || 'CloudGate';
@@ -30,7 +31,8 @@ export class SmtpService {
   async test(recipient: string, draft: SmtpConfigData) {
     const settings = await this.setup.getSmtpTestSettings(draft);
     try {
-      await this.send(settings, recipient, 'CloudGate SMTP test', { text: 'CloudGate can send email using the SMTP settings you tested.' });
+      const brand = await this.brand();
+      await this.send(settings, recipient, 'CloudGate SMTP test', await smtpTestContent(recipient, brand), brand.name);
     } catch (error) {
       throw new BadGatewayException(error instanceof SmtpDeliveryError ? error.message : 'CloudGate could not send the SMTP test email.');
     }
@@ -39,19 +41,24 @@ export class SmtpService {
   async sendGrant(recipient: string, message: AccessGrantMessage) {
     const settings = await this.setup.getSmtpDeliverySettings();
     if (!settings) throw new SmtpDeliveryError('Save complete SMTP settings before retrying this email.');
-    const profile = await this.setup.getServerProfile();
-    const senderName = displayName(profile);
-    const content = await accessGrantContent(recipient, message, senderName, profile?.logoUrl);
-    await this.send(settings, recipient, 'CloudGate application access', content, senderName);
+    const brand = await this.brand();
+    const content = await accessGrantContent(recipient, message, brand.name, brand.logoUrl);
+    await this.send(settings, recipient, 'CloudGate application access', content, brand.name);
   }
 
-  async sendNotification(recipient: string, subject: string, text: string) {
+  async sendNotification(recipient: string, subject: string, text: string, details?: string | null) {
     const settings = await this.setup.getSmtpDeliverySettings();
     if (!settings) throw new SmtpDeliveryError('Save complete SMTP settings to send job notifications.');
-    await this.send(settings, recipient, subject, { text });
+    const brand = await this.brand();
+    await this.send(settings, recipient, subject, await notificationEmailContent(subject, text, brand, details), brand.name);
   }
 
-  private async send(settings: SmtpSettings, recipient: string, subject: string, content: MailContent, senderName?: string) {
+  private async brand() {
+    const profile = await this.setup.getServerProfile();
+    return { name: displayName(profile), logoUrl: profile?.logoUrl };
+  }
+
+  private async send(settings: SmtpSettings, recipient: string, subject: string, content: MailContent, senderName: string) {
     const to = mailAddress(recipient);
     if (!to) throw new SmtpDeliveryError('The recipient email address is invalid.');
     let pass: string;
@@ -60,7 +67,6 @@ export class SmtpService {
     } catch {
       throw new SmtpDeliveryError('CloudGate could not read the saved SMTP password. Save it again in Settings.');
     }
-    senderName ??= displayName(await this.setup.getServerProfile());
     const transport = nodemailer.createTransport({
       host: settings.host, port: settings.port, secure: settings.encryption === 'SSL', requireTLS: settings.encryption === 'TLS',
       ignoreTLS: settings.encryption === 'NONE', auth: { user: settings.username, pass },
