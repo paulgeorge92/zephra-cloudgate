@@ -730,6 +730,25 @@ export interface ServerProfile {
   description?: string;
 }
 
+export type AppUpdatePhase = 'preparing' | 'stopping' | 'migrating' | 'switching' | 'verifying' | 'rolling_back' | 'completed' | 'failed' | 'recovery_required';
+
+export interface AppUpdateJob {
+  id: string;
+  from: string;
+  to: string;
+  phase: AppUpdatePhase;
+  message: string;
+}
+
+export interface AppUpdateStatus {
+  currentVersion: string;
+  latestRelease: { version: string; url: string; publishedAt: string | null } | null;
+  check: 'current' | 'available' | 'unavailable';
+  eligible: boolean;
+  reason: string | null;
+  job: AppUpdateJob | null;
+}
+
 export interface ServerLogoUploadResult extends ServerProfile {
   url: string;
 }

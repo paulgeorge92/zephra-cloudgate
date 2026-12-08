@@ -76,11 +76,43 @@ The optional repository parameter is `-Repository owner/repo` on Windows and the
 
 ## Data, upgrades, and rollback
 
-Development, portable, and Docker startup use `scripts/init-sqlite.js`. It provisions a fresh schema and applies known legacy upgrades in place. On a Prisma-managed database it validates migration history and runs pending migrations together with history updates in a SQLite transaction. A failed or unfinished migration stops startup for diagnosis.
+Development, portable, and Docker startup use `scripts/init-sqlite.js`. It provisions a fresh schema, repairs known legacy schemas, and records the historical baseline for databases without Prisma migration history. It validates the recorded history and runs pending migrations together with their history updates in a SQLite transaction. Failed or unfinished migrations stop startup for diagnosis.
 
 Stop the deployed process and take a SQLite-consistent backup before upgrading. Preserve its deployed `.env`, database, and upload storage. For standalone maintenance, set `DATABASE_URL` to the intended database and use `npm run db:init`. Validate schema and migration changes against a disposable database. Keep the previous archive and the matching data backup so rollback can restore both when a migration changes compatibility.
 
-After starting the replacement, verify the home page, login, `/api/v1/auth/me`, one Cloudflare read, uploads, and expected notification and log behavior. Check the startup and scheduled job logs. The Settings native update workflow is tracked under OPS-08.
+After starting a manual replacement, verify the home page, login, `/api/v1/auth/me`, one Cloudflare read, uploads, and expected notification and log behavior. Check the startup and scheduled job logs.
+
+### Update from Settings with PM2
+
+Install a release that includes OPS-08 through the regular deployment process first. Under **Settings → Software version**, check the running version and latest public stable release. Select **Install update** and confirm **Install and restart**. Development, Docker, and unmanaged installations can check versions from the same screen and update through their existing deployment process.
+
+In-app updates require a native Windows or Linux x64 release, Node.js with npm, `tar`, and a single PM2 fork identified by its CloudGate installation directory and Node entry point. The PM2 service account needs write access to the installation, its parent directory, and the database directory. It also needs outbound HTTPS to public GitHub release assets, the npm registry, and Prisma's binary download host. Allow disk space for the staged release, retained runtime files, and SQLite copy. Release downloads use anonymous HTTPS without GitHub CLI or a GitHub token.
+
+Add this entry to the `apps` array in your existing `ecosystem.config.js` and set `cwd` to the CloudGate installation. `shutdown_with_message` lets PM2 request a graceful shutdown on Windows.
+
+```js
+{
+  name: 'cloudgate',
+  cwd: 'C:/Apps/CloudGate',
+  script: './scripts/release-runtime.js',
+  args: ['start'],
+  exec_mode: 'fork',
+  instances: 1,
+  watch: false,
+  shutdown_with_message: true,
+  kill_timeout: 10000,
+}
+```
+
+The worker checks the archive against `SHA256SUMS`, validates its layout and manifest, and installs dependencies while CloudGate is online. It then stops only the identified PM2 process, backs up SQLite, applies migrations to the copy, and checks the copy before switching. The installer keeps `.env`, uploads, and unrelated files in place. On restart it verifies the running version and its access to the local setup and admin records. A failed migration or startup check triggers recovery of the previous release and database.
+
+The updater retains files and a recovery journal in `.cloudgate-update-*` beside the installation. Database originals are retained in `.cloudgate-db-<job-id>` beside the SQLite file. The separate PM2 worker log is available via `pm2 logs 'cloudgate-update-<job-id>' --lines 100`. If the worker stopped unexpectedly and recovery is incomplete, consult that log and run the recorded worker under the same service account, using the matching job directory and job ID.
+
+```powershell
+node 'C:\Apps\.cloudgate-update-<installation-id>\<job-id>\worker.cjs' 'C:\Apps\CloudGate' '<job-id>' recover
+```
+
+Use the prior release and its database backup together for manual recovery. Keep the retained files until you have checked the deployed version and verified your backup. A recovery run requires the update worker to have stopped.
 
 ## Docker
 

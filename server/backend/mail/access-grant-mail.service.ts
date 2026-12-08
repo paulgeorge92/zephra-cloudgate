@@ -10,6 +10,7 @@ import { ApplicationExposureTypeEnum, type AccessGrantEmailHistory, type AccessG
 import type { AccessGrantMessage } from './access-grant-email';
 import { AccessGrantsService } from './access-grants.service';
 import { SmtpDeliveryError, SmtpService } from './smtp.service';
+import { pm2Maintenance } from '../updates/update-worker';
 
 const intervalMs = 10000;
 const interruptedAfterMs = 5 * 60 * 1000;
@@ -60,7 +61,7 @@ export class AccessGrantMailService implements OnModuleInit, OnModuleDestroy {
   }
 
   async drain() {
-    if (this.processing) return;
+    if (this.processing || pm2Maintenance()) return;
     this.processing = true;
     try {
       await this.db.accessGrantEmail.updateMany({

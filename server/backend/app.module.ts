@@ -20,6 +20,7 @@ import { LogsModule } from './logs/logs.module';
 import { CronModule } from './cron/cron.module';
 import { R2Module } from './r2/r2.module';
 import { NotificationsModule } from './notifications/notifications.module';
+import { UpdatesModule } from './updates/updates.module';
 
 @Module({
   imports: [
@@ -46,6 +47,7 @@ import { NotificationsModule } from './notifications/notifications.module';
     R2Module,
     // Notifications module
     NotificationsModule,
+    UpdatesModule,
   ],
   controllers: [AppController],
   providers: [AppService],

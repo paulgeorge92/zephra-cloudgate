@@ -9,6 +9,7 @@ import { ExpressAdapter } from '@nestjs/platform-express';
 import { AppModule } from './backend/app.module';
 import { HttpExceptionFilter } from './backend/shared/filters/http-exception.filter';
 import { createServerLogoStorage } from './backend/setup/server-logo';
+import { pm2Maintenance } from './backend/updates/update-worker';
 
 dotenv.config({ path: path.resolve(process.cwd(), '.env') });
 dotenv.config({ path: path.resolve(process.cwd(), '..', '.env') });
@@ -31,17 +32,39 @@ async function bootstrap() {
   });
   nestApp.useGlobalFilters(new HttpExceptionFilter());
   nestApp.setGlobalPrefix('v1');
-  nestApp.enableShutdownHooks(['SIGINT', 'SIGTERM']);
   await nestApp.init();
 
+  server.use((req, res, proceed) => {
+    if (req.method === 'GET' && ['/api/v1/updates/health', '/api/v1/updates/status'].includes(req.path)) return proceed();
+    if (!pm2Maintenance()) return proceed();
+    res.set('Retry-After', '3').status(503).json({ success: false, message: 'CloudGate is applying an update. Try again shortly.' });
+  });
   server.use('/uploads', createServerLogoStorage().router());
   server.use('/api', apiServer);
   server.all(/.*/, (req, res) => nextHandler(req, res));
 
-  http.createServer(server).listen(port, hostname, () => {
+  const httpServer = http.createServer(server).listen(port, hostname, () => {
     console.log(`Zephra CloudGate running at http://${hostname}:${port}`);
     console.log('API available under /api/v1');
   });
+  let shuttingDown = false;
+  const shutdown = () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    httpServer.close(async () => {
+      try {
+        await nestApp.close();
+        await nextApp.close();
+        process.exit(0);
+      } catch (error) {
+        console.error('CloudGate shutdown failed', error);
+        process.exit(1);
+      }
+    });
+  };
+  process.once('SIGINT', shutdown);
+  process.once('SIGTERM', shutdown);
+  if (process.env.pm_id) process.on('message', message => { if (message === 'shutdown') shutdown(); });
 }
 
 bootstrap().catch((error) => {

@@ -14,6 +14,7 @@ import { formatGatewayLogTime } from '../shared/gateway-log-time';
 import { gatewayLogTimeZone, type GatewayLogCategory, type GatewayLogRun, type GatewayLogSchedule } from '../shared/types';
 import { nextLogImportAt } from './log-import-schedule';
 import { pruneGatewayLogs } from '../logs/gateway-log-retention';
+import { pm2Maintenance } from '../updates/update-worker';
 
 const categoryLabels = { dns: 'DNS', network: 'Network', http: 'HTTP' };
 const maxTimerDelay = 2_147_483_647;
@@ -162,7 +163,7 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
         return;
       }
       try {
-        await job.run(new Date(next));
+        if (!pm2Maintenance()) await job.run(new Date(next));
       } catch (error) {
         this.logger.error(`${label} failed.`, error as Error);
       } finally {

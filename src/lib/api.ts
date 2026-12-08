@@ -2,6 +2,7 @@ import axios, { isAxiosError } from 'axios';
 import { R2_BINARY_CONTENT_TYPE, R2_OBJECT_CONTENT_TYPE_HEADER } from '@shared/r2-objects';
 import type { GatewayLogColumn } from '@shared/gateway-log-columns';
 import type { AccessGrantEmailHistory } from '@shared/types';
+import type { AppUpdateJob, AppUpdateStatus } from '@shared/types';
 import type { ServiceAlertSettings, TelegramSettings, TelegramSettingsDraft } from '@shared/types';
 import type { CloudflareAccountContext } from '@shared/types';
 import type { R2BucketDeletePreview, R2DownloadGrant, R2MultipartStart, R2TransferOptions } from '@shared/types';
@@ -98,6 +99,11 @@ export const getCloudflareAccount = (signal?: AbortSignal) =>
   api.get<RequestResponse<CloudflareAccountContext>>('/api/v1/cloudflare/account', { signal });
 export const getSmtpConfig = () => api.get<RequestResponse<SmtpConfigData>>('/api/v1/setup/smtp');
 export const getServerProfile = () => api.get<RequestResponse<ServerProfile>>('/api/v1/setup/server');
+
+export const getAppUpdateStatus = (signal?: AbortSignal, refresh = false) =>
+  api.get<RequestResponse<AppUpdateStatus>>('/api/v1/updates/status', { signal, timeout: 12_000, params: refresh ? { refresh: '1' } : undefined });
+export const installAppUpdate = (version: string) =>
+  api.post<RequestResponse<AppUpdateJob>>('/api/v1/updates/install', { version });
 export const completeSetup = () => api.post<RequestResponse<SetupVerificationResult>>('/api/v1/setup/complete');
 //#endregion
 

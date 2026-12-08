@@ -6,6 +6,7 @@ This is the durable feature/change ledger requested for the memory bank. Dates r
 
 - Gate branch and tag builds on a tracked-file check, a secret scan, and native Windows and Linux x64 tests and installer smoke tests (`OPS-05`).
 - Publish tagged Windows ZIP and Linux tar.gz releases with SHA-256 checksums and fresh-install scripts (`OPS-06`, `OPS-07`).
+- Discover public stable releases in Settings and upgrade a supported native PM2 installation with SQLite backup and rollback (`OPS-08`).
 - Prevent the development worker test from recursively launching Node workers during release validation (`OPS-05`).
 - Use the Compact Notice HTML design for new Access grants. Use Server Profile branding, include an optional application logo, and link to a matching private web origin with WARP instructions (`APP-13`).
 - Use Compact Notice for SMTP tests, Gateway import results and weekly insights, and application and tunnel outage and recovery emails. Preserve plain-text content and show the app logo in application outage emails when available (`APP-13`, `NTF-02`, `NTF-04`, `NTF-06`).

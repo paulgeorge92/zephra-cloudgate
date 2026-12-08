@@ -208,7 +208,10 @@ Retain completed items and record validation or link to the relevant change befo
   - [x] Install the published Windows `v1.0.0` asset with anonymous HTTPS. Verify direct PowerShell invocation, checksum rejection, existing-directory protection, SQLite initialization, and packaged startup.
   - [x] Verify the Windows installer and packaged server on Node 22.23.5 and Node 24.22.1. Recover from transient Windows file locks during the final move. Verify checksum rejection and existing-directory protection for the Bash installer with local fixtures.
   - [ ] Verify the native Linux installer and authenticated release downloads on GitHub.
-- [ ] **OPS-08** Add Settings release discovery and a confirmed native update flow with artifact integrity checks and recovery on failure.
+- [x] **OPS-08** Add Settings release discovery and a confirmed native update flow with artifact integrity checks and recovery on failure. [Runbook](release.md#update-from-settings-with-pm2), [release checks](../server/backend/updates/update-worker.spec.ts).
+  - [x] Show the running version and latest public stable release, and offer a confirmed install for supported native x64 PM2 installations. Verify the package, migrate a consistent SQLite copy, and restart or recover the selected CloudGate process.
+  - [x] Verify mobile confirmation and reconnect behavior in Chromium, a packaged Windows PM2 upgrade with staged npm dependencies and Prisma, rollback with existing SQLite records, and checksum rejection before stopping CloudGate.
+  - [ ] Verify an update on native Linux PM2 and observe the first upgrade between two published releases.
 - [ ] **OPS-09** Verify deployment and updates on amd64 Docker Compose. Operator-run image updates are the current proposal.
 - [ ] **OPS-10** Review Git history for database files, secrets, and generated output before any public repository switch. Exclude local databases, config, and uploads from release artifacts.
 - [ ] **OPS-11** **Needs decision.** Approve backup cadence, retention, restore expectations, and allowable data loss. Daily local backup plus a pre-upgrade backup is the current proposal.

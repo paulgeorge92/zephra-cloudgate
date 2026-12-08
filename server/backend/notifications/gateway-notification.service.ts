@@ -13,6 +13,7 @@ import { formatGatewayLogTime } from '../shared/gateway-log-time';
 import type { GatewayNotificationDeliveryStatus } from '../shared/types';
 import { formatGatewayWeek, gatewayWeekEnd, summarizeGatewayWeek } from './gateway-weekly-insights';
 import { TelegramDeliveryError, TelegramService } from './telegram.service';
+import { pm2Maintenance } from '../updates/update-worker';
 
 const pollMs = 10_000;
 const interruptedMs = 5 * 60_000;
@@ -96,7 +97,7 @@ export class GatewayNotificationService implements OnModuleInit, OnModuleDestroy
   }
 
   async drain() {
-    if (this.processing) return;
+    if (this.processing || pm2Maintenance()) return;
     this.processing = true;
     try {
       await this.db.gatewayNotificationDelivery.updateMany({

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Activity, Save, Cloud, Server, Mail, ShieldCheck, Hash, Download, Clock3, Send } from 'lucide-react';
+import { Activity, Save, Cloud, Server, Mail, ShieldCheck, Hash, Download, Clock3, Send, Package } from 'lucide-react';
 import { requireActionSuccess, toast } from '@/lib/toast';
 import AppLayout from '@/components/layout/AppLayout';
 import ServerLogoFields from '@/components/branding/ServerLogoFields';
@@ -10,6 +10,7 @@ import AccessGrantEmails from '@/components/settings/AccessGrantEmails';
 import TelegramSettings from '@/components/settings/TelegramSettings';
 import ServiceAlertsSettings from '@/components/settings/ServiceAlertsSettings';
 import GatewayLogSettings from '@/components/settings/GatewayLogSettings';
+import AppUpdates from '@/components/settings/AppUpdates';
 import { getCloudflareConfig, getSmtpConfig, getServerProfile, saveCloudflareConfig, saveSmtpConfig, saveServerProfile, getMe, updateAdminProfile, importCloudflareData, sendSmtpTest } from '@/lib/api';
 import { Select, SelectTrigger, SelectContent, SelectItem, SelectPortal } from '@/components/ui/select';
 import { CloudflareConfigData, SmtpConfigData, ServerProfile } from '@shared/types';
@@ -205,6 +206,7 @@ export default function SettingsPage() {
           <div className="lg:col-span-1 space-y-2">
             {[
               { id: 'server', label: 'Server Profile', icon: Server },
+              { id: 'software', label: 'Software version', icon: Package },
               { id: 'account', label: 'Admin Account', icon: ShieldCheck },
               { id: 'cloudflare', label: 'Cloudflare', icon: Cloud },
               { id: 'gateway-logs', label: 'Gateway Logs', icon: Clock3 },
@@ -424,6 +426,7 @@ export default function SettingsPage() {
             </section>
             <TelegramSettings />
             <ServiceAlertsSettings />
+            <AppUpdates />
           </div>
         </div>
       </div>

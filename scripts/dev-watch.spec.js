@@ -204,6 +204,7 @@ test('SQLite startup provisions traffic tables on fresh and legacy databases wit
   inspect(fresh, db => {
     for (const table of tables) assert.equal(db.prepare('SELECT name FROM sqlite_master WHERE type = ? AND name = ?').get('table', table)?.name, table);
     db.exec(`
+      DROP TABLE "_prisma_migrations";
       INSERT INTO "Configuration" (id, name, value) VALUES ('legacy-setting', 'instance-name', 'Existing CloudGate');
       INSERT INTO "LogImportHistory" (id, job_name, started_at, status) VALUES ('existing-run', 'cloudflare24HrLogs', CURRENT_TIMESTAMP, 'FAILED');
       INSERT INTO "LogImportHistory" (id, job_name, started_at, status) VALUES ('unknown-run', 'cloudflare24HrLogs', CURRENT_TIMESTAMP, 'SUCCESS');
@@ -248,6 +249,27 @@ test('SQLite startup provisions traffic tables on fresh and legacy databases wit
     assert.deepEqual(db.prepare('SELECT datetime, eventTimeMs, sourceAccountId FROM "CloudflareDNSLog"').get(), {
       datetime: '2026-12-06T09:00:00.123Z', eventTimeMs: Date.parse('2026-12-06T09:00:00.123Z'), sourceAccountId: null,
     });
+  });
+});
+
+test('adopted portable databases apply future additive migrations once and preserve existing rows', t => {
+  const { inspect, run, cwd } = prismaDatabaseFixture(t);
+  assert.equal(run().status, 0);
+  inspect(db => db.exec('DROP TABLE "_prisma_migrations"'));
+  const name = '20261209000000_test_future_upgrade';
+  const migration = path.join(cwd, 'prisma', 'migrations', name);
+  mkdirSync(migration);
+  writeFileSync(path.join(migration, 'migration.sql'), 'ALTER TABLE "Application" ADD COLUMN "releaseExample" TEXT;\nCREATE TABLE "ReleaseExample" ("id" INTEGER PRIMARY KEY);\n');
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const result = run();
+    assert.equal(result.status, 0, result.stderr);
+  }
+  inspect(db => {
+    assert.deepEqual(db.prepare('SELECT name, "releaseExample" FROM "Application" WHERE id = ?').get('app-1'),
+      { name: 'Existing app', releaseExample: null });
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM "ReleaseExample"').get().count, 0);
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM "_prisma_migrations" WHERE migration_name = ?').get(name).count, 1);
+    assert.equal(db.prepare('SELECT value FROM "Configuration" WHERE id = ?').get('config-1').value, 'test-value');
   });
 });
 

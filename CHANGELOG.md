@@ -13,11 +13,13 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Changed
 
+- Record migration history for legacy SQLite installations so later committed migrations apply automatically and exactly once.
 - Refresh CPU, RAM, and network together every second while the dashboard tab is visible. Reuse each server sample across tabs.
 - Stream Windows network counters from one hidden PowerShell process and stop it after five sampling intervals without a dashboard request.
 
 ### Added
 
+- Show CloudGate's running version and latest public stable release in Settings. Admins can confirm in-app updates for supported native x64 PM2 installs, with a verified archive, SQLite backup, and rollback on failed startup.
 - Send branded HTML Access grant emails with a plain-text alternative, optional application logos, and a mobile-width Open application button. Private web links use a verified origin and include WARP instructions.
 - Send Compact Notice HTML for SMTP tests, Gateway import results, weekly insights, and service alerts. Application origin outage emails can include the app logo.
 - Validate branch pushes with tracked-file and secret scans. Build and smoke-test Windows and Linux x64 archives on native GitHub Actions runners.

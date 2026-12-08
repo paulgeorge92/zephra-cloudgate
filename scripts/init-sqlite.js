@@ -12,6 +12,7 @@ fs.mkdirSync(path.dirname(resolvedPath), { recursive: true });
 
 const db = new Database(resolvedPath);
 const migrationsDir = path.join(__dirname, '..', 'prisma', 'migrations');
+const lastLegacyMigration = '20261208000000_add_notification_email_details';
 
 function tableExists(name) {
   return !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name);
@@ -46,9 +47,20 @@ function checksum(sql) {
   return createHash('sha256').update(sql).digest('hex');
 }
 
-function migratePrismaDatabase() {
-  const names = fs.readdirSync(migrationsDir, { withFileTypes: true })
+function migrationNames() {
+  return fs.readdirSync(migrationsDir, { withFileTypes: true })
     .filter(entry => entry.isDirectory()).map(entry => entry.name).sort();
+}
+
+function migrationRecorder() {
+  return db.prepare(`
+    INSERT INTO "_prisma_migrations" (id, checksum, migration_name, started_at, finished_at, applied_steps_count)
+    VALUES (?, ?, ?, ?, ?, 1)
+  `);
+}
+
+function migratePrismaDatabase() {
+  const names = migrationNames();
   const history = db.prepare(`
     SELECT migration_name, checksum, finished_at FROM "_prisma_migrations"
     WHERE rolled_back_at IS NULL
@@ -77,10 +89,7 @@ function migratePrismaDatabase() {
     }
     return { name, source, hash };
   });
-  const record = db.prepare(`
-    INSERT INTO "_prisma_migrations" (id, checksum, migration_name, started_at, finished_at, applied_steps_count)
-    VALUES (?, ?, ?, ?, ?, 1)
-  `);
+  const record = migrationRecorder();
   for (const { name, source, hash } of migrations) {
     if (applied.has(name)) continue;
     const startedAt = new Date().toISOString();
@@ -147,15 +156,35 @@ function initializeLegacyDatabase() {
   const serviceMonitorMigration = '20261207000000_track_service_monitor_state';
   applyMigration(serviceMonitorMigration, readMigration(serviceMonitorMigration));
   if (!db.pragma('table_info(GatewayNotificationDelivery)').some(column => column.name === 'emailDetails')) {
-    const emailDetailsMigration = '20261208000000_add_notification_email_details';
-    applyMigration(emailDetailsMigration, readMigration(emailDetailsMigration));
+    applyMigration(lastLegacyMigration, readMigration(lastLegacyMigration));
+  }
+}
+
+function adoptLegacyHistory() {
+  // Historical migrations ran through the legacy initializer above. Record that
+  // baseline once so new migrations also reach existing portable installations.
+  const names = migrationNames();
+  const last = names.indexOf(lastLegacyMigration);
+  if (last === -1) throw new Error('The legacy CloudGate migration baseline is missing.');
+  db.exec(`CREATE TABLE "_prisma_migrations" (
+    "id" TEXT PRIMARY KEY NOT NULL, "checksum" TEXT NOT NULL, "finished_at" DATETIME,
+    "migration_name" TEXT NOT NULL, "logs" TEXT, "rolled_back_at" DATETIME,
+    "started_at" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "applied_steps_count" INTEGER NOT NULL DEFAULT 0
+  )`);
+  const record = migrationRecorder();
+  const adoptedAt = new Date().toISOString();
+  for (const name of names.slice(0, last + 1)) {
+    record.run(randomUUID(), checksum(readMigration(name)), name, adoptedAt, adoptedAt);
   }
 }
 
 try {
   db.transaction(() => {
-    if (tableExists('_prisma_migrations')) migratePrismaDatabase();
-    else initializeLegacyDatabase();
+    if (!tableExists('_prisma_migrations')) {
+      initializeLegacyDatabase();
+      adoptLegacyHistory();
+    }
+    migratePrismaDatabase();
   }).immediate();
 } finally {
   db.close();
