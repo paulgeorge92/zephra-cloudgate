@@ -642,3 +642,9 @@ This is an append-only operational record for meaningful repository work. It com
 - Added JSON stderr diagnostics and `X-Request-ID` correlation to the shared Next and Nest server. Log records carry the failing function, API route or job, the original stack and cause, and allowlisted upstream metadata. Expected HTTP rejections use warning severity. Fatal exceptions still exit with a failing process status.
 - Preserved original causes and recorded handled failures across Cloudflare and R2, SMTP and Telegram, Gateway imports, other scheduled jobs, streams, and update recovery. Removed the Cloudflare import endpoint’s process-wide console override so unrelated server diagnostics stay off the browser response.
 - Verified 232 tests, the production build, and the disposable Windows release installation and smoke test. The packaged runtime logged an HTTP error with the matching response ID and logged an updater failure with its stack. Lint reported 13 existing warnings. [PM2 diagnostics guide](../memory-bank/release.md#production-server-errors)
+
+## 2026-12-09 — Keep Windows dashboard telemetry responsive (DASH-03)
+
+- Moved Windows adapter discovery to a bounded asynchronous route lookup with a 30-second metadata cache. System telemetry returns while the route lookup and counter sampler initialize.
+- Extended the sampler startup, stall, and idle timeouts. The last measured rate keeps its timestamp for up to 12 seconds at the default interval. A reset or adapter change invalidates that rate and sets a fresh baseline.
+- Verified all 235 tests and the production build. In an isolated local Windows HTTP smoke test with the compiled controller, the cold response took 126 ms while rates warmed up. The response after a 7.2-second gap took 9.5 ms with fresh rates and the same sampler process. Production hardware and load have yet to be verified.

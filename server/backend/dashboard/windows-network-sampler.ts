@@ -3,8 +3,10 @@ import { createInterface, type Interface } from 'node:readline';
 import { SYSTEM_STATS_INTERVAL_MS } from '../shared/types';
 import { logServerError } from '../shared/server-logging';
 
-const IDLE_TIMEOUT_MS = 5 * SYSTEM_STATS_INTERVAL_MS;
-const SAMPLE_TIMEOUT_MS = 2 * SYSTEM_STATS_INTERVAL_MS;
+const IDLE_TIMEOUT_MS = Math.max(30_000, 5 * SYSTEM_STATS_INTERVAL_MS);
+const STARTUP_TIMEOUT_MS = Math.max(12_000, 2 * SYSTEM_STATS_INTERVAL_MS);
+const SAMPLE_TIMEOUT_MS = Math.max(8_000, 2 * SYSTEM_STATS_INTERVAL_MS);
+const MAX_SAMPLE_AGE_MS = Math.max(12_000, 3 * SYSTEM_STATS_INTERVAL_MS);
 
 const WINDOWS_NETWORK_COUNTERS = String.raw`
 $ErrorActionPreference = 'Stop'
@@ -55,20 +57,20 @@ export function sampleNetworkCounters(
 interface CounterStream {
   child: ChildProcess;
   lines: Interface;
-  latest: NetworkCounterWindow | null;
-  firstSample: Promise<NetworkCounterWindow | null>;
-  resolveFirstSample: (sample: NetworkCounterWindow | null) => void;
   closed: Promise<void>;
   sampleTimeout?: NodeJS.Timeout;
+  hasSample: boolean;
   stopping: boolean;
 }
 
 export class WindowsNetworkSampler {
   private stream: CounterStream | null = null;
+  private latest: { window: NetworkCounterWindow; adapterIds: string } | null = null;
+  private lastRate: NetworkCounterWindow | null = null;
   private idleTimeout?: NodeJS.Timeout;
   private disposed = false;
 
-  async read(): Promise<NetworkCounterWindow | null> {
+  read(): NetworkCounterWindow | null {
     if (this.disposed) return null;
 
     clearTimeout(this.idleTimeout);
@@ -77,8 +79,11 @@ export class WindowsNetworkSampler {
     }, IDLE_TIMEOUT_MS);
     this.idleTimeout.unref();
 
-    const stream = this.stream ??= this.start();
-    return stream.stopping ? null : stream.latest ?? stream.firstSample;
+    this.stream ??= this.start();
+    const now = performance.now();
+    if (this.lastRate && now - this.lastRate.current.elapsedAt < MAX_SAMPLE_AGE_MS) return this.lastRate;
+    const latest = this.latest?.window;
+    return latest && now - latest.current.elapsedAt < MAX_SAMPLE_AGE_MS ? latest : null;
   }
 
   async close(): Promise<void> {
@@ -97,21 +102,23 @@ export class WindowsNetworkSampler {
       stdio: ['ignore', 'pipe', 'ignore'],
     });
     const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
-    let resolveFirstSample!: CounterStream['resolveFirstSample'];
-    const firstSample = new Promise<NetworkCounterWindow | null>(resolve => {
-      resolveFirstSample = resolve;
-    });
     const closed = new Promise<void>(resolve => child.once('close', () => resolve()));
-    const stream: CounterStream = { child, lines, latest: null, firstSample, resolveFirstSample, closed, stopping: false };
+    const stream: CounterStream = { child, lines, closed, hasSample: false, stopping: false };
 
     const watchForSample = () => {
       clearTimeout(stream.sampleTimeout);
-      stream.sampleTimeout = setTimeout(() => this.stop(stream), SAMPLE_TIMEOUT_MS);
+      const timeout = stream.hasSample ? SAMPLE_TIMEOUT_MS : STARTUP_TIMEOUT_MS;
+      stream.sampleTimeout = setTimeout(() => {
+        const stage = stream.hasSample ? 'read network counters' : 'start PowerShell sampler';
+        logServerError('WindowsNetworkSampler.start', new Error(`No valid Windows network counters received within ${timeout} ms.`), {
+          severity: 'warn', stage,
+        });
+        this.stop(stream);
+      }, timeout);
       stream.sampleTimeout.unref();
     };
     watchForSample();
 
-    let lastAdapterIds: string | undefined;
     lines.on('line', (line: string) => {
       const bytes = /^(\d+) (\d+) (\S+)$/.exec(line);
       if (stream.stopping || !bytes) return;
@@ -120,12 +127,16 @@ export class WindowsNetworkSampler {
       const adapterIds = bytes[3];
       if (!Number.isSafeInteger(received) || !Number.isSafeInteger(sent)) return;
 
-      // A changed adapter set or reset counters needs a new baseline.
-      const last = stream.latest?.current;
-      const previous = last && lastAdapterIds === adapterIds && received >= last.received && sent >= last.sent ? last : null;
-      stream.latest = sampleNetworkCounters(received, sent, previous);
-      lastAdapterIds = adapterIds;
-      stream.resolveFirstSample(stream.latest);
+      const last = this.latest?.window.current;
+      const sameCounters = last && this.latest?.adapterIds === adapterIds &&
+        received >= last.received && sent >= last.sent;
+      if (!sameCounters) this.lastRate = null;
+
+      // Keep the last measured rate during restart, but calculate the new rate within one stream.
+      const window = sampleNetworkCounters(received, sent, sameCounters && stream.hasSample ? last : null);
+      this.latest = { window, adapterIds };
+      if (window.previous) this.lastRate = window;
+      stream.hasSample = true;
       watchForSample();
     });
     child.on('error', error => {
@@ -138,7 +149,6 @@ export class WindowsNetworkSampler {
       }, { severity: 'warn', stage: 'read network counters' });
       clearTimeout(stream.sampleTimeout);
       lines.close();
-      stream.resolveFirstSample(null);
       this.stream = null;
     });
     return stream;
@@ -149,7 +159,6 @@ export class WindowsNetworkSampler {
     stream.stopping = true;
     clearTimeout(stream.sampleTimeout);
     stream.lines.close();
-    stream.resolveFirstSample(null);
     stream.child.kill();
   }
 }

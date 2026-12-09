@@ -2,6 +2,7 @@ import { Injectable, type OnModuleDestroy } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
 import { CloudflareService } from '../cloudflare/cloudflare.service';
 import { DashboardSummary, DiskStats, SYSTEM_STATS_INTERVAL_MS, SystemStats } from '../shared/types';
+import { execFile } from 'node:child_process';
 import * as os from 'os';
 import * as fs from 'fs/promises';
 import * as si from 'systeminformation';
@@ -9,6 +10,10 @@ import { getDiskInfo } from 'node-disk-info';
 import { executePowerShellCommand } from '../utils/powershell';
 import { logServerError } from '../shared/server-logging';
 import { sampleNetworkCounters, WindowsNetworkSampler, type NetworkCounterSample, type NetworkCounterWindow } from './windows-network-sampler';
+
+type NetworkInterfaceInfo = { name: string; address: { ipv4: string; ipv6: string | null } };
+const UNKNOWN_INTERFACE: NetworkInterfaceInfo = { name: 'Network', address: { ipv4: '0.0.0.0', ipv6: null } };
+const INTERFACE_CACHE_MS = 30_000;
 
 function formatNetworkSpeed(bps: number | null): string {
   if (bps === null) return '—';
@@ -24,9 +29,9 @@ export class DashboardService implements OnModuleDestroy {
   private lastCpuStats: { total: number; idle: number }[] = [];
   private readonly windowsNetwork = new WindowsNetworkSampler();
   private lastLinuxNetwork: NetworkCounterSample | null = null;
-  private interfaceName: string | null = null;
-  private interfaceAddress: { ipv4: string; ipv6: string | null } | null = null;
-  private lastInterfaceCheck: number = 0;
+  private networkInterface = UNKNOWN_INTERFACE;
+  private lastInterfaceCheck = -Infinity;
+  private windowsInterfaceRefresh: Promise<void> | null = null;
   private deviceCount: number = 0;
   private tunnelCount: number = 0;
   private lastCfCheck: number = 0;
@@ -85,43 +90,67 @@ export class DashboardService implements OnModuleDestroy {
     }
   }
 
-  async getNetworkInterfaceName(): Promise<{ name: string; address: { ipv4: string; ipv6: string | null } }> {
-    const now = Date.now();
-    if (this.interfaceName && now - this.lastInterfaceCheck < 30000) {
-      return {
-        name: this.interfaceName,
-        address: this.interfaceAddress || { ipv4: '0.0.0.0', ipv6: null }
-      };
-    }
+  async getNetworkInterfaceName(): Promise<NetworkInterfaceInfo> {
+    if (performance.now() - this.lastInterfaceCheck < INTERFACE_CACHE_MS) return this.networkInterface;
 
-    let name: string = '';
-    let address: { ipv4: string; ipv6: string | null } | null = null;
+    if (os.platform() === 'win32') {
+      // systeminformation runs synchronous child commands for Windows adapter details.
+      this.windowsInterfaceRefresh ??= this.findWindowsNetworkInterface()
+        .then(info => { this.networkInterface = info; })
+        .catch(error => logServerError('DashboardService.findWindowsNetworkInterface', error, { severity: 'warn' }))
+        .finally(() => {
+          this.lastInterfaceCheck = performance.now();
+          this.windowsInterfaceRefresh = null;
+        });
+      return this.networkInterface;
+    }
 
     try {
       const networkInterfaces = await si.networkInterfaces();
       const liveAdapter = networkInterfaces.find((iface) => iface.default && iface.operstate === 'up');
-      if (liveAdapter) {
-        name = liveAdapter.iface;
-        address = {
-          ipv4: liveAdapter.ip4,
-          ipv6: liveAdapter.ip6
-        };
-      }
+      this.networkInterface = liveAdapter ? {
+        name: liveAdapter.iface,
+        address: { ipv4: liveAdapter.ip4, ipv6: liveAdapter.ip6 },
+      } : UNKNOWN_INTERFACE;
     } catch (error) {
       logServerError('DashboardService.getNetworkInterfaceName', error);
     }
+    this.lastInterfaceCheck = performance.now();
+    return this.networkInterface;
+  }
 
-    if (!name) {
-      name = 'Network';
-    }
-    if (!address) {
-      address = { ipv4: '0.0.0.0', ipv6: null };
+  private async findWindowsNetworkInterface(): Promise<NetworkInterfaceInfo> {
+    const routes = await new Promise<string>((resolve, reject) => {
+      execFile('netstat.exe', ['-r'], { windowsHide: true, timeout: 12_000 }, (error, stdout) => {
+        if (error) reject(error);
+        else resolve(stdout);
+      });
+    });
+    const adapters = Object.entries(os.networkInterfaces())
+      .filter(([, addresses]) => addresses?.some(address => !address.internal));
+    let selected = adapters[0];
+    let selectedIp: string | undefined;
+    let lowestMetric = Infinity;
+    for (const [, ip, metricText] of routes.matchAll(/^[ \t]*0\.0\.0\.0[ \t]+0\.0\.0\.0[ \t]+\S+[ \t]+(\d+\.\d+\.\d+\.\d+)[ \t]+(\d+)[ \t]*\r?$/gm)) {
+      const metric = Number(metricText);
+      if (metric >= lowestMetric) continue;
+      const adapter = adapters.find(([, addresses]) => addresses?.some(address => address.address === ip));
+      if (!adapter) continue;
+      selected = adapter;
+      selectedIp = ip;
+      lowestMetric = metric;
     }
 
-    this.interfaceName = name;
-    this.interfaceAddress = address;
-    this.lastInterfaceCheck = now;
-    return { name, address };
+    if (!selected) return UNKNOWN_INTERFACE;
+    const [name, addresses] = selected;
+    const ipv6 = addresses?.filter(address => address.family === 'IPv6');
+    return {
+      name,
+      address: {
+        ipv4: selectedIp ?? addresses?.find(address => address.family === 'IPv4')?.address ?? '0.0.0.0',
+        ipv6: ipv6?.find(address => !/^fe80::/i.test(address.address))?.address ?? ipv6?.[0]?.address ?? null,
+      },
+    };
   }
 
   async getLinuxBytes(): Promise<{ currentRx: number; currentTx: number }> {
