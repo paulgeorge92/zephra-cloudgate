@@ -19,19 +19,36 @@ test('renders SMTP confirmation and Gateway import outcomes using Compact Notice
 
   for (const failed of [false, true]) {
     const message = await render({
-      kind: 'import', trigger: 'manual', failed, startedAt: at, finishedAt: at,
+      kind: 'import', trigger: 'manual', failed, durationMs: 42_000,
+      eventRange: { from: '2026-12-07T11:21:00.000Z', to: at },
       counts: { dns: 123, network: 45, http: 6, duplicates: 8 },
       problems: failed ? ['DNS window will retry.', 'HTTP window was skipped. Provider returned <incomplete>.'] : [], notes: [],
     });
     assert.match(message.html!, failed ? /Gateway import failed/ : /Gateway import completed/);
     assert.match(message.html!, /Manual import/);
-    assert.match(message.html!, /16:50:00 IST/);
+    assert.match(message.html!, /Logs fetched<br>7 Dec 2026,? 16:51:00 IST to 8 Dec 2026,? 16:50:00 IST/);
+    assert.match(message.html!, /Import duration · 42 seconds/);
+    assert.doesNotMatch(message.html!, /Started |Finished /);
     assert.match(message.html!, /123<\/td>/);
     assert.match(message.html!, /8 duplicates skipped/);
     assert.equal(message.text, text);
     if (failed) assert.match(message.html!, /will retry.[\s\S]+was skipped.[\s\S]+&lt;incomplete&gt;/);
     else assert.doesNotMatch(message.html!, /Issues needing attention/);
   }
+});
+
+test('distinguishes empty imports from missing timestamps and preserves previously queued import details', async () => {
+  const summary = { kind: 'import' as const, trigger: 'scheduled' as const, failed: false,
+    counts: { dns: 0, network: 0, http: 0, duplicates: 0 }, problems: [], notes: [] };
+  const empty = await render({ ...summary, eventRange: null, durationMs: 450 });
+  assert.match(empty.html!, /No log events returned/);
+  assert.match(empty.html!, /Import duration · Less than 1 second/);
+  const unavailable = await render({ ...summary, failed: true, eventRange: 'unavailable', durationMs: 64_000 });
+  assert.match(unavailable.html!, /Event timestamps unavailable/);
+  assert.match(unavailable.html!, /Import duration · 1 min 4 sec/);
+  const pending = await render({ ...summary, startedAt: at, finishedAt: at });
+  assert.match(pending.html!, /Started .*16:50:00 IST<br>Finished .*16:50:00 IST/);
+  assert.equal(pending.text, text);
 });
 
 test('renders the weekly IST range, blocked events, coverage and escaped destinations', async () => {

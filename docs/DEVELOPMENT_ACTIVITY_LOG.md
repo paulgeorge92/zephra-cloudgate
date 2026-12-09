@@ -606,3 +606,9 @@ This is an append-only operational record for meaningful repository work. It com
 - Contained table scrolling, made row actions visible to touch users, and adapted forms, cards, and dialog actions to narrower widths. Login and setup use document scrolling. The dashboard charts resize with their cards.
 - Added a browser regression suite with sample records and a disposable SQLite database. Chrome and Edge verified all 30 management routes at 320, 390, 768, 1024, and 1440 px. The interaction checks covered sign-in, all eight setup steps, touch navigation, keyboard dismissal, Settings tabs, tunnel details, Gateway log detail drawers, and the application wizard in short landscape.
 - The production build and all 220 tests passed. Repository lint passed with 13 existing warnings.
+
+## 2026-12-09 — Report fetched event times in Gateway import emails (NTF-02)
+
+- Committed the responsive layout work as `8303ee9`. Updated HTML and plain-text import emails to show the earliest and latest fetched DNS, Network, and HTTP event timestamps in IST and the elapsed import time.
+- Tracked timestamps while processing fetched pages, including duplicates and pages received before an error. Added distinct messages for empty responses and unavailable timestamps. Preserved rendering for previously queued email payloads.
+- Verified the event range with SQLite and mocked provider responses. Tests cover paginated and out-of-order events, duplicate boundary events, partial imports, empty fetches, and email rendering. The production build and all 222 tests passed. Repository lint passed with 13 existing warnings.

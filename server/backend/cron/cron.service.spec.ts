@@ -964,13 +964,49 @@ test('service monitoring excludes unsupported origins, embedded credentials, and
   assert.equal(monitoredOrigin('http://[::1]:3000/')?.hostname, '[::1]');
 });
 
+test('the Gateway import email uses the actual event range across categories and pages, including duplicates', async t => {
+  const { prisma, cloudflare, delivery, sendEmail } = await notificationFixture(t);
+  t.mock.timers.enable({ apis: ['Date'], now: firstCutoff });
+  const first = { ...await exampleLog(prisma, 'dns', 'first'), datetime: firstEnd - daySeconds + 60 };
+  const dns = { ...await exampleLog(prisma, 'dns', 'dns'), datetime: firstEnd - 120 };
+  const network = { ...await exampleLog(prisma, 'l4', 'network'), datetime: firstEnd - 3_000 };
+  const http = { ...await exampleLog(prisma, 'http', 'http'), datetime: firstEnd - 240 };
+  const last = { ...await exampleLog(prisma, 'http', 'last'), datetime: firstEnd - 60 };
+  await saveDnsPage(prisma, [first as unknown as CloudflareDNSLog], accountId);
+  mockLogPages(t, (category, page) => {
+    if (category === 'dns' && page === 1) return logPage([dns, first]);
+    if (category === 'l4' && page === 1) return logPage([network]);
+    if (category === 'http' && page === 1) return logPage([http]);
+    if (category === 'http' && page === 2) {
+      t.mock.timers.tick(42_000);
+      return logPage([last]);
+    }
+    return logPage();
+  });
+  const cron = new CronService(new ConfigService(), cloudflare, prisma, new NotificationsService(prisma), delivery);
+  assert.equal((await cron.runCloudflare24HrLogs(firstCutoff, false)).status, 'success');
+  await delivery.drain();
+  assert.equal(sendEmail.mock.callCount(), 1);
+  const [, , body, json] = sendEmail.mock.calls[0].arguments;
+  assert.match(body, /Manual import\nLogs fetched\n5 Dec 2026,? 16:37:00 IST to 6 Dec 2026,? 16:35:00 IST/);
+  assert.match(body, /Import duration · 42 seconds/);
+  assert.doesNotMatch(body, /Started |Finished /);
+  const details = JSON.parse(json!);
+  assert.deepEqual(details.eventRange, { from: '2026-12-05T11:07:00.000Z', to: '2026-12-06T11:05:00.000Z' });
+  assert.deepEqual(details.counts, { dns: 1, network: 1, http: 2, duplicates: 1 });
+});
+
 test('Gateway imports queue one outcome per configured channel and history reports transport failure independently', async t => {
   const { prisma, cloudflare, delivery, telegram, initialize, openDatabase, create } = await notificationFixture(t);
   t.mock.timers.enable({ apis: ['Date'], now: firstCutoff });
   await telegram.save({ chatId: '-100123', token: fakeBotToken });
   const cron = new CronService(new ConfigService(), cloudflare, prisma, new NotificationsService(prisma), delivery);
   let failDns = false;
-  mockLogPages(t, category => failDns && category === 'dns' ? { success: false } : logPage());
+  const partial = { ...await exampleLog(prisma, 'dns', 'partial'), datetime: firstEnd + 60 };
+  mockLogPages(t, (category, page) => {
+    if (!failDns || category !== 'dns') return logPage();
+    return page === 1 ? logPage([partial]) : { success: false };
+  });
 
   await cron.runCloudflare24HrLogs(firstCutoff, false);
   t.mock.timers.tick(dayMs);
@@ -998,8 +1034,13 @@ test('Gateway imports queue one outcome per configured channel and history repor
     assert.equal(worker.sendEmail.mock.callCount(), 2);
     assert.equal(worker.sendTelegram.mock.callCount(), 2);
     assert.ok(worker.sendEmail.mock.calls.every(call => call.arguments[0] === 'admin@example.test'));
+    const failedEmail = worker.sendEmail.mock.calls.find(call => call.arguments[1].endsWith('failed'))!;
+    assert.match(failedEmail.arguments[2], /Logs fetched\n6 Dec 2026,? 16:37:00 IST to 6 Dec 2026,? 16:37:00 IST/);
+    assert.match(failedEmail.arguments[2], /retry on the next scheduled run/);
+    const emptyEmail = worker.sendEmail.mock.calls.find(call => call.arguments[1].endsWith('completed'))!;
+    assert.match(emptyEmail.arguments[2], /No log events returned/);
     assert.ok(worker.sendTelegram.mock.calls.some(call => call.arguments[0] === '-100123'
-      && /retry on the next scheduled run/.test(call.arguments[2])));
+      && /Started .*\nFinished .*\n[\s\S]+retry on the next scheduled run/.test(call.arguments[2])));
     assert.equal(await restarted.gatewayNotificationDelivery.count({ where: { body: { not: null } } }), 0);
     const timelines = (await new LogsService(worker.cloudflare, restarted).getImportHistory()).runs;
     assert.deepEqual(timelines.map(run => [run.status, run.deliveries.map(entry => entry.status)]),

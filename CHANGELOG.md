@@ -14,6 +14,7 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Changed
 
+- Show the first and last fetched event times in IST and the elapsed import time in Gateway log fetch emails.
 - Load Gateway log totals and the first page of events before running chart and ranking queries for the selected date range and filters.
 - Organize Settings into General, Cloudflare, Notifications, and Updates tabs. Keep unsaved edits when switching tabs and open Access grant delivery history on demand.
 - Record migration history for legacy SQLite installations so later committed migrations apply automatically and exactly once.

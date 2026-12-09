@@ -5,9 +5,14 @@ import { compactNotice, escapeHtml, noticePanel, withLogo, type MailBrand } from
 
 export type ImportEmailSummary = {
   counts: { dns: number; network: number; http: number; duplicates: number };
+  eventRange: { from: string; to: string } | 'unavailable' | null;
   problems: string[];
   notes: string[];
 };
+
+type ImportEmailContext = { kind: 'import'; trigger: 'manual' | 'scheduled'; failed: boolean };
+export type ImportEmailDetails = ImportEmailContext & ImportEmailSummary & { durationMs: number };
+type LegacyImportEmailDetails = ImportEmailContext & Omit<ImportEmailSummary, 'eventRange'> & { startedAt: string; finishedAt: string };
 
 export type ServiceEmailDetails = {
   kind: 'service';
@@ -19,7 +24,7 @@ export type ServiceEmailDetails = {
 };
 
 export type NotificationEmailDetails = ServiceEmailDetails
-  | ({ kind: 'import'; trigger: 'manual' | 'scheduled'; failed: boolean; startedAt: string; finishedAt: string } & ImportEmailSummary)
+  | ImportEmailDetails | LegacyImportEmailDetails
   | ({ kind: 'weekly' } & GatewayWeekSummary);
 
 type Notice = Parameters<typeof compactNotice>[1];
@@ -42,10 +47,31 @@ export function smtpTestContent(recipient: string, brand: MailBrand) {
   }, text);
 }
 
-function importNotice(details: Extract<NotificationEmailDetails, { kind: 'import' }>): Notice {
+export function importEmailTiming(details: ImportEmailDetails | LegacyImportEmailDetails) {
+  const trigger = details.trigger === 'manual' ? 'Manual import' : 'Scheduled import';
+  if (!('durationMs' in details)) {
+    return [trigger, `Started ${formatGatewayLogTime(details.startedAt, true)}`, `Finished ${formatGatewayLogTime(details.finishedAt, true)}`];
+  }
+  const range = details.eventRange;
+  let rangeText = 'No log events returned';
+  if (range === 'unavailable') rangeText = 'Event timestamps unavailable';
+  else if (range) rangeText = `${formatGatewayLogTime(range.from, true)} to ${formatGatewayLogTime(range.to, true)}`;
+  const seconds = Math.max(0, Math.floor(details.durationMs / 1000));
+  const duration = seconds < 1 ? 'Less than 1 second'
+    : seconds < 60 ? `${seconds} ${seconds === 1 ? 'second' : 'seconds'}`
+    : `${Math.floor(seconds / 60)} min ${seconds % 60} sec`;
+  return [
+    trigger,
+    'Logs fetched',
+    rangeText,
+    `Import duration · ${duration}`,
+  ];
+}
+
+function importNotice(details: ImportEmailDetails | LegacyImportEmailDetails): Notice {
   const { failed, counts } = details;
   const partial = counts.dns + counts.network + counts.http > 0;
-  const timing = `${details.trigger === 'manual' ? 'Manual' : 'Scheduled'} import<br>Started ${formatGatewayLogTime(details.startedAt, true)}<br>Finished ${formatGatewayLogTime(details.finishedAt, true)}`;
+  const timing = importEmailTiming(details).map(escapeHtml).join('<br>');
   const totals = noticePanel(`<p style="${label}margin:0 0 9px;">EVENTS SAVED</p>
     <table width="100%" cellspacing="0" cellpadding="0" border="0" style="width:100%;text-align:left;">
       <thead><tr>${['DNS', 'Network', 'HTTP'].map(name => `<th scope="col" style="padding:0 8px 2px 0;font-size:12px;line-height:17px;text-align:left;color:#535f71;">${name}</th>`).join('')}</tr></thead>

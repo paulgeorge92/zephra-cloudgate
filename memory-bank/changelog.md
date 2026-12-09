@@ -11,6 +11,7 @@ This is the durable feature/change ledger requested for the memory bank. Dates r
 - Adapt management screens, sign-in, and setup to phone, tablet, and desktop widths. Use a shared navigation drawer and tablet rail, scrollable dialog bodies, and locally scrolling tables (`UX-07`).
 - Select a weather city in Settings and use its saved coordinates for dashboard weather (`DASH-04`).
 - Show Gateway log totals and paginated events ahead of charts and rankings (`LOG-13`).
+- Show the fetched event range in IST and the elapsed import time in Gateway log emails (`NTF-02`).
 - Prevent the development worker test from recursively launching Node workers during release validation (`OPS-05`).
 - Use the Compact Notice HTML design for new Access grants. Use Server Profile branding, include an optional application logo, and link to a matching private web origin with WARP instructions (`APP-13`).
 - Use Compact Notice for SMTP tests, Gateway import results and weekly insights, and application and tunnel outage and recovery emails. Preserve plain-text content and show the app logo in application outage emails when available (`APP-13`, `NTF-02`, `NTF-04`, `NTF-06`).

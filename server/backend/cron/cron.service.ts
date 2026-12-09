@@ -28,6 +28,12 @@ interface ScheduledJob {
   timer?: NodeJS.Timeout;
 }
 
+interface EventTimeBounds {
+  from: number;
+  to: number;
+  receivedEvents: boolean;
+}
+
 interface ImportRun {
   accountId: string;
   runId: string;
@@ -35,6 +41,7 @@ interface ImportRun {
   retryPending: boolean;
   problems: string[];
   notes: string[];
+  eventTimes: EventTimeBounds;
   windows: {
     category: GatewayLogCategory;
     from: string;
@@ -179,6 +186,7 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
     const counts = { dns: emptyCounts(), l4: emptyCounts(), http: emptyCounts() };
     const problems: string[] = [];
     const notes: string[] = [];
+    const eventTimes: EventTimeBounds = { from: Infinity, to: -Infinity, receivedEvents: false };
     const windows: ImportRun['windows'] = [];
     let historyId: string | undefined;
     let account: string | null = null;
@@ -200,7 +208,7 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
       try {
         const { accountId, dns, l4, http } = await this.cloudflareService.createGatewayLogReader();
         if (account !== accountId.trim().toLowerCase() || !account) throw new Error('The configured Gateway account changed.');
-        const run = { accountId: account, runId: historyId, cutoff, retryPending, problems, notes, windows };
+        const run = { accountId: account, runId: historyId, cutoff, retryPending, problems, notes, windows, eventTimes };
         await this.importCategory('dns', run, dns, saveDnsPage, counts.dns);
         await this.importCategory('network', run, l4, saveNetworkPage, counts.l4);
         await this.importCategory('http', run, http, saveHttpPage, counts.http);
@@ -223,7 +231,13 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
         };
         const queued = account && this.gatewayNotifications ? await this.gatewayNotifications.completeImport({
           ...data, accountId: account, runId: historyId, startedAt, trigger: retryPending ? 'scheduled' : 'manual',
-          emailSummary: { counts: { dns: inserted.dns, network: inserted.l4, http: inserted.http, duplicates: duplicateCount }, problems, notes },
+          emailSummary: {
+            counts: { dns: inserted.dns, network: inserted.l4, http: inserted.http, duplicates: duplicateCount },
+            eventRange: Number.isFinite(eventTimes.from)
+              ? { from: new Date(eventTimes.from).toISOString(), to: new Date(eventTimes.to).toISOString() }
+              : eventTimes.receivedEvents ? 'unavailable' : null,
+            problems, notes,
+          },
         }).then(() => true).catch(() => {
           this.logger.warn('Could not queue notifications for the Gateway import.');
           return false;
@@ -250,7 +264,7 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
     return { status: problems.length ? 'failed' as const : 'success' as const, message };
   }
 
-  private async importCategory<T>(
+  private async importCategory<T extends { datetime: number }>(
     category: GatewayLogCategory,
     run: ImportRun,
     read: (from: number, to: number) => AsyncIterable<T[]>,
@@ -272,7 +286,7 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
           status = 'SKIPPED';
           run.problems.push(`${describeWindow(window)} was skipped. ${claim.reason}`);
         } else {
-          const problem = await this.importWindow(window, read, store, counts);
+          const problem = await this.importWindow(window, read, store, counts, run.eventTimes);
           if (problem) {
             status = await failGatewayLogWindow(this.prisma, window, problem);
             const outcome = status === 'PENDING_RETRY' ? 'will retry on the next scheduled run.' : 'was skipped after its retry failed.';
@@ -293,16 +307,25 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private async importWindow<T>(
+  private async importWindow<T extends { datetime: number }>(
     window: ClaimedGatewayLogWindow,
     read: (from: number, to: number) => AsyncIterable<T[]>,
     store: (prisma: PrismaService, page: T[], accountId: string) => Promise<LogWriteCounts>,
     counts: LogWriteCounts,
+    eventTimes: EventTimeBounds,
   ) {
     try {
       const from = window.windowStart.getTime() / 1000;
       const to = window.windowEnd.getTime() / 1000;
       for await (const page of read(from, to)) {
+        if (page.length) eventTimes.receivedEvents = true;
+        for (const { datetime } of page) {
+          if (typeof datetime !== 'number') continue;
+          const time = new Date(datetime * 1000).getTime();
+          if (!Number.isFinite(time)) continue;
+          eventTimes.from = Math.min(eventTimes.from, time);
+          eventTimes.to = Math.max(eventTimes.to, time);
+        }
         await renewGatewayLogWindow(this.prisma, window);
         const saved = await store(this.prisma, page, window.accountId);
         counts.inserted += saved.inserted;

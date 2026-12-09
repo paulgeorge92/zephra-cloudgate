@@ -3,7 +3,7 @@ import { Prisma, type GatewayNotificationDelivery } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { CloudflareService } from '../cloudflare/cloudflare.service';
 import { mailAddress } from '../mail/mail-address';
-import type { ImportEmailSummary, NotificationEmailDetails, ServiceEmailDetails } from '../mail/notification-email';
+import { importEmailTiming, type ImportEmailDetails, type ImportEmailSummary, type NotificationEmailDetails, type ServiceEmailDetails } from '../mail/notification-email';
 import { SmtpDeliveryError, SmtpService } from '../mail/smtp.service';
 import { readGatewayAnalytics } from '../logs/gateway-log-analytics';
 import { gatewayLogRange } from '../logs/gateway-log-range';
@@ -18,7 +18,10 @@ import { pm2Maintenance } from '../updates/update-worker';
 const pollMs = 10_000;
 const interruptedMs = 5 * 60_000;
 type Destination = { channel: GatewayNotificationDeliveryStatus['channel']; recipient: string };
-type Message = { accountId: string; eventKey: string; runId: string | null; subject: string; body: string; emailDetails?: NotificationEmailDetails };
+type Message = {
+  accountId: string; eventKey: string; runId: string | null; subject: string; body: string;
+  emailBody?: string; emailDetails?: NotificationEmailDetails;
+};
 type FinalImport = {
   accountId: string; runId: string; trigger: 'manual' | 'scheduled'; startedAt: Date;
   completed_at: Date; status: 'SUCCESS' | 'FAILED'; message: string;
@@ -55,6 +58,10 @@ export class GatewayNotificationService implements OnModuleInit, OnModuleDestroy
       this.logger.warn('Could not read Gateway notification settings.');
       return [];
     });
+    const emailDetails: ImportEmailDetails | undefined = run.emailSummary && {
+      kind: 'import', ...run.emailSummary, trigger: run.trigger, failed: status === 'FAILED',
+      durationMs: Math.max(0, completed_at.getTime() - run.startedAt.getTime()),
+    };
     const delivery: Message = {
       accountId, eventKey: `import:${runId}`, runId,
       subject: status === 'SUCCESS' ? 'CloudGate Gateway import completed' : 'CloudGate Gateway import failed',
@@ -64,10 +71,8 @@ export class GatewayNotificationService implements OnModuleInit, OnModuleDestroy
         `Finished ${formatGatewayLogTime(completed_at.toISOString(), true)}`,
         '', message,
       ].join('\n'),
-      emailDetails: run.emailSummary && {
-        kind: 'import', ...run.emailSummary, trigger: run.trigger, failed: status === 'FAILED',
-        startedAt: run.startedAt.toISOString(), finishedAt: completed_at.toISOString(),
-      },
+      emailBody: emailDetails && [...importEmailTiming(emailDetails), '', message].join('\n'),
+      emailDetails,
     };
     await this.db.$transaction(async tx => {
       await tx.logImportHistory.update({ where: { id: runId, accountId }, data: { status, completed_at, message, leaseUntil: null } });
@@ -187,7 +192,8 @@ async function enqueue(db: Pick<PrismaService, '$executeRaw'>, message: Message,
   const details = message.emailDetails ? JSON.stringify(message.emailDetails) : null;
   const rows = recipients.map(({ channel, recipient }) => Prisma.sql`(
     ${randomUUID()}, ${message.accountId}, ${message.eventKey}, ${message.runId}, ${channel}, ${recipient},
-    ${message.subject}, ${message.body}, ${channel === 'email' ? details : null}, 'PENDING', ${now}, ${now}
+    ${message.subject}, ${channel === 'email' ? message.emailBody ?? message.body : message.body},
+    ${channel === 'email' ? details : null}, 'PENDING', ${now}, ${now}
   )`);
   await db.$executeRaw`
     INSERT INTO "GatewayNotificationDelivery"
