@@ -15,6 +15,7 @@ import type { CloudflareDeviceHistory, CloudflareDeviceRegistration, CloudflareD
 import type { CloudflareDeviceDeploymentGroup, CloudflareDeviceDexTest, CloudflareDeviceSettingsProfile } from './cloudflare.types';
 import type { DeviceProfileFallbackDomain, DeviceProfileType } from '../shared/types';
 import { collectGatewayLogs, gatewayLogPages } from './gateway-log-pagination';
+import { logServerError, protectError } from '../shared/server-logging';
 
 const CONFIG_KEYS = {
   CF_ACCOUNT_ID: 'cf_account_id',
@@ -26,8 +27,9 @@ const CONFIG_KEYS = {
 type ConfigKey = (typeof CONFIG_KEYS)[keyof typeof CONFIG_KEYS];
 
 export class CloudflareRequestError extends Error {
-  constructor(message: string, readonly status?: number, readonly detail?: string, readonly networkCode?: string) {
-    super(message);
+  constructor(message: string, readonly status?: number, readonly detail?: string, readonly networkCode?: string, cause?: unknown) {
+    super(message, { cause });
+    this.name = 'CloudflareRequestError';
   }
 }
 
@@ -146,7 +148,11 @@ export class CloudflareService {
   }
 
   private async apiRequest<T>(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, data?: unknown, params?: unknown, client?: Awaited<ReturnType<CloudflareService['getClient']>>, acceptsUnwrappedResult = false): Promise<CloudflareResponse<T>> {
-    const { headers } = client ?? await this.getClient();
+    const { headers } = client ?? await this.getClient().catch(error => {
+      logServerError('CloudflareService.getClient', error, { provider: 'Cloudflare', stage: method });
+      throw error;
+    });
+    const credentials = [headers['X-Auth-Key'], headers['X-Auth-Email']];
     const url = `${this.BASE_URL}${path}`;
 
     try {
@@ -158,6 +164,11 @@ export class CloudflareService {
         (typeof cfData === 'object' && !Array.isArray(cfData) && !('success' in cfData) && !('result' in cfData) && !('errors' in cfData)))) {
         return { result: (response.status === 204 ? null : cfData) as T, success: true, errors: [], messages: [] };
       }
+      if (cfData.success === false) {
+        const detail = this.providerErrorDetail(cfData, credentials);
+        logServerError('CloudflareService.apiRequest', new CloudflareRequestError(detail || 'Cloudflare reported a failed result.', response.status),
+          { provider: 'Cloudflare', providerStatus: response.status, stage: method });
+      }
       return {
         result: cfData.result as T,
         success: cfData.success,
@@ -166,11 +177,13 @@ export class CloudflareService {
         result_info: cfData.result_info
       };
     } catch (error: unknown) {
+      protectError(error, credentials);
+      logServerError('CloudflareService.apiRequest', error, { provider: 'Cloudflare', stage: method });
       if (!axios.isAxiosError(error)) throw error;
       const data = error.response?.data;
       const detail = this.providerErrorDetail(data, [headers['X-Auth-Key'], headers['X-Auth-Email']]);
       const networkCode = typeof error.code === 'string' && /^[A-Z][A-Z0-9_]{1,63}$/.test(error.code) ? error.code : undefined;
-      throw new CloudflareRequestError(detail || error.message || 'Cloudflare API request failed', error.response?.status, detail, networkCode);
+      throw new CloudflareRequestError(detail || error.message || 'Cloudflare API request failed', error.response?.status, detail, networkCode, error);
     }
   }
 
@@ -178,13 +191,7 @@ export class CloudflareService {
 
   //#region Helper Functions
   private handleError(method: string, e: Error) {
-    console.error(`Cloudflare API Error [${method}]:`, {
-      message: e.message,
-      name: e.name,
-      stack: e.stack,
-      status: (e as any).status,
-      error: (e as any).error
-    });
+    logServerError(`CloudflareService.${method}`, e, { provider: 'Cloudflare' });
     throw e;
   }
 
@@ -310,7 +317,8 @@ export class CloudflareService {
         const membersRes = await this.getAccountMembers(1, 100);
         const member = membersRes.result?.find(m => normalizeEmail(m.user?.email || m.email || '') === normalizeEmail(email));
         if (!member) {
-          console.warn(`Member with email ${email} not found in Cloudflare`);
+          logServerError('CloudflareService.updateMember', { message: 'The requested Cloudflare member was not found.' },
+            { severity: 'warn', provider: 'Cloudflare' });
           return;
         }
         memberId = member.id;
@@ -391,7 +399,7 @@ export class CloudflareService {
     try {
       return await this.apiRequest<CloudflareTunnelConfig>('GET', `/accounts/${accountId}/cfd_tunnel/${tunnelId}/configurations`);
     } catch (e: unknown) {
-      console.warn(`Could not fetch config for tunnel ${tunnelId}:`, (e as Error).message);
+      logServerError('CloudflareService.getTunnelConfig', e, { severity: 'warn', provider: 'Cloudflare' });
       return {
         result: {} as CloudflareTunnelConfig,
         success: false,
@@ -628,8 +636,8 @@ export class CloudflareService {
   }
 
   async createAccessApp(data: CloudflareAccessApplicationWrite, zoneId?: string): Promise<CloudflareResponse<CloudflareAccessApplication>> {
-    const client = await this.getClient().catch(() => {
-      throw new BadGatewayException('CloudGate could not load the Cloudflare credentials for Access application creation.');
+    const client = await this.getClient().catch((error) => {
+      throw new BadGatewayException('CloudGate could not load the Cloudflare credentials for Access application creation.', { cause: error });
     });
     let response: CloudflareResponse<CloudflareAccessApplication>;
     try {
@@ -639,9 +647,9 @@ export class CloudflareService {
         const reason = error.status
           ? `Cloudflare returned HTTP ${error.status}. ${error.detail || 'It returned no error details.'}`
           : `Could not reach the Cloudflare API${error.networkCode ? ` (${error.networkCode})` : ''}.`;
-        throw new BadGatewayException(`Access application creation failed. ${reason}`);
+        throw new BadGatewayException(`Access application creation failed. ${reason}`, { cause: error });
       }
-      throw new BadGatewayException('CloudGate could not send the Access application creation request.');
+      throw new BadGatewayException('CloudGate could not send the Access application creation request.', { cause: error });
     }
     if (!response.success) {
       const detail = this.providerErrorDetail(response, [client.headers['X-Auth-Key'], client.headers['X-Auth-Email']]);
@@ -1077,7 +1085,7 @@ export class CloudflareService {
         return result;
       }
     } catch (error) {
-      result.credentials.message = this.verificationConnectionError(error, 'User details');
+      result.credentials.message = this.verificationConnectionError(error, 'User details', apiKey);
       return result;
     }
     result.credentials = { success: true, message: 'Cloudflare email and Global API Key verified.' };
@@ -1096,13 +1104,15 @@ export class CloudflareService {
         result.account.message = 'Cloudflare did not return details for the specified Account ID.';
       }
     } catch (error) {
-      result.account.message = this.verificationConnectionError(error, 'Account details');
+      result.account.message = this.verificationConnectionError(error, 'Account details', apiKey);
     }
     return result;
   }
 
   private verificationResponseError(stage: string, status: number, data: { errors?: unknown } | null, apiKey: string): string {
-    return `${stage} (HTTP ${status}): ${this.providerErrorDetail(data, [apiKey]) || 'Cloudflare returned no error details.'}`;
+    const detail = this.providerErrorDetail(data, [apiKey]) || 'Cloudflare returned no error details.';
+    logServerError('CloudflareService.verifyCredentials', { message: detail }, { severity: 'warn', provider: 'Cloudflare', providerStatus: status, stage });
+    return `${stage} (HTTP ${status}): ${detail}`;
   }
 
   private providerErrorDetail(data: { errors?: unknown } | null | undefined, secrets: (string | undefined)[]) {
@@ -1120,7 +1130,8 @@ export class CloudflareService {
     }).join('; ');
   }
 
-  private verificationConnectionError(error: unknown, stage: string): string {
+  private verificationConnectionError(error: unknown, stage: string, apiKey: string): string {
+    logServerError('CloudflareService.verifyCredentials', protectError(error, [apiKey]), { provider: 'Cloudflare', stage });
     const code = axios.isAxiosError(error) ? error.code : undefined;
     if (code === 'ECONNABORTED' || code === 'ETIMEDOUT') {
       return `${stage}: Cloudflare request timed out (${code}). Try again.`;
@@ -1200,8 +1211,10 @@ export class CloudflareService {
     return members.size;
   }
 
-  async importData(): Promise<{ users: number; applications: number }> {
-    console.log('Starting Cloudflare data import...');
+  async importData(reportProgress?: (message: string) => void): Promise<{ users: number; applications: number }> {
+    const started = 'Starting Cloudflare data import...';
+    console.log(started);
+    reportProgress?.(started);
     try {
       const snapshotStartedAt = new Date();
       const users = await this.importAccountMembers();
@@ -1262,6 +1275,7 @@ export class CloudflareService {
 
       const results = { users, applications };
       console.log('Import completed successfully:', results);
+      reportProgress?.(`Import completed successfully. ${users} users and ${applications} applications.`);
       return results;
     } catch (error) {
       this.handleError('importData', error as Error);
@@ -1335,6 +1349,7 @@ export class CloudflareService {
         this.apiRequest<CloudflareR2Object[]>('GET', path, undefined, { per_page: perPage, prefix, cursor }, client),
       remove: (key: string) => this.apiRequest<unknown>('DELETE', objectPath(key), undefined, undefined, client, true),
       upload: async (key: string, body: Readable | Buffer, length: number, contentType: string, signal: AbortSignal) => {
+        const credentials = [client.headers['X-Auth-Key'], client.headers['X-Auth-Email']];
         try {
           const { data } = await axios.put<CloudflareResponse<CloudflareR2Upload>>(this.BASE_URL + objectPath(key), body, {
             headers: { ...client.headers, 'Content-Type': contentType, 'Content-Length': length },
@@ -1342,15 +1357,23 @@ export class CloudflareService {
           });
           return data;
         } catch (error) {
+          logServerError('CloudflareService.r2Bucket.upload', protectError(error, credentials), {
+            provider: 'Cloudflare R2', stage: 'upload', bytes: length, severity: signal.aborted ? 'warn' : 'error',
+          });
           if (!axios.isAxiosError(error)) throw error;
-          const detail = this.providerErrorDetail(error.response?.data, [client.headers['X-Auth-Key'], client.headers['X-Auth-Email']]);
-          throw new CloudflareRequestError(detail || 'Cloudflare did not confirm the object upload.', error.response?.status, detail);
+          const detail = this.providerErrorDetail(error.response?.data, credentials);
+          throw new CloudflareRequestError(detail || 'Cloudflare did not confirm the object upload.', error.response?.status, detail, undefined, error);
         }
       },
       download: async (key: string) => {
         const result = await axios.get<Readable>(this.BASE_URL + objectPath(key), {
           headers: { ...client.headers, 'Accept-Encoding': 'identity' },
           maxRedirects: 0, timeout: 120_000, responseType: 'stream', decompress: false, validateStatus: () => true,
+        }).catch(error => {
+          logServerError('CloudflareService.r2Bucket.download', protectError(error, [client.headers['X-Auth-Key'], client.headers['X-Auth-Email']]), {
+            provider: 'Cloudflare R2', stage: 'download',
+          });
+          throw error;
         });
         if (result.status !== 200) {
           result.data.destroy();

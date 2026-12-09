@@ -3,6 +3,7 @@ import axios from 'axios';
 import { PrismaService } from '../prisma.service';
 import type { TelegramSettings } from '../shared/types';
 import { decrypt, encrypt } from '../utils/crypto.util';
+import { logServerError, protectError } from '../shared/server-logging';
 
 const configurationKey = 'telegram_notifications';
 interface SavedTelegram {
@@ -11,8 +12,9 @@ interface SavedTelegram {
 }
 
 export class TelegramDeliveryError extends Error {
-  constructor(message: string, readonly uncertain = false) {
-    super(message);
+  constructor(message: string, readonly uncertain = false, cause?: unknown) {
+    super(message, { cause });
+    this.name = 'TelegramDeliveryError';
   }
 }
 
@@ -30,7 +32,8 @@ export class TelegramService {
           typeof value.encryptedToken === 'string' && value.encryptedToken) {
         return { chatId: value.chatId, encryptedToken: value.encryptedToken };
       }
-    } catch {
+    } catch (error) {
+      logServerError('TelegramService.saved', protectError(error, [row.value]), { provider: 'Telegram', stage: 'read settings' });
       return null;
     }
     return null;
@@ -83,7 +86,7 @@ export class TelegramService {
     try {
       await this.deliver(settings, 'CloudGate test message. Telegram notifications can reach this chat.');
     } catch (error) {
-      throw new BadGatewayException(error instanceof TelegramDeliveryError ? error.message : 'CloudGate could not send the Telegram test.');
+      throw new BadGatewayException(error instanceof TelegramDeliveryError ? error.message : 'CloudGate could not send the Telegram test.', { cause: error });
     }
   }
 
@@ -98,28 +101,33 @@ export class TelegramService {
     try {
       token = decrypt(settings.encryptedToken);
       if (!validToken(token)) throw new Error();
-    } catch {
-      throw new TelegramDeliveryError('CloudGate could not read the saved Telegram token. Save it again in Settings.');
+    } catch (error) {
+      protectError(error, [settings.encryptedToken]);
+      throw new TelegramDeliveryError('CloudGate could not read the saved Telegram token. Save it again in Settings.', false, error);
     }
     let response;
+    const text = message.length > 4000 ? message.slice(0, 3960) + '\n… Additional details in CloudGate.' : message;
     try {
-      const text = message.length > 4000 ? message.slice(0, 3960) + '\n… Additional details in CloudGate.' : message;
-      response = await axios.post<{ ok?: boolean; result?: { message_id?: number }; error_code?: number }>(
+      response = await axios.post<{ ok?: boolean; result?: { message_id?: number }; error_code?: number; description?: string }>(
         `https://api.telegram.org/bot${token}/sendMessage`,
         { chat_id: settings.chatId, text, link_preview_options: { is_disabled: true } },
         { timeout: 15_000, maxRedirects: 0, validateStatus: () => true },
       );
-    } catch {
-      throw new TelegramDeliveryError('CloudGate did not receive delivery confirmation from Telegram.', true);
+    } catch (error) {
+      logServerError('TelegramService.deliver', protectError(error, [token, settings.chatId, text]), { provider: 'Telegram', stage: 'send' });
+      throw new TelegramDeliveryError('CloudGate did not receive delivery confirmation from Telegram.', true, error);
     }
     if (response.status === 200 && response.data?.ok === true && Number.isInteger(response.data.result?.message_id)) return;
+    const cause = protectError(new Error(typeof response.data?.description === 'string' ? response.data.description : 'Telegram rejected delivery.'),
+      [token, settings.chatId, text]);
+    logServerError('TelegramService.deliver', cause, { provider: 'Telegram', stage: 'send', providerStatus: response.status, providerCode: response.data?.error_code });
     switch (response.data?.error_code ?? response.status) {
-      case 400: throw new TelegramDeliveryError('Telegram rejected the destination or message. Check the chat ID and bot permissions.');
+      case 400: throw new TelegramDeliveryError('Telegram rejected the destination or message. Check the chat ID and bot permissions.', false, cause);
       case 401:
-      case 404: throw new TelegramDeliveryError('Telegram rejected the bot token. Check the token from BotFather.');
-      case 403: throw new TelegramDeliveryError('Telegram blocked the send. Start a chat with the bot or allow it to post in the destination.');
-      case 429: throw new TelegramDeliveryError('Telegram rate-limited this message.');
-      default: throw new TelegramDeliveryError('CloudGate did not receive delivery confirmation from Telegram.', true);
+      case 404: throw new TelegramDeliveryError('Telegram rejected the bot token. Check the token from BotFather.', false, cause);
+      case 403: throw new TelegramDeliveryError('Telegram blocked the send. Start a chat with the bot or allow it to post in the destination.', false, cause);
+      case 429: throw new TelegramDeliveryError('Telegram rate-limited this message.', false, cause);
+      default: throw new TelegramDeliveryError('CloudGate did not receive delivery confirmation from Telegram.', true, cause);
     }
   }
 }

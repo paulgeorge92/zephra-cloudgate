@@ -5,14 +5,16 @@ import * as http from 'http';
 import * as next from 'next';
 import * as path from 'path';
 import { NestFactory } from '@nestjs/core';
-import { ExpressAdapter } from '@nestjs/platform-express';
 import { AppModule } from './backend/app.module';
 import { HttpExceptionFilter } from './backend/shared/filters/http-exception.filter';
 import { createServerLogoStorage } from './backend/setup/server-logo';
 import { pm2Maintenance } from './backend/updates/update-worker';
+import { expressFailureHandler, HttpLoggingInterceptor, LoggingExpressAdapter, requestDiagnostics, ServerNestLogger } from './backend/shared/http-logging';
+import { installFatalServerLogging, logFatalServerError } from './backend/shared/server-logging';
 
 dotenv.config({ path: path.resolve(process.cwd(), '.env') });
 dotenv.config({ path: path.resolve(process.cwd(), '..', '.env') });
+installFatalServerLogging('CloudGate.runtime');
 
 const dev = process.env.NODE_ENV !== 'production';
 const hostname = process.env.HOST || '0.0.0.0';
@@ -21,16 +23,18 @@ const port = Number(process.env.PORT || process.env.FRONTEND_PORT || 3000);
 async function bootstrap() {
   const server = express();
   const apiServer = express();
+  server.use(requestDiagnostics);
   const nextApp = next.default({ dev, hostname, port });
   const nextHandler = nextApp.getRequestHandler();
 
   await nextApp.prepare();
 
-  const nestApp = await NestFactory.create(AppModule, new ExpressAdapter(apiServer), {
-    logger: ['error', 'warn', 'log'],
+  const nestApp = await NestFactory.create(AppModule, new LoggingExpressAdapter(apiServer), {
+    logger: new ServerNestLogger({ logLevels: ['error', 'warn', 'log'] }),
     abortOnError: false,
   });
   nestApp.useGlobalFilters(new HttpExceptionFilter());
+  nestApp.useGlobalInterceptors(new HttpLoggingInterceptor());
   nestApp.setGlobalPrefix('v1');
   await nestApp.init();
 
@@ -42,6 +46,7 @@ async function bootstrap() {
   server.use('/uploads', createServerLogoStorage().router());
   server.use('/api', apiServer);
   server.all(/.*/, (req, res) => nextHandler(req, res));
+  server.use(expressFailureHandler);
 
   const httpServer = http.createServer(server).listen(port, hostname, () => {
     console.log(`Zephra CloudGate running at http://${hostname}:${port}`);
@@ -57,8 +62,7 @@ async function bootstrap() {
         await nextApp.close();
         process.exit(0);
       } catch (error) {
-        console.error('CloudGate shutdown failed', error);
-        process.exit(1);
+        logFatalServerError('CloudGate.shutdown', error);
       }
     });
   };
@@ -68,6 +72,5 @@ async function bootstrap() {
 }
 
 bootstrap().catch((error) => {
-  console.error('Failed to start Zephra CloudGate', error);
-  process.exitCode = 1;
+  logFatalServerError('CloudGate.bootstrap', error);
 });

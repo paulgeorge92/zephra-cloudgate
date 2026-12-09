@@ -13,6 +13,7 @@ This is the durable feature/change ledger requested for the memory bank. Dates r
 - Show Gateway log totals and paginated events ahead of charts and rankings (`LOG-13`).
 - Add Gateway Logs policy names, amber Bypass, searchable filters, clickable rankings, and per-tab import window times (`LOG-14`).
 - Refresh Top blocking DNS policies twice daily on a separate IST schedule. Reuse exact per-hour counts and refresh overdue rankings after restart (`LOG-15`).
+- Record server-side API, provider, background job, stream, and update errors in PM2 logs with request or job IDs, original stacks and causes, and credential redaction (`OPS-13`).
 - Show the fetched event range in IST and the elapsed import time in Gateway log emails (`NTF-02`).
 - Prevent the development worker test from recursively launching Node workers during release validation (`OPS-05`).
 - Use the Compact Notice HTML design for new Access grants. Use Server Profile branding, include an optional application logo, and link to a matching private web origin with WARP instructions (`APP-13`).

@@ -80,7 +80,7 @@ export class UserDeletionService {
         }
       } catch (error) {
         if (!changed || !(error instanceof HttpException)) throw error;
-        throw new HttpException(`${error.message} Completed policy or list changes remain applied. The directory record was kept. Refresh the preview before retrying.`, error.getStatus());
+        throw new HttpException(`${error.message} Completed policy or list changes remain applied. The directory record was kept. Refresh the preview before retrying.`, error.getStatus(), { cause: error });
       }
 
       try {
@@ -88,8 +88,8 @@ export class UserDeletionService {
         if (!deleted.count && await this.prisma.user.findUnique({ where: { id } })) {
           throw new Error('Directory identity changed');
         }
-      } catch {
-        throw new ConflictException('CloudGate could not remove the local directory record. Refresh the preview to see which steps remain.');
+      } catch (error) {
+        throw new ConflictException('CloudGate could not remove the local directory record. Refresh the preview to see which steps remain.', { cause: error });
       }
     } finally {
       this.deleting = false;
@@ -200,7 +200,7 @@ export class UserDeletionService {
       return await call();
     } catch (error) {
       if (error instanceof HttpException) throw error;
-      throw new BadGatewayException(`Could not ${action}. The CloudGate directory record was kept.`);
+      throw new BadGatewayException(`Could not ${action}. The CloudGate directory record was kept.`, { cause: error });
     }
   }
 

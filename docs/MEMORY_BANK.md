@@ -23,6 +23,8 @@ Express custom server (`server/index.ts`)
 
 `server/index.ts` is the production runtime entry point. It prepares Next.js, mounts the NestJS Express adapter at `/api`, and assigns the Nest global prefix `v1`; therefore API URLs are `/api/v1/...`. `server/backend/main.ts` is a standalone two-port bootstrap that is excluded from the server build and is not the normal runtime path.
 
+The custom server generates `X-Request-ID` for each request. Nest and Next error boundaries attach the route and handler when available. Services preserve original exceptions when wrapping them in API messages, and background queues and the update worker attach job IDs. Diagnostics are JSON lines on stderr, including the original error's stack and cause, with allowlisted provider metadata and secret redaction. PM2 owns log storage and retention. [Production diagnostics](../memory-bank/release.md#production-server-errors)
+
 The default port is `3000` (`PORT`, with legacy `FRONTEND_PORT` fallback). The app uses `HOST` (default `0.0.0.0`). The custom server serves generated logo filenames from `UPLOADS_DIR` under `/uploads`. The upload handler resolves the same directory.
 
 ## Code map

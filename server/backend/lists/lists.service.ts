@@ -113,7 +113,7 @@ export class ListsService {
 
     const impact = await this.deletion.preview('list', id, client.accountId).catch(error => {
       if (error instanceof NotFoundException || error instanceof ConflictException) throw error;
-      throw new BadGatewayException('CloudGate could not verify the list dependencies. No list change was sent.');
+      throw new BadGatewayException('CloudGate could not verify the list dependencies. No list change was sent.', { cause: error });
     });
     if (impact.blocker) throw new ConflictException(impact.blocker);
 
@@ -138,7 +138,7 @@ export class ListsService {
 
   private async client(id: string) {
     if (!/^[\w-]{1,64}$/.test(id)) throw new BadRequestException('Choose a valid Cloudflare list.');
-    return this.cloudflare.createGatewayListClient().catch(() => { throw new BadGatewayException('CloudGate could not load the configured Cloudflare account.'); });
+    return this.cloudflare.createGatewayListClient().catch((error) => { throw new BadGatewayException('CloudGate could not load the configured Cloudflare account.', { cause: error }); });
   }
 
   private async readList(client: GatewayListClient, id: string) {
@@ -151,7 +151,7 @@ export class ListsService {
     } catch (error) {
       if (error instanceof ConflictException) throw error;
       if (error instanceof CloudflareRequestError && error.status === 404) throw new NotFoundException('The Cloudflare list no longer exists.');
-      throw new BadGatewayException('Cloudflare did not return the complete list. Refresh the list before trying again.');
+      throw new BadGatewayException('Cloudflare did not return the complete list. Refresh the list before trying again.', { cause: error });
     }
   }
 

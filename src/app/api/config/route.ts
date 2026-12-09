@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import * as dotenv from 'dotenv';
 import * as path from 'path';
 import * as fs from 'fs';
+import { logServerError } from '@shared/server-logging';
 
 export const dynamic = 'force-dynamic';
 
@@ -38,7 +39,7 @@ export async function GET() {
         runtimeApiUrl = `http://localhost:${backendPort}`;
       }
     } catch (e) {
-      console.error('[Config Bridge] Error parsing .env file:', e);
+      logServerError('Next.config.GET', e, { stage: 'read runtime configuration' });
     }
   }
 

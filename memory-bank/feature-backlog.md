@@ -226,6 +226,7 @@ Retain completed items and record validation or link to the relevant change befo
 - [ ] **OPS-11** **Needs decision.** Approve backup cadence, retention, restore expectations, and allowable data loss. Daily local backup plus a pre-upgrade backup is the current proposal.
 - [ ] **OPS-12** **Partial.** Expand unit, API, SQLite, browser, and release verification. The setup regressions run through Node's test runner. Cloudflare mutation acceptance remains an owner-run activity.
 - [ ] **OPS-13** Add readiness checks, graceful shutdown, request correlation, safe provider timeouts, and consistent error reporting across features.
+  - [x] Record original server errors, stacks, causes, action names, and request or job IDs in PM2 logs. Cover HTTP, integrations, jobs, streams, and update recovery. Verified credential redaction, request correlation, fatal exits, and the [Windows package smoke checks](../scripts/smoke-release.js). [Production diagnostics](release.md#production-server-errors)
 - [ ] **OPS-14** Resolve lint and release blockers and verify clean install, upgrade, and rollback on supported targets before release.
 
 ## Deferred or outside current scope

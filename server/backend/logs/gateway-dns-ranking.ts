@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
-import { Logger } from '@nestjs/common';
+import { logServerError } from '../shared/server-logging';
 import { Prisma } from '@prisma/client';
 import type { PrismaService } from '../prisma.service';
 import type { GatewayLogFilters, GatewayLogRanking } from '../shared/types';
@@ -123,8 +123,8 @@ export async function readDnsPolicyRanking(prisma: PrismaService, accountId: str
       return readHourlyRanking(tx, accountId, range);
     }, { timeout: 30_000 });
     if (entries) return entries;
-  } catch {
-    Logger.warn('Saved DNS policy rankings are unavailable. Querying stored events.', 'GatewayDnsRanking');
+  } catch (error) {
+    logServerError('GatewayDnsRanking.readDnsPolicyRanking', error, { severity: 'warn', stage: 'fall back to raw ranking' });
   }
   return readRawDnsPolicyRanking(prisma, accountId, range);
 }

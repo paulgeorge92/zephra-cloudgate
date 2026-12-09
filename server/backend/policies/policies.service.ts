@@ -25,8 +25,8 @@ export class PoliciesService {
   delete(id: string, confirmation: ConfirmResourceDeletion) { return this.deletion.delete('policy', id, confirmation); }
 
   async serviceTokenOptions() {
-    return this.cloudflare.getAllAccessServiceTokens().catch(() => {
-      throw new BadGatewayException('CloudGate could not read Access service tokens.');
+    return this.cloudflare.getAllAccessServiceTokens().catch((error) => {
+      throw new BadGatewayException('CloudGate could not read Access service tokens.', { cause: error });
     });
   }
 
@@ -34,8 +34,8 @@ export class PoliciesService {
     if (!/^[\w-]{1,64}$/.test(id) || !body || (body.expectedUpdatedAt !== undefined && typeof body.expectedUpdatedAt !== 'string')) {
       throw new BadRequestException('Choose a valid Access policy.');
     }
-    const current = await this.cloudflare.getAccessPolicy(id).catch(() => {
-      throw new BadGatewayException('CloudGate could not read the current reusable Access policy.');
+    const current = await this.cloudflare.getAccessPolicy(id).catch((error) => {
+      throw new BadGatewayException('CloudGate could not read the current reusable Access policy.', { cause: error });
     });
     if (!current.success || current.result?.id !== id) throw new BadGatewayException('CloudGate could not read the current reusable Access policy.');
     if (body.expectedUpdatedAt !== undefined && current.result.updated_at !== body.expectedUpdatedAt) {
@@ -45,8 +45,8 @@ export class PoliciesService {
     const fields = ['decision', 'include', 'exclude', 'require', 'approval_required', 'purpose_justification_required', 'mfa_config'] as const;
     const changed = fields.some(field => policyJson(payload[field]) !== policyJson(current.result[field]));
     const linked = changed ? await this.grants.snapshotLinked(id) : [];
-    const result = await this.cloudflare.updateAccessPolicy(id, payload).catch(() => {
-      throw new BadGatewayException('Cloudflare could not update the reusable Access policy.');
+    const result = await this.cloudflare.updateAccessPolicy(id, payload).catch((error) => {
+      throw new BadGatewayException('Cloudflare could not update the reusable Access policy.', { cause: error });
     });
     if (!result.success || result.result?.id !== id) throw new BadGatewayException('Cloudflare did not confirm the reusable policy update.');
     if (linked.length) await this.grants.queueLinked(linked);
@@ -54,8 +54,8 @@ export class PoliciesService {
   }
 
   async getAppsUsingPolicy(id: string): Promise<CloudflareResponse<CloudflareAccessApplication[]>> {
-    const apps = await this.cloudflare.getAllAccessApps().catch(() => {
-      throw new BadGatewayException('CloudGate could not read applications using this policy.');
+    const apps = await this.cloudflare.getAllAccessApps().catch((error) => {
+      throw new BadGatewayException('CloudGate could not read applications using this policy.', { cause: error });
     });
     return { success: true, result: apps.filter(app => app.policies?.some(policy => policy.id === id)), errors: [], messages: [] };
   }

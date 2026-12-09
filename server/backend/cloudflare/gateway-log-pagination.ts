@@ -18,12 +18,12 @@ export async function* gatewayLogPages<T>(
   const seen = new Set<string>();
   for (let page = 1; page <= pageLimit + 1; page += 1) {
     params.set('page', String(page));
-    const fail = (reason: string) => new GatewayLogPageError(`${category} logs, page ${page}. ${reason}`);
+    const fail = (reason: string, cause?: unknown) => new GatewayLogPageError(`${category} logs, page ${page}. ${reason}`, { cause });
     let response: CloudflareResponse<CloudflareTrafficLog<T>>;
     try {
       response = await load(params);
-    } catch {
-      throw fail('Cloudflare could not return this page.');
+    } catch (error) {
+      throw fail('Cloudflare could not return this page.', error);
     }
     const logs = response.result?.logs;
     if (!response.success || !Array.isArray(logs)) throw fail('Cloudflare returned an incomplete log page.');

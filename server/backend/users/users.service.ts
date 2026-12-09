@@ -4,6 +4,7 @@ import { PrismaService } from '../prisma.service';
 import { CreateUserData, UpdateUserData, User, UserRole } from '../shared/types';
 import { CloudflareService } from '../cloudflare/cloudflare.service';
 import { requireEmail } from './identity.util';
+import { logServerError } from '../shared/server-logging';
 
 @Injectable()
 export class UsersService {
@@ -92,7 +93,7 @@ export class UsersService {
           user.cloudflareId = cfRes.id;
         }
       } catch (e) {
-        console.error('Failed to sync user creation to Cloudflare:', e);
+        logServerError('UsersService.create', e, { provider: 'Cloudflare', stage: 'sync account member' });
       }
     }
 
@@ -126,7 +127,7 @@ export class UsersService {
           updated.cloudflareId || undefined,
         );
       } catch (e) {
-        console.error('Failed to sync user update to Cloudflare:', e);
+        logServerError('UsersService.update', e, { provider: 'Cloudflare', stage: 'sync account member' });
       }
     }
     return {

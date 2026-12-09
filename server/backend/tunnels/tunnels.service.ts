@@ -1,14 +1,13 @@
-import { BadGatewayException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadGatewayException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
 import { CloudflareRequestError, CloudflareService } from '../cloudflare/cloudflare.service';
 import type { IngressRule, Tunnel, TunnelDetail, TunnelHealth, TunnelStatus } from '../shared/types';
 import type { CloudflareResponse, CloudflareTunnel } from '../cloudflare/cloudflare.types';
 import { parseStoredList } from '../applications/application-fields';
+import { logServerError } from '../shared/server-logging';
 
 @Injectable()
 export class TunnelsService {
-  private readonly logger = new Logger(TunnelsService.name);
-
   constructor(
     private prisma: PrismaService,
     private cf: CloudflareService
@@ -16,7 +15,7 @@ export class TunnelsService {
 
   async findAll(page?: number, per_page?: number): Promise<CloudflareResponse<Tunnel[]>> {
     const [response, routesResponse] = await Promise.all([
-      this.cf.getTunnels(page, per_page).catch(() => { throw new BadGatewayException('CloudGate could not load tunnels from Cloudflare.'); }),
+      this.cf.getTunnels(page, per_page).catch((error) => { throw new BadGatewayException('CloudGate could not load tunnels from Cloudflare.', { cause: error }); }),
       this.cf.getPrivateNetworks().catch(() => undefined),
     ]);
     if (!response.success || !Array.isArray(response.result) ||
@@ -42,7 +41,7 @@ export class TunnelsService {
   private async readCloudflareTunnel(id: string) {
     const response = await this.cf.getTunnel(id).catch((error: unknown) => {
       if (error instanceof CloudflareRequestError && error.status === 404) throw new NotFoundException('Tunnel not found in Cloudflare.');
-      throw new BadGatewayException('CloudGate could not read tunnel health from Cloudflare.');
+      throw new BadGatewayException('CloudGate could not read tunnel health from Cloudflare.', { cause: error });
     });
     if (!response.success || !response.result || response.result.id?.toLowerCase() !== id.toLowerCase()) {
       throw new BadGatewayException('CloudGate could not verify the Cloudflare tunnel.');
@@ -65,8 +64,8 @@ export class TunnelsService {
         }
       }
       return counts;
-    } catch {
-      this.logger.warn('Could not count saved application tunnel associations.');
+    } catch (error) {
+      logServerError('TunnelsService.countApplications', error, { severity: 'warn' });
     }
   }
 
@@ -115,7 +114,7 @@ export class TunnelsService {
         token,
       };
     } catch (e) {
-      console.error('Failed to get tunnel detail from Cloudflare:', e);
+      logServerError('TunnelsService.getDetail', e, { provider: 'Cloudflare' });
       throw e;
     }
   }

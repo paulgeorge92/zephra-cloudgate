@@ -1,12 +1,12 @@
-import { BadRequestException, Logger } from '@nestjs/common';
+import { BadRequestException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import express from 'express';
 import sharp from 'sharp';
 import { isLegacyLogoFilename, isServerLogoFilename, SERVER_LOGO_MAX_BYTES, serverLogoFilename } from '../shared/server-branding';
+import { logServerError } from '../shared/server-logging';
 
-const logger = new Logger('ServerLogo');
 const maxInputPixels = 16_777_216;
 
 export function createServerLogoStorage() {
@@ -27,7 +27,7 @@ export function createServerLogoStorage() {
         await unlink(file);
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-          logger.warn(`Could not remove server logo ${filename}: ${(error as NodeJS.ErrnoException).code || 'file error'}`);
+          logServerError('ServerLogo.remove', error, { severity: 'warn' });
         }
       }
     }));
@@ -46,7 +46,7 @@ export function createServerLogoStorage() {
           }
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-            logger.warn('Could not read the uploaded logo for email.');
+            logServerError('ServerLogo.read', error, { severity: 'warn' });
           }
         }
       }
@@ -103,7 +103,7 @@ async function encodeLogo(buffer: Buffer) {
       .resize({ width: 512, height: 512, fit: 'inside', withoutEnlargement: true })
       .webp()
       .toBuffer();
-  } catch {
-    throw new BadRequestException('The image could not be read or exceeds 16 megapixels.');
+  } catch (error) {
+    throw new BadRequestException('The image could not be read or exceeds 16 megapixels.', { cause: error });
   }
 }

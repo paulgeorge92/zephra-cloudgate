@@ -7,13 +7,13 @@ import { mergePolicyDefinition, policyWriteDefinition } from '../policies/access
 
 export async function readApplicationPolicySettings(cloudflare: CloudflareService, id: string) {
   assertPolicyId(id);
-  const policies = await cloudflare.getAccessApplicationPolicies(id).catch(() => {
-    throw new BadGatewayException('CloudGate could not read the Access policies for this application.');
+  const policies = await cloudflare.getAccessApplicationPolicies(id).catch((error) => {
+    throw new BadGatewayException('CloudGate could not read the Access policies for this application.', { cause: error });
   });
   const ordered = sortPolicies(policies);
   const reusableIds = ordered.some(policy => policy.reusable === undefined && policy.app_count === undefined && !!policy.include)
-    ? new Set(await cloudflare.getAllAccessPolicies().then(list => list.map(policy => policy.id)).catch(() => {
-      throw new BadGatewayException('CloudGate could not verify which Access policies are reusable.');
+    ? new Set(await cloudflare.getAllAccessPolicies().then(list => list.map(policy => policy.id)).catch((error) => {
+      throw new BadGatewayException('CloudGate could not verify which Access policies are reusable.', { cause: error });
     })) : new Set<string>();
   const resolved = ordered.map(policy => ({
     ...policy, reusable: policy.reusable ?? (reusableIds.has(policy.id) || policy.app_count !== undefined || !policy.include),
@@ -68,7 +68,7 @@ export async function requireReusablePolicy(cloudflare: CloudflareService, value
     if (error instanceof CloudflareRequestError && error.status === 404) {
       throw new BadRequestException('The selected Access policy no longer exists. Choose another policy.');
     }
-    throw new BadGatewayException('CloudGate could not verify the selected Access policy with Cloudflare. Try again.');
+    throw new BadGatewayException('CloudGate could not verify the selected Access policy with Cloudflare. Try again.', { cause: error });
   });
   if (!response.success) throw new BadGatewayException('CloudGate could not verify the selected Access policy with Cloudflare. Try again.');
   if (!response.result) throw new BadRequestException('The selected Access policy no longer exists. Choose another policy.');

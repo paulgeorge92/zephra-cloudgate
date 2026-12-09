@@ -10,6 +10,7 @@ import { pipeline } from 'node:stream/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import type { AppUpdateJob, AppUpdatePhase } from '../shared/types';
+import { installFatalServerLogging, logServerError, protectError, runWithJob } from '../shared/server-logging';
 
 const exec = promisify(execFile);
 export const releaseRepo = 'paulgeorge92/zephra-cloudgate';
@@ -84,7 +85,7 @@ export function readUpdateState(root: string): UpdateState | null {
     return readJson(join(stateDirectory(root), 'state.json')) as UpdateState;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
-    throw new Error('CloudGate could not read the update state. Inspect the update directory before retrying.');
+    throw new Error('CloudGate could not read the update state. Inspect the update directory before retrying.', { cause: error });
   }
 }
 
@@ -317,14 +318,18 @@ async function stopApp(plan: UpdatePlan) {
 async function startAndCheck(state: UpdateState, version: string) {
   const plan = state.plan;
   await pm2(plan, ['restart', String(plan.pmId)]);
+  let lastError: unknown;
   for (let attempt = 0; attempt < 75; attempt++) {
     try {
       const response = await fetch(plan.probeUrl, { headers: { 'x-cloudgate-update-proof': plan.proof }, signal: AbortSignal.timeout(1_500), redirect: 'error' });
       if (response.ok && (await response.json() as { result?: { version?: string } }).result?.version === version) return;
-    } catch { /* Wait for database initialization and HTTP startup. */ }
+      lastError = new Error(`Health verification returned HTTP ${response.status} without confirming the requested version.`);
+    } catch (error) {
+      lastError = protectError(error, [plan.proof]);
+    }
     await delay(750);
   }
-  throw new Error('CloudGate did not pass its startup check.');
+  throw new Error('CloudGate did not pass its startup check.', { cause: lastError });
 }
 
 type Sqlite = { backup(file: string): Promise<unknown>; close(): void; pragma(sql: string, options?: { simple: boolean }): unknown };
@@ -411,9 +416,10 @@ async function runUpdate(state: UpdateState) {
     await startAndCheck(state, state.to);
     await checkpoint(state, 'completed', `CloudGate is running version ${state.to}.`);
   } catch (error) {
-    console.error(`Update failed during ${state.phase}: ${error instanceof Error ? error.message.split('\n')[0] : 'unexpected error'}`);
+    logServerError('UpdateWorker.runUpdate', protectError(error, [plan.proof]), { stage: state.phase });
     if (state.stopRequested) {
-      try { await rollback(state); } catch {
+      try { await rollback(state); } catch (recoveryError) {
+        logServerError('UpdateWorker.rollback', protectError(recoveryError, [plan.proof]), { stage: state.phase });
         await checkpoint(state, 'recovery_required', 'Automatic recovery could not finish. See the update log and retained backup before restarting CloudGate.');
       }
     } else {
@@ -427,6 +433,17 @@ async function main() {
   if (!root || !isAbsolute(root) || !/^[0-9a-f-]{36}$/.test(id || '')) throw new Error('Expected a CloudGate installation and update job ID.');
   const state = readUpdateState(root);
   if (!state || state.id !== id || state.plan.root !== root) throw new Error('The CloudGate update job did not match.');
+  await runWithJob(mode === 'recover' ? 'CloudGate update recovery' : 'CloudGate update', async () => {
+    try {
+      await runWorker(state, mode);
+    } catch (error) {
+      logServerError('UpdateWorker.runWorker', protectError(error, [state.plan.proof]), { stage: state.phase });
+      process.exitCode = 1;
+    }
+  }, id);
+}
+
+async function runWorker(state: UpdateState, mode?: string) {
   if (mode === 'recover') {
     if (state.phase === 'completed' || state.phase === 'failed') return;
     const running = (await processes(state.plan)).some(app => app.name === workerName(state) && app.pid);
@@ -445,5 +462,6 @@ async function main() {
 }
 
 if (require.main === module) {
-  main().catch(error => { console.error(error instanceof Error ? error.message : 'CloudGate updater failed.'); process.exitCode = 1; });
+  installFatalServerLogging('UpdateWorker.runtime');
+  main().catch(error => { logServerError('UpdateWorker.main', error); process.exitCode = 1; });
 }

@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
 import { parseStoredList } from '../applications/application-fields';
 import { CloudflareService } from '../cloudflare/cloudflare.service';
@@ -8,6 +8,7 @@ import { formatGatewayLogTime } from '../shared/gateway-log-time';
 import { ApplicationExposureTypeEnum, type ServiceAlertSettings } from '../shared/types';
 import { GatewayNotificationService } from './gateway-notification.service';
 import { checkOrigin, monitoredOrigin, nextServiceSample, tunnelSample, type ServiceHealth } from './service-health';
+import { logServerError, protectError } from '../shared/server-logging';
 
 const intervalMs = 5 * 60_000;
 const batchSize = 8;
@@ -24,7 +25,10 @@ function preferences(value: unknown): ServiceAlertSettings | null {
 
 function readPreferences(value?: string) {
   if (!value) return defaults;
-  try { return preferences(JSON.parse(value)) ?? defaults; } catch { return defaults; }
+  try { return preferences(JSON.parse(value)) ?? defaults; } catch (error) {
+    logServerError('ServiceMonitorService.readPreferences', protectError(error, [value]));
+    return defaults;
+  }
 }
 
 function published(exposureType: string, publicUrl: string | null) {
@@ -34,7 +38,6 @@ function published(exposureType: string, publicUrl: string | null) {
 
 @Injectable()
 export class ServiceMonitorService {
-  private readonly logger = new Logger(ServiceMonitorService.name);
 
   constructor(
     private readonly db: PrismaService,
@@ -84,16 +87,16 @@ export class ServiceMonitorService {
     if (!setting) return;
     const settings = readPreferences(setting.value);
     if (!settings.applicationOrigins && !settings.cloudflareTunnels) return;
-    const queue = await this.notifications.prepareServiceAlerts(accountId).catch((): QueueAlert => {
-      this.logger.warn('Could not read service alert delivery settings.');
+    const queue = await this.notifications.prepareServiceAlerts(accountId).catch((error): QueueAlert => {
+      logServerError('ServiceMonitorService.check', error, { stage: 'read delivery settings' });
       return async () => {};
     });
     const slot = Math.floor(scheduledAt.getTime() / intervalMs);
     const store = (targets: Target[]) => this.record(accountId, setting.value, targets, slot, queue);
     if (settings.cloudflareTunnels) await this.tunnels(accountId, store)
-      .catch(() => this.logger.warn('Could not check Cloudflare tunnel health.'));
+      .catch(error => logServerError('ServiceMonitorService.tunnels', error, { provider: 'Cloudflare' }));
     if (settings.applicationOrigins) await this.origins(store)
-      .catch(() => this.logger.warn('Could not check published application origins.'));
+      .catch(error => logServerError('ServiceMonitorService.origins', error));
   }
 
   private async origins(store: (targets: Target[]) => Promise<boolean>) {

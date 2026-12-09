@@ -137,7 +137,7 @@ export class DeviceProfilesService {
 
   private async client(): Promise<DeviceProfileClient> {
     try { return await this.cloudflare.createDeviceProfileClient(); }
-    catch { throw new BadGatewayException('CloudGate could not connect using the configured Cloudflare account.'); }
+    catch (error) { throw new BadGatewayException('CloudGate could not connect using the configured Cloudflare account.', { cause: error }); }
   }
 
   private async listType(client: DeviceProfileClient, type: DeviceProfileType) {
@@ -279,10 +279,10 @@ export class DeviceProfilesService {
         if (error.status === 400 || error.status === 422) throw new BadRequestException(error.detail || `Cloudflare could not ${operation}. Review your input.`);
         if (error.status === 409) throw new ConflictException(error.detail || `Cloudflare reported a conflict while trying to ${operation}.`);
         if (creating && (!error.status || error.status >= 500)) {
-          throw new BadGatewayException('CloudGate could not confirm profile creation. Refresh Device Profiles before retrying.');
+          throw new BadGatewayException('CloudGate could not confirm profile creation. Refresh Device Profiles before retrying.', { cause: error });
         }
       }
-      throw new BadGatewayException(`Cloudflare could not ${operation}. Try again shortly.`);
+      throw new BadGatewayException(`Cloudflare could not ${operation}. Try again shortly.`, { cause: error });
     }
   }
 }

@@ -51,7 +51,7 @@ export class ReferenceDeletionService {
       if (error instanceof CloudflareRequestError && (error.status === 400 || error.status === 409)) {
         throw new ConflictException('Cloudflare rejected deletion. Check dependencies again and review the resource in Cloudflare.');
       }
-      throw new BadGatewayException('Cloudflare could not confirm deletion. Check the resource before retrying.');
+      throw new BadGatewayException('Cloudflare could not confirm deletion. Check the resource before retrying.', { cause: error });
     }
   }
 
@@ -209,7 +209,7 @@ async function read<T>(description: string, job: () => Promise<T>, guidance = 'D
     return await job();
   } catch (error) {
     if (error instanceof NotFoundException) throw error;
-    throw new BadGatewayException(`CloudGate could not ${description}. ${guidance}`);
+    throw new BadGatewayException(`CloudGate could not ${description}. ${guidance}`, { cause: error });
   }
 }
 

@@ -186,7 +186,7 @@ export class ApplicationEditService {
     } catch (error) {
       await changes.rollback(this.rollback);
       if (error instanceof HttpException) throw error;
-      throw new BadGatewayException('CloudGate could not save the application. Applied Cloudflare changes were rolled back.');
+      throw new BadGatewayException('CloudGate could not save the application. Applied Cloudflare changes were rolled back.', { cause: error });
     }
   }
 
@@ -409,7 +409,7 @@ export class ApplicationEditService {
     const zoneIds = [...new Set(hosts.map(host => host.zoneId))];
     const results = await Promise.all([
       this.cloudflare.getAllAccessApps(), ...zoneIds.map(zoneId => this.cloudflare.getAllZoneAccessApps(zoneId)),
-    ]).catch(() => { throw new BadGatewayException('CloudGate could not verify Access for the shared hostnames.'); });
+    ]).catch((error) => { throw new BadGatewayException('CloudGate could not verify Access for the shared hostnames.', { cause: error }); });
     const zoneApps = new Map(zoneIds.map((id, index) => [id, results[index + 1]]));
     const verifiedApps = new Map<string, CloudflareAccessApplication>();
     for (const { hostname, zoneId } of hosts) {
@@ -679,8 +679,8 @@ export class ApplicationEditService {
       await this.confirmPolicySet(id, plan);
       return id;
     }
-    const existing = await this.cloudflare.getAllAccessApps().catch(() => {
-      throw new BadGatewayException('CloudGate could not verify existing Access applications before creating a new one.');
+    const existing = await this.cloudflare.getAllAccessApps().catch((error) => {
+      throw new BadGatewayException('CloudGate could not verify existing Access applications before creating a new one.', { cause: error });
     });
     const existingIds = existing.map(app => app.id);
     const action = { kind: 'access' as const, after: payload, id: undefined as string | undefined, revision: undefined as string | undefined, existingIds };
@@ -789,5 +789,5 @@ async function call<T>(action: string, request: () => Promise<CloudflareResponse
     const response = await request();
     if (!response.success) throw new Error('Cloudflare reported failure');
     return response.result;
-  } catch { throw new BadGatewayException(`CloudGate could not ${action}. Check Cloudflare permissions and try again.`); }
+  } catch (error) { throw new BadGatewayException(`CloudGate could not ${action}. Check Cloudflare permissions and try again.`, { cause: error }); }
 }

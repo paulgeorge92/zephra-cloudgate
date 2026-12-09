@@ -42,16 +42,16 @@ export async function readR2Preview(object: { data: Readable; contentType: unkno
           .rotate().resize({ width: 1600, height: 1600, fit: 'inside', withoutEnlargement: true })
           .webp().toBuffer();
         return { data, type: 'image/webp' };
-      } catch {
-        throw new UnprocessableEntityException('The image is damaged or too large to decode for preview.');
+      } catch (error) {
+        throw new UnprocessableEntityException('The image is damaged or too large to decode for preview.', { cause: error });
       }
     }
     let text: string;
     try {
       text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
       if (text.includes('\0')) throw new Error('Binary text');
-    } catch {
-      throw new UnprocessableEntityException('This file could not be read as UTF-8 text.');
+    } catch (error) {
+      throw new UnprocessableEntityException('This file could not be read as UTF-8 text.', { cause: error });
     }
     if (type === 'application/json') {
       try { JSON.parse(text); } catch { throw new UnprocessableEntityException('This file does not contain valid JSON.'); }

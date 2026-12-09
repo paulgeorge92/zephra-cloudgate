@@ -1,4 +1,4 @@
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { Prisma, type GatewayNotificationDelivery } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { CloudflareService } from '../cloudflare/cloudflare.service';
@@ -14,6 +14,7 @@ import type { GatewayNotificationDeliveryStatus } from '../shared/types';
 import { formatGatewayWeek, gatewayWeekEnd, summarizeGatewayWeek } from './gateway-weekly-insights';
 import { TelegramDeliveryError, TelegramService } from './telegram.service';
 import { pm2Maintenance } from '../updates/update-worker';
+import { logServerError, runWithJob } from '../shared/server-logging';
 
 const pollMs = 10_000;
 const interruptedMs = 5 * 60_000;
@@ -30,7 +31,6 @@ type FinalImport = {
 
 @Injectable()
 export class GatewayNotificationService implements OnModuleInit, OnModuleDestroy {
-  private readonly logger = new Logger(GatewayNotificationService.name);
   private timer?: NodeJS.Timeout;
   private processing = false;
 
@@ -43,7 +43,9 @@ export class GatewayNotificationService implements OnModuleInit, OnModuleDestroy
   ) {}
 
   onModuleInit() {
-    const drain = () => void this.drain().catch(() => this.logger.warn('Could not process Gateway notifications.'));
+    const drain = () => void runWithJob('Gateway notification queue', () => this.drain().catch(error => {
+      logServerError('GatewayNotificationService.drain', error);
+    }));
     this.timer = setInterval(drain, pollMs);
     this.timer.unref();
   }
@@ -54,8 +56,8 @@ export class GatewayNotificationService implements OnModuleInit, OnModuleDestroy
 
   async completeImport(run: FinalImport) {
     const { accountId, runId, status, completed_at, message } = run;
-    const recipients = await this.destinationsForAccount(accountId).catch(() => {
-      this.logger.warn('Could not read Gateway notification settings.');
+    const recipients = await this.destinationsForAccount(accountId).catch(error => {
+      logServerError('GatewayNotificationService.completeImport', error, { stage: 'read notification destinations' });
       return [];
     });
     const emailDetails: ImportEmailDetails | undefined = run.emailSummary && {
@@ -116,7 +118,7 @@ export class GatewayNotificationService implements OnModuleInit, OnModuleDestroy
       });
       for (const row of pending) {
         if (accountId !== await this.readyAccount()) break;
-        await this.deliver(row, accountId);
+        await runWithJob('Gateway notification delivery', () => this.deliver(row, accountId), row.id);
       }
     } finally {
       this.processing = false;
@@ -144,7 +146,8 @@ export class GatewayNotificationService implements OnModuleInit, OnModuleDestroy
     const configured: Destination[] = [];
     if (email.status === 'fulfilled' && email.value) configured.push({ channel: 'email', recipient: email.value });
     if (telegram.status === 'fulfilled' && telegram.value.tokenConfigured) configured.push({ channel: 'telegram', recipient: telegram.value.chatId });
-    if (email.status === 'rejected' || telegram.status === 'rejected') this.logger.warn('Could not read one Gateway notification channel.');
+    if (email.status === 'rejected') logServerError('GatewayNotificationService.destinations', email.reason, { stage: 'email' });
+    if (telegram.status === 'rejected') logServerError('GatewayNotificationService.destinations', telegram.reason, { stage: 'telegram' });
     return configured;
   }
 
@@ -172,6 +175,7 @@ export class GatewayNotificationService implements OnModuleInit, OnModuleDestroy
       if (row.channel === 'email') await this.smtp.sendNotification(row.recipient, row.subject, row.body, row.emailDetails);
       else await this.telegram.sendNotification(row.recipient, row.subject, row.body);
     } catch (error) {
+      logServerError('GatewayNotificationService.deliver', error, { stage: row.channel });
       if (error instanceof SmtpDeliveryError || error instanceof TelegramDeliveryError) {
         status = error.uncertain ? 'UNCERTAIN' : 'FAILED';
         failure = error.message;

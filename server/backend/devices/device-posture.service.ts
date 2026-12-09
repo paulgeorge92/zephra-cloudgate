@@ -92,7 +92,7 @@ export class DevicePostureService {
 
   private async client() {
     try { return await this.cloudflare.createDevicePostureClient(); }
-    catch { throw new BadGatewayException('CloudGate could not connect using the configured Cloudflare account.'); }
+    catch (error) { throw new BadGatewayException('CloudGate could not connect using the configured Cloudflare account.', { cause: error }); }
   }
 }
 

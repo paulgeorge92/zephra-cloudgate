@@ -31,8 +31,8 @@ export async function saveGatewayLogCheckpoint(
          OR (excluded."windowEnd" = "GatewayLogCheckpoint"."windowEnd"
              AND excluded."lastSuccessfulFetchAt" > "GatewayLogCheckpoint"."lastSuccessfulFetchAt")
     `;
-  } catch {
-    throw new GatewayLogStorageError('SQLite could not record the successful import checkpoint.');
+  } catch (error) {
+    throw new GatewayLogStorageError('SQLite could not record the successful import checkpoint.', { cause: error });
   }
 }
 
@@ -94,7 +94,7 @@ async function insertLogs(
     }, { maxWait: 10_000, timeout: 30_000 });
   } catch (error) {
     if (error instanceof GatewayLogStorageError) throw error;
-    throw new GatewayLogStorageError('SQLite could not save this log page.');
+    throw new GatewayLogStorageError('SQLite could not save this log page.', { cause: error });
   }
   return { inserted, duplicates: rows.length - inserted, expired };
 }

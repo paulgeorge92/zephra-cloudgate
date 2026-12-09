@@ -1,4 +1,4 @@
-import { ConflictException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { ConflictException, Injectable, NotFoundException, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import type { AccessGrantEmail } from '@prisma/client';
 import { isIP } from 'node:net';
 import { getPrivateAccessDestination } from '../applications/application-fields';
@@ -11,6 +11,7 @@ import type { AccessGrantMessage } from './access-grant-email';
 import { AccessGrantsService } from './access-grants.service';
 import { SmtpDeliveryError, SmtpService } from './smtp.service';
 import { pm2Maintenance } from '../updates/update-worker';
+import { logServerError, runWithJob } from '../shared/server-logging';
 
 const intervalMs = 10000;
 const interruptedAfterMs = 5 * 60 * 1000;
@@ -18,7 +19,6 @@ const pageSize = 25;
 
 @Injectable()
 export class AccessGrantMailService implements OnModuleInit, OnModuleDestroy {
-  private readonly logger = new Logger(AccessGrantMailService.name);
   private timer?: NodeJS.Timeout;
   private processing = false;
 
@@ -26,7 +26,9 @@ export class AccessGrantMailService implements OnModuleInit, OnModuleDestroy {
     private readonly grants: AccessGrantsService, private readonly smtp: SmtpService) {}
 
   onModuleInit() {
-    this.timer = setInterval(() => void this.drain().catch(() => this.logger.warn('Could not process the Access grant email queue.')), intervalMs);
+    this.timer = setInterval(() => void runWithJob('Access grant email queue', () => this.drain().catch(error => {
+      logServerError('AccessGrantMailService.drain', error);
+    })), intervalMs);
     this.timer.unref();
   }
 
@@ -74,7 +76,7 @@ export class AccessGrantMailService implements OnModuleInit, OnModuleDestroy {
       for (const row of rows) {
         if (accountId !== await this.cloudflare.getConfiguredAccountId() ||
           await this.db.applicationRollback.findUnique({ where: { slot: 1 }, select: { id: true } })) return;
-        await this.deliver(row);
+        await runWithJob('Access grant email delivery', () => this.deliver(row), row.id);
       }
     } finally {
       this.processing = false;
@@ -118,12 +120,14 @@ export class AccessGrantMailService implements OnModuleInit, OnModuleDestroy {
       if (error instanceof CloudflareRequestError && error.status === 404) {
         return { status: 'CANCELLED', failure: 'The Cloudflare Access application was removed.' };
       }
+      logServerError('AccessGrantMailService.attempt', error, { stage: 'recheck Access' });
       return { status: 'FAILED', failure: 'CloudGate could not recheck Access. Check the Cloudflare connection before retrying.' };
     }
     try {
       await this.smtp.sendGrant(row.recipient, message);
       return { status: 'SENT', failure: null };
     } catch (error) {
+      logServerError('AccessGrantMailService.attempt', error, { stage: 'send email' });
       if (error instanceof SmtpDeliveryError) return { status: error.uncertain ? 'UNCERTAIN' : 'FAILED', failure: error.message };
       return { status: 'UNCERTAIN', failure: 'CloudGate did not receive delivery confirmation. Retrying may send the email twice.' };
     }

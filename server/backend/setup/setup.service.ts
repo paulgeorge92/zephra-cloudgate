@@ -7,6 +7,7 @@ import { CloudflareService } from '../cloudflare/cloudflare.service';
 import { normalizeServerLogoUrl, SERVER_LOGO_MAX_BYTES, serverLogoFilename } from '../shared/server-branding';
 import { createServerLogoStorage } from './server-logo';
 import { mailAddress } from '../mail/mail-address';
+import { logServerError, protectError } from '../shared/server-logging';
 
 const CONFIG_KEYS = {
   CF_ACCOUNT_ID: 'cf_account_id',
@@ -107,8 +108,8 @@ export class SetupService {
         await this.prisma.$executeRawUnsafe(`DELETE FROM "${safeTableName}"`);
       }
       resetStatus = true;
-    } catch (e) {
-      console.log(e);
+    } catch (error) {
+      logServerError('SetupService.resetDatabase', error);
     } finally {
       await this.prisma.$executeRawUnsafe('PRAGMA foreign_keys = ON');
     }
@@ -290,7 +291,8 @@ export class SetupService {
         website: typeof parsed.website === 'string' ? parsed.website : undefined,
         description: typeof parsed.description === 'string' ? parsed.description : undefined,
       };
-    } catch {
+    } catch (error) {
+      logServerError('SetupService.parseServerProfile', protectError(error, [value]));
       return null;
     }
   }
@@ -303,7 +305,9 @@ export class SetupService {
     let apiKey: string;
     try {
       apiKey = decrypt(config[CONFIG_KEYS.CF_GLOBAL_API_KEY] || '').trim();
-    } catch {
+    } catch (error) {
+      logServerError('SetupService.verifyCloudflareCredentials', protectError(error, [config[CONFIG_KEYS.CF_GLOBAL_API_KEY]]),
+        { provider: 'Cloudflare', stage: 'decrypt saved global key' });
       return {
         success: false,
         message: 'The saved Global API Key could not be read. Re-enter your Cloudflare credentials.'

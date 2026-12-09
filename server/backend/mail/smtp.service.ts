@@ -7,6 +7,7 @@ import { accessGrantContent, type AccessGrantMessage } from './access-grant-emai
 import type { MailContent } from './compact-notice';
 import { mailAddress } from './mail-address';
 import { notificationEmailContent, smtpTestContent } from './notification-email';
+import { logServerError, protectError } from '../shared/server-logging';
 
 type SmtpSettings = NonNullable<Awaited<ReturnType<SetupService['getSmtpDeliverySettings']>>>;
 
@@ -15,8 +16,9 @@ function displayName(profile: ServerProfile | null) {
 }
 
 export class SmtpDeliveryError extends Error {
-  constructor(message: string, readonly uncertain = false) {
-    super(message);
+  constructor(message: string, readonly uncertain = false, cause?: unknown) {
+    super(message, { cause });
+    this.name = 'SmtpDeliveryError';
   }
 }
 
@@ -34,7 +36,7 @@ export class SmtpService {
       const brand = await this.brand();
       await this.send(settings, recipient, 'CloudGate SMTP test', await smtpTestContent(recipient, brand), brand.name);
     } catch (error) {
-      throw new BadGatewayException(error instanceof SmtpDeliveryError ? error.message : 'CloudGate could not send the SMTP test email.');
+      throw new BadGatewayException(error instanceof SmtpDeliveryError ? error.message : 'CloudGate could not send the SMTP test email.', { cause: error });
     }
   }
 
@@ -64,8 +66,9 @@ export class SmtpService {
     let pass: string;
     try {
       pass = decrypt(settings.encryptedPassword);
-    } catch {
-      throw new SmtpDeliveryError('CloudGate could not read the saved SMTP password. Save it again in Settings.');
+    } catch (error) {
+      protectError(error, [settings.encryptedPassword]);
+      throw new SmtpDeliveryError('CloudGate could not read the saved SMTP password. Save it again in Settings.', false, error);
     }
     const transport = nodemailer.createTransport({
       host: settings.host, port: settings.port, secure: settings.encryption === 'SSL', requireTLS: settings.encryption === 'TLS',
@@ -77,6 +80,8 @@ export class SmtpService {
       const result = await transport.sendMail({ from: { name: senderName, address: settings.sender }, to: { name: '', address: to }, subject, ...content });
       if (!result.accepted.length || result.rejected.length) throw new SmtpDeliveryError('The SMTP server rejected the recipient.');
     } catch (error) {
+      logServerError('SmtpService.send', protectError(error, [pass, settings.username, settings.encryptedPassword, to, subject, content.text, content.html]),
+        { provider: 'SMTP', stage: 'send' });
       if (error instanceof SmtpDeliveryError) throw error;
       throw smtpError(error);
     } finally {
@@ -87,12 +92,12 @@ export class SmtpService {
 
 function smtpError(error: unknown) {
   const { code, command, responseCode } = (error ?? {}) as { code?: string; command?: string; responseCode?: number };
-  if (code === 'EAUTH') return new SmtpDeliveryError('The SMTP server rejected authentication. Check the username and password.');
+  if (code === 'EAUTH') return new SmtpDeliveryError('The SMTP server rejected authentication. Check the username and password.', false, error);
   if (responseCode && responseCode >= 400 && responseCode < 600) {
-    return new SmtpDeliveryError(`The SMTP server rejected the message (SMTP ${responseCode}). Check the sender and recipient settings.`);
+    return new SmtpDeliveryError(`The SMTP server rejected the message (SMTP ${responseCode}). Check the sender and recipient settings.`, false, error);
   }
   if (code === 'EDNS' || code === 'ECONNECTION' || command === 'CONN' || command === 'STARTTLS' || command?.startsWith('AUTH')) {
-    return new SmtpDeliveryError('CloudGate could not connect to SMTP. Check the host, port, and encryption mode.');
+    return new SmtpDeliveryError('CloudGate could not connect to SMTP. Check the host, port, and encryption mode.', false, error);
   }
-  return new SmtpDeliveryError('CloudGate did not receive delivery confirmation from SMTP. Retrying may send the email twice.', true);
+  return new SmtpDeliveryError('CloudGate did not receive delivery confirmation from SMTP. Retrying may send the email twice.', true, error);
 }

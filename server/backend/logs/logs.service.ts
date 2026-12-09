@@ -11,6 +11,7 @@ import { logGroupKey, logGroupMode, readGatewayGroups } from './gateway-log-grou
 import { readGatewayHistory } from './gateway-log-history';
 import { gatewayEventsCsv, gatewayExportColumns } from './gateway-log-export';
 import { gatewayLogExportLimits } from '../shared/gateway-log-columns';
+import { logServerError } from '../shared/server-logging';
 
 export interface GatewayLogQuery extends GatewayLogFilterQuery {
   cursor?: string;
@@ -103,7 +104,10 @@ export class LogsService {
     if (this.labelCache?.accountId === accountId && this.labelCache.expiresAt > Date.now()) {
       return this.labelCache.data;
     }
-    const data = readGatewayLogLabels(this.cloudflareService, accountId).catch(() => ({ policies: [], devices: [] }));
+    const data = readGatewayLogLabels(this.cloudflareService, accountId).catch(error => {
+      logServerError('LogsService.labelsForAccount', error, { severity: 'warn', provider: 'Cloudflare' });
+      return { policies: [], devices: [] };
+    });
     this.labelCache = { accountId, data, expiresAt: Date.now() + 120_000 };
     return data;
   }

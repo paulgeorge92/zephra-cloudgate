@@ -43,7 +43,7 @@ export class ApplicationDeleteService {
           await this.db.application.update({ where: { id }, data: { deletionProgress: JSON.stringify(journal) } });
         } catch (error) {
           const detail = error instanceof HttpException ? error.message : 'CloudGate could not record the cleanup progress.';
-          throw new BadGatewayException('Cleanup paused at ' + action.item.name + '. ' + detail + ' Review the updated preview to continue.');
+          throw new BadGatewayException('Cleanup paused at ' + action.item.name + '. ' + detail + ' Review the updated preview to continue.', { cause: error });
         }
       }
       try {
@@ -54,8 +54,8 @@ export class ApplicationDeleteService {
           }
           await db.application.delete({ where: { id } });
         });
-      } catch {
-        throw new BadGatewayException('Cloudflare cleanup finished. CloudGate could not remove the local record. Review the preview to continue.');
+      } catch (error) {
+        throw new BadGatewayException('Cloudflare cleanup finished. CloudGate could not remove the local record. Review the preview to continue.', { cause: error });
       }
       return { id };
     });
@@ -257,7 +257,7 @@ export class ApplicationDeleteService {
     try {
       const [ip, hostnames] = await Promise.all([this.cf.getAllPrivateNetworks(), this.cf.getAllPrivateHostnameRoutes()]);
       return { ip: ip.filter(route => !route.deleted_at), hostname: hostnames.filter(route => !route.deleted_at) };
-    } catch { throw new BadGatewayException('CloudGate could not verify Cloudflare private routes.'); }
+    } catch (error) { throw new BadGatewayException('CloudGate could not verify Cloudflare private routes.', { cause: error }); }
   }
 
   private async addresses(zone: string, host: string) {
@@ -295,8 +295,8 @@ export class ApplicationDeleteService {
     }
     const zones = await cfResult('read account DNS zones', () => this.cf.getZones(true));
     for (const zone of zones) {
-      const records = await this.cf.getAllDnsRecords(zone.id).catch(() => {
-        throw new BadGatewayException('CloudGate could not verify all DNS references to the tunnel.');
+      const records = await this.cf.getAllDnsRecords(zone.id).catch((error) => {
+        throw new BadGatewayException('CloudGate could not verify all DNS references to the tunnel.', { cause: error });
       });
       if (records.some(record => record.type === 'CNAME' && pointsToTunnel(record, id) && !dns.has(record.id))) {
         return { name, reason: 'Tunnel has other DNS references' };
@@ -397,7 +397,7 @@ async function cfResult<T>(action: string, request: () => Promise<CloudflareResp
     const response = await request();
     if (!response.success) throw new Error('Cloudflare rejected the request');
     return response.result;
-  } catch { throw new BadGatewayException('CloudGate could not ' + action + '.'); }
+  } catch (error) { throw new BadGatewayException('CloudGate could not ' + action + '.', { cause: error }); }
 }
 
 async function optionalResource<T>(action: string, request: () => Promise<CloudflareResponse<T>>) {

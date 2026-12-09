@@ -145,7 +145,7 @@ export class DevicesService {
           throw new ForbiddenException(`Cloudflare did not grant access to ${resource}. Check the configured Cloudflare permissions.`);
         }
         if (physicalDevice && error.status === 404) throw new NotFoundException('This device was not found in the configured Cloudflare account.');
-        if (error.status === 429) throw new BadGatewayException(`Cloudflare rate-limited ${resource}. Try again shortly.`);
+        if (error.status === 429) throw new BadGatewayException(`Cloudflare rate-limited ${resource}. Try again shortly.`, { cause: error });
       }
     }
     throw new BadGatewayException(`Cloudflare could not load ${resource}. Try again shortly.`);

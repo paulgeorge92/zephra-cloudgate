@@ -17,6 +17,7 @@ import { pruneGatewayLogs } from '../logs/gateway-log-retention';
 import { dnsRankingEnabled, dnsRankingHourMs } from '../logs/gateway-dns-ranking-store';
 import { pm2Maintenance } from '../updates/update-worker';
 import { dnsRankingSchedule, GatewayDnsRankingJob } from './gateway-dns-ranking.job';
+import { logServerError, outsideLogScope, runWithJob } from '../shared/server-logging';
 
 const categoryLabels = { dns: 'DNS', network: 'Network', http: 'HTTP' };
 const maxTimerDelay = 2_147_483_647;
@@ -126,9 +127,13 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
       return;
     }
     const slot = nextLogImportAt(dnsRankingSchedule, new Date(Date.now() - 12 * dnsRankingHourMs));
-    if (slot) void this.runDnsRankings(slot).then(result => {
-      if (result === 'busy') retry();
-    }).catch(error => this.logger.error('DNS blocking policy rankings could not recover the latest scheduled refresh.', error as Error));
+    if (slot) void runWithJob('DNS ranking startup recovery', async () => {
+      try {
+        if (await this.runDnsRankings(slot) === 'busy') retry();
+      } catch (error) {
+        logServerError('CronService.resumeDnsRankings', error);
+      }
+    });
   }
 
   getSchedule(): GatewayLogSchedule {
@@ -165,12 +170,15 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
     if (this.activeImport || this.stopped) return;
     const run = { id: randomUUID(), trigger, startedAt: new Date().toISOString() };
     this.runStatus = { ...run, status: 'running' };
-    this.activeImport = this.runCloudflare24HrLogs(cutoff, trigger === 'scheduled', run.id).then(outcome => {
-      this.runStatus = { ...run, ...outcome };
-    }).catch(() => {
-      this.runStatus = { ...run, status: 'failed', message: 'CloudGate could not complete the Gateway log import.' };
-      this.logger.error('CloudGate could not complete the Gateway log import.');
-    }).finally(() => {
+    this.activeImport = runWithJob('Gateway log import', async () => {
+      try {
+        const outcome = await this.runCloudflare24HrLogs(cutoff, trigger === 'scheduled', run.id);
+        this.runStatus = { ...run, ...outcome };
+      } catch (error) {
+        this.runStatus = { ...run, status: 'failed', message: 'CloudGate could not complete the Gateway log import.' };
+        logServerError('CronService.beginImport', error);
+      }
+    }, run.id).finally(() => {
       this.activeImport = undefined;
     });
     return this.activeImport;
@@ -197,24 +205,26 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
     if (this.stopped || this.jobs.get(label) !== job) return;
     const next = dueAt ?? nextLogImportAt(job.expression)?.getTime();
     if (!next) {
-      this.logger.error(`${label} has no valid occurrence in ${gatewayLogTimeZone}.`);
+      logServerError('CronService.waitForJob', { message: `The job has no valid occurrence in ${gatewayLogTimeZone}.` }, { stage: label });
       return;
     }
     const wait = Math.min(maxTimerDelay, Math.max(0, next - Date.now()));
-    job.timer = setTimeout(async () => {
+    job.timer = outsideLogScope(() => setTimeout(async () => {
       if (this.stopped || this.jobs.get(label) !== job) return;
       if (Date.now() < next) {
         this.waitForJob(label, job, next);
         return;
       }
-      try {
-        if (!pm2Maintenance()) await job.run(new Date(next));
-      } catch (error) {
-        this.logger.error(`${label} failed.`, error as Error);
-      } finally {
-        this.waitForJob(label, job);
-      }
-    }, wait);
+      await runWithJob(label, async () => {
+        try {
+          if (!pm2Maintenance()) await job.run(new Date(next));
+        } catch (error) {
+          logServerError('CronService.waitForJob', error);
+        } finally {
+          this.waitForJob(label, job);
+        }
+      });
+    }, wait));
   }
 
   async runCloudflare24HrLogs(scheduledAt?: Date, retryPending = true, runId: string = randomUUID()) {
@@ -238,7 +248,8 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
         },
       });
       historyId = history.id;
-    } catch {
+    } catch (error) {
+      logServerError('CronService.runCloudflare24HrLogs', error, { stage: 'record import start' });
       problems.push('SQLite could not record the start of the import.');
     }
 
@@ -250,7 +261,8 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
         await this.importCategory('dns', run, dns, saveDnsPage, counts.dns);
         await this.importCategory('network', run, l4, saveNetworkPage, counts.l4);
         await this.importCategory('http', run, http, saveHttpPage, counts.http);
-      } catch {
+      } catch (error) {
+        logServerError('CronService.runCloudflare24HrLogs', error, { stage: 'open Gateway log reader' });
         problems.push('CloudGate could not open a log reader for the configured Cloudflare account.');
       }
     }
@@ -276,19 +288,19 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
               : eventTimes.receivedEvents ? 'unavailable' : null,
             problems, notes,
           },
-        }).then(() => true).catch(() => {
-          this.logger.warn('Could not queue notifications for the Gateway import.');
+        }).then(() => true).catch(error => {
+          logServerError('CronService.runCloudflare24HrLogs', error, { stage: 'queue import notification' });
           return false;
         }) : false;
         if (!queued) await this.prisma.logImportHistory.update({ where: { id: historyId }, data });
-      } catch {
+      } catch (error) {
+        logServerError('CronService.runCloudflare24HrLogs', error, { stage: 'record import outcome' });
         problems.push('SQLite could not record the import outcome.');
       }
     }
 
     const message = [summary, ...problems, ...notes].join(' ');
-    if (problems.length) this.logger.error(message);
-    else this.logger.log(message);
+    this.logger.log(message);
     try {
       await this.notificationsService.create({
         title: problems.length ? 'Cloudflare logs import failed' : 'Cloudflare logs import completed',
@@ -296,8 +308,8 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
         type: 'cron',
         metadata: { job, counts: inserted, duplicates, windows },
       });
-    } catch {
-      this.logger.error('Could not create the Cloudflare logs import notification.');
+    } catch (error) {
+      logServerError('CronService.runCloudflare24HrLogs', error, { stage: 'create in-app import notification' });
     }
     return { status: problems.length ? 'failed' as const : 'success' as const, message };
   }
@@ -340,7 +352,8 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
         if (status === 'PENDING_RETRY' || window.windowEnd >= run.cutoff) return;
       }
       run.notes.push(`${label} catch-up will continue on the next scheduled run.`);
-    } catch {
+    } catch (error) {
+      logServerError('CronService.importCategory', error, { stage: category });
       run.problems.push(`SQLite could not advance ${label} log import history. CloudGate will recheck the window on the next scheduled run.`);
     }
   }
@@ -371,6 +384,7 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
         counts.expired += saved.expired;
       }
     } catch (error) {
+      logServerError('CronService.importWindow', error, { stage: window.category });
       if (error instanceof GatewayLogPageError || error instanceof GatewayLogStorageError) return error.message;
       return 'CloudGate could not complete this log window.';
     }

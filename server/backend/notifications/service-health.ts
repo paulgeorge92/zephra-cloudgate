@@ -2,6 +2,7 @@ import { lookup } from 'node:dns';
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { BlockList, isIP, type LookupFunction } from 'node:net';
+import { logServerError } from '../shared/server-logging';
 
 export type ServiceHealth = 'healthy' | 'failed' | 'unknown';
 
@@ -53,10 +54,14 @@ export function checkOrigin(url: URL): Promise<ServiceHealth> {
     }, response => {
       const status = response.statusCode ?? 0;
       response.destroy();
+      if (status >= 500) logServerError('ServiceHealth.checkOrigin', { message: `Application origin returned HTTP ${status}.` }, { providerStatus: status });
       // A redirect, login challenge, or missing HEAD endpoint still establishes origin reachability.
       resolve(status >= 500 ? 'failed' : status >= 200 ? 'healthy' : 'unknown');
     });
-    request.once('error', error => resolve(error instanceof BlockedOrigin ? 'unknown' : 'failed'));
+    request.once('error', error => {
+      if (!(error instanceof BlockedOrigin)) logServerError('ServiceHealth.checkOrigin', error, { stage: 'probe origin' });
+      resolve(error instanceof BlockedOrigin ? 'unknown' : 'failed');
+    });
     request.end();
   });
 }

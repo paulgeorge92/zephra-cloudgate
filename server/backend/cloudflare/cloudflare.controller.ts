@@ -97,26 +97,7 @@ export class CloudflareController {
   @Post('import')
   async importData(): Promise<RequestResponse<{ result: { users: number; applications: number }; logs: string[] }>> {
     const logs: string[] = [];
-    const originalLog = console.log;
-    const originalError = console.error;
-    console.log = (...args) => {
-      logs.push(args.join(' '));
-      originalLog(...args);
-    };
-    console.error = (...args) => {
-      logs.push('ERROR: ' + args.join(' '));
-      originalError(...args);
-    };
-
-    try {
-      const data = await this.cloudflare.importData();
-      return { success: true, result: { result: data, logs } };
-    } catch (e: unknown) {
-      // Re-throw so the Exception Filter handles it uniformly
-      throw e;
-    } finally {
-      console.log = originalLog;
-      console.error = originalError;
-    }
+    const data = await this.cloudflare.importData(message => { logs.push(message); });
+    return { success: true, result: { result: data, logs } };
   }
 }

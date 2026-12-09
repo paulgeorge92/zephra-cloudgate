@@ -38,8 +38,8 @@ type WarpOrigin = ReturnType<typeof warpOrigin>;
 
 export async function verifyWarpTunnel(cloudflare: CloudflareService, tunnelId: string) {
   if (!tunnelId) throw new BadRequestException('Select a Cloudflare tunnel for the WARP route.');
-  const tunnel = await cloudflare.getTunnel(tunnelId).catch(() => {
-    throw new BadGatewayException('CloudGate could not verify the selected WARP tunnel.');
+  const tunnel = await cloudflare.getTunnel(tunnelId).catch((error) => {
+    throw new BadGatewayException('CloudGate could not verify the selected WARP tunnel.', { cause: error });
   });
   if (!tunnel.success || tunnel.result?.id !== tunnelId || tunnel.result.deleted_at) {
     throw new BadRequestException('Select an active Cloudflare tunnel for the WARP route.');
@@ -50,7 +50,7 @@ export async function findWarpRoute(cloudflare: CloudflareService, target: Pick<
   const route = await (target.cidr ? cloudflare.getPrivateNetworkByIp(target.host) : findHostnameRoute(cloudflare, target.host))
     .catch(error => {
       if (error instanceof ConflictException) throw error;
-      throw new BadGatewayException('CloudGate could not read the existing WARP routes from Cloudflare.');
+      throw new BadGatewayException('CloudGate could not read the existing WARP routes from Cloudflare.', { cause: error });
     });
   if (!route || route.deleted_at) return null;
   if (!route.id || !route.tunnel_id) throw new BadGatewayException('Cloudflare returned an incomplete WARP route.');
@@ -100,8 +100,8 @@ export async function provisionWarpRoute(cloudflare: CloudflareService, target: 
 export async function warpAccessDestination(cloudflare: CloudflareService, target: WarpOrigin): Promise<CloudflareAppPrivateDestination> {
   const settings = { type: 'private' as const, port_range: target.port, ...(target.udp && { l4_protocol: 'udp' as const }) };
   if (!target.cidr) return { ...settings, hostname: target.host };
-  const vnet_id = await cloudflare.getDefaultPrivateNetworkId().catch(() => {
-    throw new BadGatewayException('CloudGate could not verify the default WARP virtual network.');
+  const vnet_id = await cloudflare.getDefaultPrivateNetworkId().catch((error) => {
+    throw new BadGatewayException('CloudGate could not verify the default WARP virtual network.', { cause: error });
   });
   return { ...settings, cidr: target.cidr, vnet_id };
 }

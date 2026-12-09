@@ -75,7 +75,7 @@ export class ApplicationRollbackService {
       } catch (error) {
         const reason = error instanceof RecoveryConflict ? error.message : 'The rollback could not confirm this change. Check Cloudflare connectivity and permissions.';
         await this.db.applicationRollback.update({ where: { id: row.id }, data: { failure: step.label + '. ' + reason } });
-        throw new BadGatewayException('Some Cloudflare changes could not be restored. Review the pending rollback on the Applications page.');
+        throw new BadGatewayException('Some Cloudflare changes could not be restored. Review the pending rollback on the Applications page.', { cause: error });
       }
     }
     // A recreated DNS record can have a new ID. Keep existing ownership links valid.
@@ -96,9 +96,9 @@ export class ApplicationRollbackService {
         }
         await db.applicationRollback.delete({ where: { id: row.id } });
       });
-    } catch {
+    } catch (error) {
       await this.db.applicationRollback.update({ where: { id: row.id }, data: { failure: 'Save the restored application references in SQLite.' } });
-      throw new BadGatewayException('Cloudflare rollback finished. Retry from Applications to finish saving the recovery.');
+      throw new BadGatewayException('Cloudflare rollback finished. Retry from Applications to finish saving the recovery.', { cause: error });
     }
   }
 

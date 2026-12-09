@@ -111,8 +111,9 @@ async function smoke() {
     env: { ...process.env, HOST: '127.0.0.1', PORT: String(port), DATABASE_URL: 'file:./data/data.db', UPLOADS_DIR: './data/uploads' },
   });
   let output = '';
+  let diagnostics = '';
   child.stdout.on('data', chunk => { output += chunk; });
-  child.stderr.on('data', chunk => { output += chunk; });
+  child.stderr.on('data', chunk => { output += chunk; diagnostics += chunk; });
   const closed = once(child, 'close');
   try {
     const base = 'http://127.0.0.1:' + port;
@@ -125,7 +126,30 @@ async function smoke() {
         const page = await fetch(base + '/', { signal: AbortSignal.timeout(15_000) });
         assert.equal(page.status, 200);
         assert.match(await page.text(), /CloudGate/i);
-        console.log('Verified installer checksum, fresh SQLite initialization, existing-install protection, and packaged startup.');
+        const missing = await fetch(base + '/api/v1/logging-smoke/missing?token=private-fixture-query');
+        assert.equal(missing.status, 404);
+        const requestId = missing.headers.get('x-request-id');
+        assert.match(requestId ?? '', /^[0-9a-f-]{36}$/);
+        await missing.arrayBuffer();
+        let event;
+        const loggingDeadline = Date.now() + 3_000;
+        while (!event && Date.now() < loggingDeadline) {
+          const line = diagnostics.split(/\r?\n/).find(item => item.includes('"requestId":"' + requestId + '"'));
+          if (line) event = JSON.parse(line);
+          else await new Promise(resolve => setTimeout(resolve, 50));
+        }
+        assert.equal(event?.event, 'server_error');
+        assert.equal(event.httpStatus, 404);
+        assert.match(event.error.stack, /NotFoundException/);
+        assert.doesNotMatch(diagnostics, /private-fixture-query/);
+        const worker = spawnSync(process.execPath, ['dist-server/server/backend/updates/update-worker.js', target, 'invalid'],
+          { cwd: target, encoding: 'utf8', windowsHide: true });
+        assert.ifError(worker.error);
+        assert.equal(worker.status, 1);
+        const failure = JSON.parse(worker.stderr.trim());
+        assert.equal(failure.action, 'UpdateWorker.main');
+        assert.match(failure.error.stack, /Expected a CloudGate installation and update job ID/);
+        console.log('Verified installer checksum, fresh SQLite initialization, existing-install protection, packaged startup, and server diagnostics.');
         return;
       }
       await new Promise(resolve => setTimeout(resolve, 250));

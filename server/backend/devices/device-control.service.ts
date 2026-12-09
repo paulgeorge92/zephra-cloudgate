@@ -331,7 +331,7 @@ export class DeviceControlService {
 
   private async client() {
     try { return await this.cloudflare.createDeviceProfileClient(); }
-    catch { throw new BadGatewayException('CloudGate could not connect using the configured Cloudflare account.'); }
+    catch (error) { throw new BadGatewayException('CloudGate could not connect using the configured Cloudflare account.', { cause: error }); }
   }
 
   private async verifyAccount(client: Client) {

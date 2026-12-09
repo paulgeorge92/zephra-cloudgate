@@ -15,6 +15,21 @@ CloudGate runs as one Node.js process. The compiled custom server in `dist-serve
 
 Use `.env.example` for placeholders. Keep the deployed `.env` with the instance's protected configuration. For R2 multipart uploads, set `R2_S3_ACCESS_KEY_ID` and `R2_S3_SECRET_ACCESS_KEY` using an R2 token with Object Read & Write for the selected buckets. Restart CloudGate after rotating them. The main Cloudflare integration handles uploads up to 300 MB, bucket management, and downloads.
 
+### Production server errors
+
+CloudGate emits one-line JSON diagnostics to stderr. View them under the Windows account that runs PM2. Replace `cloudgate` with the process name from your ecosystem file.
+
+```powershell
+pm2 describe cloudgate
+pm2 logs cloudgate --err --lines 100 --nostream
+```
+
+`pm2 describe` shows the error log file path. PM2 writes to its configured `error_file` or the service account’s default log directory. Use the PM2 log retention settings for that installation. For a live reproduction, run the log command without `--nostream`.
+
+Open the failing request in the browser’s Network tab, copy its `X-Request-ID` response header, and find that value in the error log. Entries have `action` and may include `handler`, `route`, `httpStatus`, provider metadata, and `error.message`, `error.stack`, and `error.cause`. Scheduled tasks, delivery attempts, and the update worker include `jobId`. Routine request rejections use `warn`; operational failures use `error`. Credentials and request bodies are excluded, and malformed body or database validation errors omit excerpts of submitted values while retaining the diagnostic reason and available stack frames.
+
+If IIS rejects a request before forwarding it, use the IIS log for the corresponding timestamp and request. For CloudGate’s PM2 updater, inspect the separate `cloudgate-update-<job-id>` worker log using the same command. [PM2 log management](https://pm2.keymetrics.io/docs/usage/log-management/)
+
 ## Development and local validation
 
 Use Node.js 22 on x64 to match CI, which pins `22.23.5`. Use the same Node major version for dependency installation and launch so native modules such as `better-sqlite3` match the runtime. When updating a dependency with an install script, review the script and update its version in `package.json` under `allowScripts` for npm 12.

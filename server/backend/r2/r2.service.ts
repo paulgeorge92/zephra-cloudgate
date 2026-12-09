@@ -102,7 +102,7 @@ export class R2Service {
         throw new ConflictException('A bucket already uses this name.');
       }
       const detail = error instanceof CloudflareRequestError ? error.detail : undefined;
-      throw new BadGatewayException(detail ? `Cloudflare could not create the bucket. ${detail}` : 'Cloudflare could not create the bucket.');
+      throw new BadGatewayException(detail ? `Cloudflare could not create the bucket. ${detail}` : 'Cloudflare could not create the bucket.', { cause: error });
     }
   }
 
@@ -264,11 +264,11 @@ export class R2Service {
     } catch (error) {
       if (error instanceof HttpException) throw error;
       if (error instanceof CloudflareRequestError) {
-        if (error.status === 404) throw new NotFoundException('The R2 bucket or object no longer exists.');
-        if (error.status === 413) throw new PayloadTooLargeException('Cloudflare rejected the item because it exceeds the upload limit.');
-        if (error.detail) throw new BadGatewayException(`Could not ${action}. Cloudflare reported: ${error.detail}`);
+        if (error.status === 404) throw new NotFoundException('The R2 bucket or object no longer exists.', { cause: error });
+        if (error.status === 413) throw new PayloadTooLargeException('Cloudflare rejected the item because it exceeds the upload limit.', { cause: error });
+        if (error.detail) throw new BadGatewayException(`Could not ${action}. Cloudflare reported: ${error.detail}`, { cause: error });
       }
-      throw new BadGatewayException(`Could not ${action} in Cloudflare.`);
+      throw new BadGatewayException(`Could not ${action} in Cloudflare.`, { cause: error });
     }
   }
 }

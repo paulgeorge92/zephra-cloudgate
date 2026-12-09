@@ -1,5 +1,6 @@
 import { BadGatewayException, BadRequestException, HttpException, HttpStatus, Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
+import { logServerError } from '../shared/server-logging';
 import type { DashboardWeather, WeatherLocation, WeatherStats } from '../shared/types';
 
 const locationKey = 'weather_location';
@@ -154,7 +155,8 @@ export class WeatherService {
         cache.weather = weather;
         cache.freshUntil = Date.now() + forecastTtlMs;
         cache.nextAttemptAt = cache.freshUntil;
-      }).catch(() => {
+      }).catch(error => {
+        logServerError('WeatherService.getWeather', error, { provider: 'Open-Meteo', stage: 'refresh forecast' });
         cache.nextAttemptAt = Date.now() + retryMs;
       }).finally(() => { cache.pending = undefined; });
     }
@@ -188,16 +190,21 @@ export class WeatherService {
   }
 
   private async request(url: URL) {
-    try { return await fetch(url, { signal: AbortSignal.timeout(4_000), redirect: 'error' }); } catch {
-      throw new BadGatewayException('CloudGate could not connect to Open-Meteo. Try again shortly.');
+    try { return await fetch(url, { signal: AbortSignal.timeout(4_000), redirect: 'error' }); } catch (error) {
+      throw new BadGatewayException('CloudGate could not connect to Open-Meteo. Try again shortly.', { cause: error });
     }
   }
 
   private async readJson(response: Response) {
     if (response.ok) {
-      const data = record(await response.json().catch(() => null));
+      const data = record(await response.json().catch(error => {
+        logServerError('WeatherService.readJson', error, { provider: 'Open-Meteo', stage: 'decode response' });
+        return null;
+      }));
       if (data && data.error !== true) return data;
     }
-    throw new BadGatewayException('Open-Meteo is temporarily unavailable. Try again shortly.');
+    throw new BadGatewayException('Open-Meteo is temporarily unavailable. Try again shortly.', {
+      cause: new Error(`Open-Meteo returned HTTP ${response.status} or an invalid result.`),
+    });
   }
 }

@@ -5,7 +5,9 @@ import {
   HttpException,
   HttpStatus,
 } from '@nestjs/common';
-import { Response } from 'express';
+import type { Request, Response } from 'express';
+import { logRoute } from '../http-logging';
+import { activeRequest, logServerError } from '../server-logging';
 
 @Catch()
 export class HttpExceptionFilter implements ExceptionFilter {
@@ -21,22 +23,24 @@ export class HttpExceptionFilter implements ExceptionFilter {
     const exceptionResponse =
       exception instanceof HttpException ? exception.getResponse() : null;
 
-    const message =
-      typeof exceptionResponse === 'object' && exceptionResponse !== null
-        ? (exceptionResponse as any).message || (exceptionResponse as any).error
-        : exception instanceof Error
-        ? exception.message
-        : 'Internal server error';
+    const body = typeof exceptionResponse === 'object' && exceptionResponse !== null
+      ? exceptionResponse as { message?: string | string[]; error?: string }
+      : null;
+    const message = body?.message || body?.error || (typeof exceptionResponse === 'string' ? exceptionResponse : 'Internal server error');
 
-    // Log the error for internal tracking (optional)
-    if (status === HttpStatus.INTERNAL_SERVER_ERROR) {
-       console.error('[Global Exception Filter]', exception);
+    const request = activeRequest();
+    if (request) request.route = logRoute(ctx.getRequest<Request>()) ?? request.route;
+    const transportError = request?.transportError as { type?: string } | undefined;
+    logServerError('Nest.request', transportError ?? exception, { severity: status < 500 ? 'warn' : 'error', httpStatus: status });
+    if (response.headersSent) {
+      if (!response.writableEnded) response.destroy();
+      return;
     }
 
     response.status(status).json({
       success: false,
       response: null,
-      message: Array.isArray(message) ? message[0] : message, // Handle Nest validation arrays
+      message: transportError?.type === 'entity.parse.failed' ? 'The request body could not be parsed.' : Array.isArray(message) ? message[0] : message,
     });
   }
 }

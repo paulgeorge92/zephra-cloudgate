@@ -88,7 +88,7 @@ export class FirewallService {
       const detail = error instanceof CloudflareRequestError && error.detail;
       const message = detail ? `Cloudflare rejected the Gateway rule. ${detail}` : 'Cloudflare could not create the Gateway rule.';
       if (error instanceof CloudflareRequestError && (error.status === 400 || error.status === 422)) throw new BadRequestException(message);
-      throw new BadGatewayException(message);
+      throw new BadGatewayException(message, { cause: error });
     });
     const rule = response.result;
     if (!response.success || !rule?.id || typeof rule.action !== 'string') {
@@ -181,7 +181,7 @@ export class FirewallService {
 
   private async rulesForOrder(): Promise<CloudflareGatewayRule[]> {
     const { success, result, result_info } = await this.cloudflareService.getGatewayRules()
-      .catch(() => { throw new BadGatewayException('Cloudflare could not load the Gateway rule order.'); });
+      .catch((error) => { throw new BadGatewayException('Cloudflare could not load the Gateway rule order.', { cause: error }); });
     if (!success || !Array.isArray(result) || (result_info?.total_pages ?? 1) > 1 ||
       (result_info?.total_count ?? result.length) !== result.length) {
       throw new BadGatewayException('Cloudflare did not return a complete Gateway rule order.');
@@ -200,7 +200,7 @@ export class FirewallService {
   private async readRule(id: string) {
     const { success, result } = await this.cloudflareService.getGatewayRule(id).catch((error: unknown) => {
       if (error instanceof CloudflareRequestError && error.status === 404) throw new NotFoundException('Gateway rule was removed.');
-      throw new BadGatewayException('Cloudflare could not read the Gateway rule.');
+      throw new BadGatewayException('Cloudflare could not read the Gateway rule.', { cause: error });
     });
     if (!success) throw new BadGatewayException('Cloudflare could not read the Gateway rule.');
     if (result?.id !== id || result.deleted_at) throw new NotFoundException('Gateway rule was removed.');

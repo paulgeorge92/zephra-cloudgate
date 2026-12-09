@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createInterface, type Interface } from 'node:readline';
 import { SYSTEM_STATS_INTERVAL_MS } from '../shared/types';
+import { logServerError } from '../shared/server-logging';
 
 const IDLE_TIMEOUT_MS = 5 * SYSTEM_STATS_INTERVAL_MS;
 const SAMPLE_TIMEOUT_MS = 2 * SYSTEM_STATS_INTERVAL_MS;
@@ -127,8 +128,14 @@ export class WindowsNetworkSampler {
       stream.resolveFirstSample(stream.latest);
       watchForSample();
     });
-    child.on('error', () => this.stop(stream));
-    child.once('close', () => {
+    child.on('error', error => {
+      logServerError('WindowsNetworkSampler.start', error, { severity: 'warn', stage: 'start PowerShell sampler' });
+      this.stop(stream);
+    });
+    child.once('close', code => {
+      if (!stream.stopping && code !== 0 && code !== null) logServerError('WindowsNetworkSampler.start', {
+        code, message: `The PowerShell sampler exited with status ${code}.`,
+      }, { severity: 'warn', stage: 'read network counters' });
       clearTimeout(stream.sampleTimeout);
       lines.close();
       stream.resolveFirstSample(null);

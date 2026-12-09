@@ -26,8 +26,8 @@ export async function loginMethodsPayload(cloudflare: CloudflareService, input: 
   if (input.instantAuth !== undefined && (typeof input.instantAuth !== 'boolean' || (input.instantAuth && input.providerIds.length !== 1))) {
     throw new BadRequestException('Instant Auth requires exactly one login method.');
   }
-  const providers = await cloudflare.getAllAccessIdentityProviders().catch(() => {
-    throw new BadGatewayException('CloudGate could not verify the configured Cloudflare login methods.');
+  const providers = await cloudflare.getAllAccessIdentityProviders().catch((error) => {
+    throw new BadGatewayException('CloudGate could not verify the configured Cloudflare login methods.', { cause: error });
   });
   const available = new Set(providers.map(provider => provider.id));
   if (input.providerIds.some(id => !available.has(id))) {

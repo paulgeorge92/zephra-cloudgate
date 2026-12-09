@@ -5,6 +5,7 @@ import { parseStoredList, validateLocalDestination } from '../applications/appli
 import { CloudflareService } from '../cloudflare/cloudflare.service';
 import type { CloudflareAccessApplication, CloudflareDNSRecord, CloudflareResponse, CloudflareTunnelConfig } from '../cloudflare/cloudflare.types';
 import { PrismaService } from '../prisma.service';
+import { logServerError } from '../shared/server-logging';
 import { ApplicationExposureTypeEnum as Exposure, type ConfirmTunnelHostnameChange, type TunnelHostnameChange, type TunnelHostnamePreview } from '../shared/types';
 
 type TunnelConfig = CloudflareTunnelConfig['config'];
@@ -173,8 +174,8 @@ export class TunnelHostnamesService {
   private async verifyAccess(hostname: string, replacement: string, zones: string[], apps: ReturnType<typeof affectedApplications>) {
     const accessApps = (await Promise.all([
       this.cloudflare.getAllAccessApps(), ...zones.map(zone => this.cloudflare.getAllZoneAccessApps(zone)),
-    ]).catch(() => {
-      throw new BadGatewayException('CloudGate could not check Access coverage for the replacement hostname.');
+    ]).catch((error) => {
+      throw new BadGatewayException('CloudGate could not check Access coverage for the replacement hostname.', { cause: error });
     })).flat();
     const protectedBy = new Set<string>();
     const replacementApps = new Set<string>();
@@ -211,7 +212,7 @@ export class TunnelHostnamesService {
     const [accountApps, zoneApps] = await Promise.all([
       this.cloudflare.getAllAccessApps(),
       zoneId ? this.cloudflare.getAllZoneAccessApps(zoneId) : Promise.resolve<(CloudflareAccessApplication & { id: string })[]>([]),
-    ]).catch(() => { throw new BadGatewayException('CloudGate could not check which Access applications use this hostname.'); });
+    ]).catch((error) => { throw new BadGatewayException('CloudGate could not check which Access applications use this hostname.', { cause: error }); });
     const accountIds = new Set(accountApps.map(app => app.id));
     const candidates = [
       ...accountApps.map(app => ({ app, zone: undefined })),
@@ -360,12 +361,18 @@ export class TunnelHostnamesService {
     } catch (error) {
       let incomplete = accessUncertain;
       for (const restore of restoreAccess.reverse()) {
-        try { await restore(); } catch { incomplete = true; }
+        try { await restore(); } catch (recoveryError) {
+          logServerError('TunnelHostnamesService.execute', recoveryError, { stage: 'restore Access' });
+          incomplete = true;
+        }
       }
       // Restore protection before making the old hostname reachable again.
       if (!incomplete) {
         for (const restore of undo.reverse()) {
-          try { await restore(); } catch { incomplete = true; }
+          try { await restore(); } catch (recoveryError) {
+            logServerError('TunnelHostnamesService.execute', recoveryError, { stage: 'restore routing' });
+            incomplete = true;
+          }
         }
       }
       const removedId = dns.remove?.record.id;
@@ -385,14 +392,17 @@ export class TunnelHostnamesService {
               if (!updated.count) incomplete = true;
             }
           });
-        } catch { incomplete = true; }
+        } catch (recoveryError) {
+          logServerError('TunnelHostnamesService.execute', recoveryError, { stage: 'restore local application links' });
+          incomplete = true;
+        }
       }
-      if (incomplete) throw new BadGatewayException('Some changes could not be safely restored. Check Cloudflare Access, DNS, tunnel ingress, and application links before retrying.');
+      if (incomplete) throw new BadGatewayException('Some changes could not be safely restored. Check Cloudflare Access, DNS, tunnel ingress, and application links before retrying.', { cause: error });
       if (restoredAccessIds.size) {
-        throw new BadGatewayException('The hostname change failed. Cloudflare Access was recreated with a new application ID, and CloudGate links were repaired.');
+        throw new BadGatewayException('The hostname change failed. Cloudflare Access was recreated with a new application ID, and CloudGate links were repaired.', { cause: error });
       }
       if (error instanceof HttpException) throw error;
-      throw new BadGatewayException('CloudGate could not save the hostname change. Applied Cloudflare changes were restored.');
+      throw new BadGatewayException('CloudGate could not save the hostname change. Applied Cloudflare changes were restored.', { cause: error });
     }
   }
 }
@@ -549,5 +559,5 @@ async function cloudflareResult<T>(action: string, request: () => Promise<Cloudf
     const { success, result } = await request();
     if (!success) throw new Error('Cloudflare reported failure');
     return result;
-  } catch { throw new BadGatewayException('CloudGate could not ' + action + '. Check Cloudflare and try again.'); }
+  } catch (error) { throw new BadGatewayException('CloudGate could not ' + action + '. Check Cloudflare and try again.', { cause: error }); }
 }

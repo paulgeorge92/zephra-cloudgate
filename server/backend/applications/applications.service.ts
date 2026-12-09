@@ -133,8 +133,8 @@ export class ApplicationsService {
       const claimed = new Set(linked.map(app => app.accessAppId));
       return remote.map(app => ({ id: app.id, name: app.name || app.id, linked: claimed.has(app.id) }))
         .sort((a, b) => a.name.localeCompare(b.name));
-    } catch {
-      throw new BadGatewayException('Could not load Cloudflare Access applications. You can still save a local application without a link.');
+    } catch (error) {
+      throw new BadGatewayException('Could not load Cloudflare Access applications. You can still save a local application without a link.', { cause: error });
     }
   }
 
@@ -143,21 +143,21 @@ export class ApplicationsService {
       const policies = await this.cloudflare.getAllAccessPolicies();
       return policies.map(({ id, name, decision }) => ({ id, name: name || id, decision }))
         .sort((a, b) => a.name.localeCompare(b.name));
-    } catch {
-      throw new BadGatewayException('Could not load reusable Access policies from Cloudflare. Try again.');
+    } catch (error) {
+      throw new BadGatewayException('Could not load reusable Access policies from Cloudflare. Try again.', { cause: error });
     }
   }
 
   async getLoginMethodOptions() {
-    return this.cloudflare.getAllAccessIdentityProviders().catch(() => {
-      throw new BadGatewayException('Could not load login methods from Cloudflare.');
+    return this.cloudflare.getAllAccessIdentityProviders().catch((error) => {
+      throw new BadGatewayException('Could not load login methods from Cloudflare.', { cause: error });
     });
   }
 
   async getAccessLoginMethods(id: string) {
     if (!/^[\w-]{1,64}$/.test(id)) throw new BadRequestException('Choose a valid Cloudflare Access application.');
-    const selected = await this.cloudflare.getAccessApp(id).catch(() => {
-      throw new BadGatewayException('Could not read login methods from Cloudflare.');
+    const selected = await this.cloudflare.getAccessApp(id).catch((error) => {
+      throw new BadGatewayException('Could not read login methods from Cloudflare.', { cause: error });
     });
     if (!selected.success || selected.result?.id !== id) throw new BadGatewayException('Could not read login methods from Cloudflare.');
     return readLoginMethods(selected.result);
@@ -194,8 +194,8 @@ export class ApplicationsService {
       if (await this.prisma.application.findUnique({ where: { accessAppId: existingAccessId }, select: { id: true } })) {
         throw new ConflictException('That Cloudflare Access application is already linked to a CloudGate application.');
       }
-      const selected = await this.cloudflare.getAccessApp(existingAccessId).catch(() => {
-        throw new BadGatewayException('CloudGate could not verify the selected Access application. Refresh the options or save without a link.');
+      const selected = await this.cloudflare.getAccessApp(existingAccessId).catch((error) => {
+        throw new BadGatewayException('CloudGate could not verify the selected Access application. Refresh the options or save without a link.', { cause: error });
       });
       if (!selected.success || selected.result?.id !== existingAccessId) {
         throw new BadRequestException('The selected Cloudflare Access application could not be found.');
@@ -211,8 +211,8 @@ export class ApplicationsService {
         throw new BadRequestException('Choose a valid reusable Cloudflare Access policy.');
       }
       if (policyId) {
-        const selected = await this.cloudflare.getAccessPolicy(policyId).catch(() => {
-          throw new BadGatewayException('Could not verify the selected Access policy. Refresh the policies and try again.');
+        const selected = await this.cloudflare.getAccessPolicy(policyId).catch((error) => {
+          throw new BadGatewayException('Could not verify the selected Access policy. Refresh the policies and try again.', { cause: error });
         });
         if (!selected.success || selected.result?.id !== policyId) throw new BadRequestException('The selected Access policy could not be found.');
       }

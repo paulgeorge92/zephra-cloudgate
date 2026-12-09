@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
@@ -6,6 +6,7 @@ import { resolve } from 'node:path';
 import { PrismaService } from '../prisma.service';
 import { SetupService } from '../setup/setup.service';
 import type { AppUpdateJob, AppUpdateStatus } from '../shared/types';
+import { logServerError, protectError, runWithJob } from '../shared/server-logging';
 import {
   archiveFor, compareVersions, installedVersion, launchWorker, newPlan, protectDataPaths, readUpdateState,
   releasePlatform, releaseRepo, stableVersion, updateActive, verifyPm2,
@@ -34,7 +35,6 @@ export async function latestPublicRelease(): Promise<Release> {
 export class UpdatesService {
   private readonly root = realpathSync(process.cwd());
   private readonly running = installedVersion(this.root);
-  private readonly logger = new Logger(UpdatesService.name);
   private release?: { checked: number; value: Release | null };
   private checking?: Promise<Release | null>;
   private starting = false;
@@ -45,7 +45,10 @@ export class UpdatesService {
     const cached = this.release;
     const ttl = refresh ? 15_000 : cached?.value ? 15 * 60_000 : 60_000;
     if (cached && Date.now() - cached.checked < ttl) return cached.value;
-    this.checking ??= latestPublicRelease().catch(() => null).then(value => {
+    this.checking ??= latestPublicRelease().catch(error => {
+      logServerError('UpdatesService.discover', error, { provider: 'GitHub', stage: 'check latest release' });
+      return null;
+    }).then(value => {
       this.release = { value, checked: Date.now() };
       return value;
     }).finally(() => { this.checking = undefined; });
@@ -77,7 +80,8 @@ export class UpdatesService {
       if (!plan) return { reason: 'In-app updates require a native Windows or Linux x64 release running as a single PM2 process. Use your normal deployment process here.' };
       await verifyPm2(plan);
       return { plan, reason: null };
-    } catch {
+    } catch (error) {
+      logServerError('UpdatesService.eligibility', error, { stage: 'verify PM2 and runtime paths' });
       return { reason: 'Check the PM2 configuration and ensure the database and uploads are outside the release files.' };
     }
   }
@@ -114,9 +118,10 @@ export class UpdatesService {
       const job: AppUpdateJob = { id: randomUUID(), from: this.running.version, to: input, phase: 'preparing', message: 'Downloading and verifying the release. CloudGate is still online.' };
       try {
         await launchWorker({ ...job, plan, moves: [], stopRequested: false, replacementStarted: false });
-      } catch {
-        this.logger.warn('CloudGate could not confirm that PM2 started the update worker.');
-        throw new ServiceUnavailableException('CloudGate could not confirm the update started. Refresh its status before retrying.');
+      } catch (error) {
+        protectError(error, [plan.proof]);
+        runWithJob('CloudGate update launch', () => logServerError('UpdatesService.start', error, { stage: 'start worker', httpStatus: 503 }), job.id);
+        throw new ServiceUnavailableException('CloudGate could not confirm the update started. Refresh its status before retrying.', { cause: error });
       }
       return job;
     } finally {

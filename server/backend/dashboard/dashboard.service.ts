@@ -7,6 +7,7 @@ import * as fs from 'fs/promises';
 import * as si from 'systeminformation';
 import { getDiskInfo } from 'node-disk-info';
 import { executePowerShellCommand } from '../utils/powershell';
+import { logServerError } from '../shared/server-logging';
 import { sampleNetworkCounters, WindowsNetworkSampler, type NetworkCounterSample, type NetworkCounterWindow } from './windows-network-sampler';
 
 function formatNetworkSpeed(bps: number | null): string {
@@ -48,7 +49,7 @@ export class DashboardService implements OnModuleDestroy {
     const now = Date.now();
     if (now - this.lastCfCheck > 60000 && !this.cfRefreshInFlight) {
       this.cfRefreshInFlight = this.refreshCloudflareCounts()
-        .catch((e) => console.error('Failed to fetch stats from Cloudflare:', e))
+        .catch(error => logServerError('DashboardService.refreshCloudflareCounts', error, { provider: 'Cloudflare' }))
         .finally(() => {
           this.lastCfCheck = Date.now();
           this.cfRefreshInFlight = null;
@@ -106,8 +107,8 @@ export class DashboardService implements OnModuleDestroy {
           ipv6: liveAdapter.ip6
         };
       }
-    } catch (e) {
-      console.error('Failed to determine network interface info from os.networkInterfaces():', e);
+    } catch (error) {
+      logServerError('DashboardService.getNetworkInterfaceName', error);
     }
 
     if (!name) {
@@ -140,7 +141,8 @@ export class DashboardService implements OnModuleDestroy {
         if (!isNaN(interfaceTx)) currentTx += interfaceTx;
       }
       return { currentRx, currentTx };
-    } catch {
+    } catch (error) {
+      logServerError('DashboardService.getLinuxBytes', error);
       return { currentRx: 0, currentTx: 0 };
     }
   }
@@ -269,8 +271,8 @@ export class DashboardService implements OnModuleDestroy {
           this.lastStorageCheck = Date.now();
           return stats;
         })
-        .catch((e) => {
-          console.error('Failed to get disk info', e);
+        .catch(error => {
+          logServerError('DashboardService.refreshStorageStats', error);
           this.lastStorageCheck = Date.now();
           return this.storageStats;
         })
@@ -285,7 +287,8 @@ export class DashboardService implements OnModuleDestroy {
 
     try {
       return await this.withTimeout(this.storageRefreshInFlight, 1500);
-    } catch {
+    } catch (error) {
+      logServerError('DashboardService.getStorageStats', error, { severity: 'warn', stage: 'wait for disk measurements' });
       return [];
     }
   }

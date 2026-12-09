@@ -1,10 +1,11 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { CloudflareService } from '../cloudflare/cloudflare.service';
 import type { CloudflareAccessPolicy } from '../cloudflare/cloudflare.types';
 import { PrismaService } from '../prisma.service';
 import { AccessGrantRules } from './access-grant-rules';
 import { SmtpService } from './smtp.service';
+import { logServerError } from '../shared/server-logging';
 
 type Snapshot = { accountId: string; policies: CloudflareAccessPolicy[] };
 type LinkedSnapshot = { id: string; name: string; before: Snapshot };
@@ -12,8 +13,6 @@ type GrantEmail = Pick<Prisma.AccessGrantEmailCreateManyInput, 'accountId' | 'ac
 
 @Injectable()
 export class AccessGrantsService {
-  private readonly logger = new Logger(AccessGrantsService.name);
-
   constructor(private readonly cloudflare: CloudflareService, private readonly smtp: SmtpService, private readonly db: PrismaService) {}
 
   async snapshot(accessAppId?: string | null): Promise<Snapshot | undefined> {
@@ -23,8 +22,8 @@ export class AccessGrantsService {
       if (!accountId) return;
       const policies = accessAppId ? await this.applicationPolicies(accessAppId) : [];
       return { accountId, policies };
-    } catch {
-      this.logger.warn('Could not capture the previous Access policies for grant email.');
+    } catch (error) {
+      logServerError('AccessGrantsService.snapshot', error, { stage: 'capture previous policies' });
     }
   }
 
@@ -39,13 +38,13 @@ export class AccessGrantsService {
         try {
           const policies = await this.applicationPolicies(app.id);
           if (policies.some(policy => policy.id === policyId)) linked.push({ id: app.id, name: app.name, before: { ...before, policies } });
-        } catch {
-          this.logger.warn('Could not verify a linked application for grant email.');
+        } catch (error) {
+          logServerError('AccessGrantsService.snapshotLinked', error, { stage: 'verify linked application' });
         }
       }
       return linked;
-    } catch {
-      this.logger.warn('Could not verify applications linked to the reusable policy for grant email.');
+    } catch (error) {
+      logServerError('AccessGrantsService.snapshotLinked', error, { stage: 'list linked applications' });
       return [];
     }
   }
@@ -59,8 +58,8 @@ export class AccessGrantsService {
       const after = await this.applicationPolicies(accessAppId);
       const recipients = await new AccessGrantRules(this.cloudflare).newlyAllowed(before.policies, after);
       return recipients.map(recipient => ({ accountId: before.accountId, accessAppId, applicationName, recipient }));
-    } catch {
-      this.logger.warn('Could not verify new Access grants for email after the Cloudflare change.');
+    } catch (error) {
+      logServerError('AccessGrantsService.prepare', error, { stage: 'verify new grants' });
       return [];
     }
   }
@@ -70,8 +69,8 @@ export class AccessGrantsService {
     for (const app of linked) emails.push(...await this.prepare(app.before, app.id, app.name));
     try {
       await this.enqueue(this.db, emails);
-    } catch {
-      this.logger.warn('The reusable policy was saved but its grant emails could not be queued.');
+    } catch (error) {
+      logServerError('AccessGrantsService.queueLinked', error, { stage: 'queue grant emails' });
     }
   }
 

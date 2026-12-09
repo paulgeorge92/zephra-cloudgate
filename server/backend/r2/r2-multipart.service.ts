@@ -1,5 +1,5 @@
 import {
-  BadGatewayException, BadRequestException, ConflictException, Injectable, Logger, NotFoundException,
+  BadGatewayException, BadRequestException, ConflictException, Injectable, NotFoundException,
   OnModuleDestroy, OnModuleInit, PayloadTooLargeException, ServiceUnavailableException,
 } from '@nestjs/common';
 import { AbortMultipartUploadCommand, CompleteMultipartUploadCommand, CreateMultipartUploadCommand, S3Client, UploadPartCommand } from '@aws-sdk/client-s3';
@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import type { Readable } from 'node:stream';
 import { R2_MAX_UPLOAD_BYTES, R2_MULTIPART_MAX_BYTES, R2_MULTIPART_PART_BYTES, r2ObjectName } from '../shared/r2-objects';
 import type { R2MultipartStart, R2Object } from '../shared/types';
+import { logServerError, runWithJob } from '../shared/server-logging';
 import { objectContentType, R2Service } from './r2.service';
 
 const lifetime = 30 * 60_000;
@@ -31,7 +32,6 @@ type Upload = {
 @Injectable()
 export class R2MultipartService implements OnModuleInit, OnModuleDestroy {
   private readonly uploads = new Map<string, Upload>();
-  private readonly logger = new Logger(R2MultipartService.name);
   private starting = 0;
   private timer?: NodeJS.Timeout;
 
@@ -41,7 +41,9 @@ export class R2MultipartService implements OnModuleInit, OnModuleDestroy {
     this.timer = setInterval(() => {
       for (const upload of this.uploads.values()) {
         if (!upload.active && (upload.expiresAt <= Date.now() || upload.controller.signal.aborted)) {
-          void this.discard(upload).catch(() => this.logger.warn('Could not clean up an incomplete R2 upload. CloudGate will retry.'));
+          void runWithJob('R2 upload cleanup', () => this.discard(upload).catch(error => {
+            logServerError('R2MultipartService.discard', error, { provider: 'Cloudflare R2', stage: 'expire upload' });
+          }), upload.id);
         }
       }
     }, 60_000);
@@ -50,7 +52,9 @@ export class R2MultipartService implements OnModuleInit, OnModuleDestroy {
 
   async onModuleDestroy() {
     clearInterval(this.timer);
-    await Promise.allSettled(Array.from(this.uploads.values(), upload => this.discard(upload)));
+    await Promise.all(Array.from(this.uploads.values(), upload => runWithJob('R2 shutdown cleanup', () => this.discard(upload).catch(error => {
+      logServerError('R2MultipartService.onModuleDestroy', error, { provider: 'Cloudflare R2' });
+    }), upload.id)));
   }
 
   enabled() {
@@ -93,9 +97,10 @@ export class R2MultipartService implements OnModuleInit, OnModuleDestroy {
           };
           this.uploads.set(upload.id, upload);
           return upload;
-        } catch {
+        } catch (error) {
           client.destroy();
-          throw new BadGatewayException('Could not start the R2 multipart upload. Check the configured S3 credentials.');
+          logServerError('R2MultipartService.start', error, { provider: 'Cloudflare R2', stage: 'start multipart', bytes: size });
+          throw new BadGatewayException('Could not start the R2 multipart upload. Check the configured S3 credentials.', { cause: error });
         }
       });
       if (signal.aborted) {
@@ -137,8 +142,10 @@ export class R2MultipartService implements OnModuleInit, OnModuleDestroy {
         }), { abortSignal: AbortSignal.any([signal, connection, AbortSignal.timeout(requestTimeout)]) });
         if (!ETag) throw new Error('Missing R2 ETag');
         upload.parts.set(number, ETag);
-      } catch {
-        throw new BadGatewayException('R2 could not confirm this upload part.');
+      } catch (error) {
+        logServerError('R2MultipartService.uploadPart', error, { provider: 'Cloudflare R2', part: number, bytes: length,
+          severity: signal.aborted || connection.aborted ? 'warn' : 'error' });
+        throw new BadGatewayException('R2 could not confirm this upload part.', { cause: error });
       }
     });
   }
@@ -157,8 +164,8 @@ export class R2MultipartService implements OnModuleInit, OnModuleDestroy {
         }), { abortSignal: AbortSignal.any([signal, AbortSignal.timeout(requestTimeout)]) });
       } catch (error) {
         const status = (error as { $metadata?: { httpStatusCode?: number } })?.$metadata?.httpStatusCode;
-        if (status === 412 || status === 409) throw new ConflictException('A file already uses this name or was changed during upload.');
-        throw new BadGatewayException('R2 could not confirm completion. Refresh the folder before retrying.');
+        if (status === 412 || status === 409) throw new ConflictException('A file already uses this name or was changed during upload.', { cause: error });
+        throw new BadGatewayException('R2 could not confirm completion. Refresh the folder before retrying.', { cause: error });
       }
       this.release(upload);
       return {
@@ -204,7 +211,7 @@ export class R2MultipartService implements OnModuleInit, OnModuleDestroy {
       try {
         await upload.client.send(new AbortMultipartUploadCommand(upload.params), { abortSignal: AbortSignal.timeout(15_000) });
       } catch (error) {
-        if ((error as Error)?.name !== 'NoSuchUpload') throw new BadGatewayException('CloudGate will retry cleanup of the unfinished R2 upload.');
+        if ((error as Error)?.name !== 'NoSuchUpload') throw new BadGatewayException('CloudGate will retry cleanup of the unfinished R2 upload.', { cause: error });
       }
       this.release(upload);
     })().finally(() => { upload.cleanup = undefined; });
