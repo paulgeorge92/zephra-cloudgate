@@ -16,6 +16,7 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Changed
 
+- Refresh Top blocking DNS policies at 01:00 and 13:00 IST independently of log imports. Reuse exact counts for four preset windows and preserve on-demand filtering.
 - Show Gateway policy names and amber Bypass actions in Logs. Add searchable identity and policy filters, ranking drill-downs, and the latest successful import window end to each traffic tab.
 - Show the first and last fetched event times in IST and the elapsed import time in Gateway log fetch emails.
 - Load Gateway log totals and the first page of events before running chart and ranking queries for the selected date range and filters.

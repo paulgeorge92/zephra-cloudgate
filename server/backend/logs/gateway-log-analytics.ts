@@ -9,8 +9,7 @@ import { readHttpInsights } from './gateway-log-activity';
 import type { GatewayLogRange } from './gateway-log-range';
 import { gatewayLogTableNames } from './gateway-log-retention';
 import { gatewayLogFilterSql, gatewayLogPolicySql, gatewayLogTargetSql } from './gateway-log-filters';
-
-const rankingLimit = 5;
+import { gatewayRankingLimit, readDnsPolicyRanking, usesDnsPolicySummary } from './gateway-dns-ranking';
 
 function eventRange(accountId: string, range: GatewayLogRange) {
   return Prisma.sql`"sourceAccountId" = ${accountId}
@@ -101,8 +100,10 @@ async function trafficRankings(
     { kind: 'policy', field: Prisma.sql`policy`, condition: Prisma.sql`decision = 'Block'` },
   ] as const;
   const kinds = !overview || category === 'dns' ? ranked : ranked.filter(({ kind }) => kind === 'target');
+  const usePolicySummary = category === 'dns' && usesDnsPolicySummary(range, filters);
+  const rawKinds = usePolicySummary ? kinds.filter(({ kind }) => kind !== 'policy') : kinds;
   // Each aggregate can use the account/time index without retaining copies of all matching events.
-  const groups = kinds.map(({ kind, field, condition }) => Prisma.sql`
+  const groups = rawKinds.map(({ kind, field, condition }) => Prisma.sql`
     SELECT ${kind} AS "kind", ${field} AS "value", COUNT(*) AS "count"
     FROM events WHERE length(${field}) BETWEEN 1 AND 255 AND ${condition}
     GROUP BY ${field}
@@ -116,11 +117,13 @@ async function trafficRankings(
     ), groups AS (${Prisma.join(groups, ' UNION ALL ')}), ranked AS (
       SELECT *, row_number() OVER (PARTITION BY "kind" ORDER BY "count" DESC, "value") AS "position" FROM groups
     )
-    SELECT "kind", "value", "count" FROM ranked WHERE "position" <= ${rankingLimit} ORDER BY "kind", "position"
+    SELECT "kind", "value", "count" FROM ranked WHERE "position" <= ${gatewayRankingLimit} ORDER BY "kind", "position"
   `;
+  const policies = usePolicySummary ? await readDnsPolicyRanking(prisma, accountId, range) : null;
   return kinds.map(({ kind }) => ({
     category, kind,
-    entries: rows.filter(row => row.kind === kind).map(row => ({ value: row.value, count: Number(row.count) })),
+    entries: kind === 'policy' && policies ? policies :
+      rows.filter(row => row.kind === kind).map(row => ({ value: row.value, count: Number(row.count) })),
   }));
 }
 
@@ -142,7 +145,7 @@ export async function readGatewayAnalytics(
     const http = await readHttpInsights(prisma, accountId, { from, to, startMs: range.start, endMs: range.end }, undefined, filters);
     rankings.push({
       category: 'http', kind: 'uniqueHttpHosts',
-      entries: http.users.slice(0, rankingLimit).map(({ email, uniqueHosts }) => ({ value: email, count: uniqueHosts })),
+      entries: http.users.slice(0, gatewayRankingLimit).map(({ email, uniqueHosts }) => ({ value: email, count: uniqueHosts })),
     });
   }
   return { from, to, series, rankings };

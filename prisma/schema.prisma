@@ -318,6 +318,24 @@ model GatewayLogImportWindow {
   @@id([accountId, category, windowStart])
 }
 
+model GatewayDnsRankingHour {
+  accountId String
+  hourMs    BigInt
+  counts    String?
+
+  @@id([accountId, hourMs])
+}
+
+model GatewayDnsRankingRefresh {
+  accountId         String  @id
+  revision          BigInt  @default(0)
+  publishedRevision BigInt?
+  lastSlotMs        BigInt?
+  leaseToken        String?
+  leaseUntilMs      BigInt?
+  snapshots         String?
+}
+
 model GatewayNotificationDelivery {
   id           String   @id @default(uuid())
   accountId    String

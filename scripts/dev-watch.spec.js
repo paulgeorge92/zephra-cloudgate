@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const { spawn, spawnSync } = require('node:child_process');
 const { createHash, randomUUID } = require('node:crypto');
-const { copyFileSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
+const { copyFileSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
@@ -205,6 +205,8 @@ test('SQLite startup provisions traffic tables on fresh and legacy databases wit
     for (const table of tables) assert.equal(db.prepare('SELECT name FROM sqlite_master WHERE type = ? AND name = ?').get('table', table)?.name, table);
     db.exec(`
       DROP TABLE "_prisma_migrations";
+      DROP TABLE "GatewayDnsRankingHour";
+      DROP TABLE "GatewayDnsRankingRefresh";
       INSERT INTO "Configuration" (id, name, value) VALUES ('legacy-setting', 'instance-name', 'Existing CloudGate');
       INSERT INTO "LogImportHistory" (id, job_name, started_at, status) VALUES ('existing-run', 'cloudflare24HrLogs', CURRENT_TIMESTAMP, 'FAILED');
       INSERT INTO "LogImportHistory" (id, job_name, started_at, status) VALUES ('unknown-run', 'cloudflare24HrLogs', CURRENT_TIMESTAMP, 'SUCCESS');
@@ -244,6 +246,8 @@ test('SQLite startup provisions traffic tables on fresh and legacy databases wit
       body: 'Pending body', status: 'PENDING', emailDetails: null,
     });
     assert.equal(db.prepare('SELECT count(*) AS count FROM "CloudflareHTTPLog"').get().count, 0);
+    assert.equal(db.prepare('SELECT count(*) AS count FROM "GatewayDnsRankingHour"').get().count, 0);
+    assert.equal(db.prepare('SELECT count(*) AS count FROM "GatewayDnsRankingRefresh"').get().count, 0);
     assert.ok(db.pragma('index_list(CloudflareHTTPLog)').some(index => index.name === 'CloudflareHTTPLog_request_id_key' && index.unique));
     assert.ok(db.pragma('index_list(CloudflareDNSLog)').some(index => index.name === 'CloudflareDNSLog_sourceAccountId_eventTimeMs_id_idx'));
     assert.deepEqual(db.prepare('SELECT datetime, eventTimeMs, sourceAccountId FROM "CloudflareDNSLog"').get(), {
@@ -255,7 +259,7 @@ test('SQLite startup provisions traffic tables on fresh and legacy databases wit
 test('adopted portable databases apply future additive migrations once and preserve existing rows', t => {
   const { inspect, run, cwd } = prismaDatabaseFixture(t);
   assert.equal(run().status, 0);
-  inspect(db => db.exec('DROP TABLE "_prisma_migrations"'));
+  inspect(db => db.exec('DROP TABLE "_prisma_migrations"; DROP TABLE "GatewayDnsRankingHour"; DROP TABLE "GatewayDnsRankingRefresh";'));
   const name = '20261209000000_test_future_upgrade';
   const migration = path.join(cwd, 'prisma', 'migrations', name);
   mkdirSync(migration);
@@ -271,6 +275,42 @@ test('adopted portable databases apply future additive migrations once and prese
     assert.equal(db.prepare('SELECT COUNT(*) AS count FROM "_prisma_migrations" WHERE migration_name = ?').get(name).count, 1);
     assert.equal(db.prepare('SELECT value FROM "Configuration" WHERE id = ?').get('config-1').value, 'test-value');
   });
+});
+
+test('the DNS-ranking migration preserves managed data and leaves the pre-upgrade SQLite backup recoverable', async t => {
+  const { inspect, run, env, cwd } = prismaDatabaseFixture(t);
+  const name = '20261209000000_cache_dns_policy_rankings';
+  const migration = path.join(cwd, 'prisma', 'migrations', name);
+  const pending = path.join(cwd, name);
+  renameSync(migration, pending);
+  const initial = run();
+  assert.equal(initial.status, 0, initial.stderr);
+  const readRows = db => ({
+    dns: db.prepare('SELECT * FROM "CloudflareDNSLog"').all(),
+    config: db.prepare('SELECT * FROM "Configuration"').all(),
+    history: db.prepare('SELECT * FROM "LogImportHistory"').all(),
+  });
+  const rows = inspect(readRows);
+  const backupPath = path.join(cwd, 'pre-ranking-upgrade.db');
+  const source = new Database(env.DATABASE_URL.slice(5), { readonly: true, fileMustExist: true });
+  try { await source.backup(backupPath); } finally { source.close(); }
+  renameSync(pending, migration);
+  for (let i = 0; i < 2; i++) {
+    const migrated = run();
+    assert.equal(migrated.status, 0, migrated.stderr);
+  }
+  inspect(db => {
+    assert.deepEqual(readRows(db), rows);
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM "_prisma_migrations" WHERE migration_name=?').get(name).count, 1);
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM "GatewayDnsRankingHour"').get().count, 0);
+    assert.equal(db.pragma('quick_check', { simple: true }), 'ok');
+  });
+  const backup = new Database(backupPath, { readonly: true, fileMustExist: true });
+  try {
+    assert.deepEqual(readRows(backup), rows);
+    assert.equal(backup.prepare('SELECT COUNT(*) AS count FROM "_prisma_migrations" WHERE migration_name=?').get(name).count, 0);
+    assert.equal(backup.pragma('quick_check', { simple: true }), 'ok');
+  } finally { backup.close(); }
 });
 
 test('failed managed migrations roll back both schema changes and history', t => {

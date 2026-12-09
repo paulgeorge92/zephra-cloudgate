@@ -14,7 +14,9 @@ import { formatGatewayLogTime } from '../shared/gateway-log-time';
 import { gatewayLogTimeZone, type GatewayLogCategory, type GatewayLogRun, type GatewayLogSchedule } from '../shared/types';
 import { nextLogImportAt } from './log-import-schedule';
 import { pruneGatewayLogs } from '../logs/gateway-log-retention';
+import { dnsRankingEnabled, dnsRankingHourMs } from '../logs/gateway-dns-ranking-store';
 import { pm2Maintenance } from '../updates/update-worker';
+import { dnsRankingSchedule, GatewayDnsRankingJob } from './gateway-dns-ranking.job';
 
 const categoryLabels = { dns: 'DNS', network: 'Network', http: 'HTTP' };
 const maxTimerDelay = 2_147_483_647;
@@ -59,6 +61,8 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
   private schedule?: Omit<GatewayLogSchedule, 'nextRunAt'>;
   private runStatus: GatewayLogRun | null = null;
   private activeImport?: Promise<void>;
+  private rankingStartup?: NodeJS.Timeout;
+  private rankingRun?: ReturnType<GatewayDnsRankingJob['run']>;
 
   constructor(
     private readonly configService: ConfigService,
@@ -67,6 +71,7 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
     private readonly notificationsService: NotificationsService,
     @Optional() private readonly gatewayNotifications?: GatewayNotificationService,
     @Optional() private readonly serviceMonitor?: ServiceMonitorService,
+    @Optional() private readonly dnsRankings?: GatewayDnsRankingJob,
   ) {}
 
   async onModuleInit() {
@@ -85,12 +90,45 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
     const fromEnv = this.configService.get<string>(importJob.envKey);
     const saved = await this.prisma.configuration.findFirst({ where: { name: scheduleKey }, orderBy: { id: 'asc' } });
     this.applySchedule(saved?.value || fromEnv || importJob.defaultSchedule, saved?.value ? 'saved' : fromEnv ? 'environment' : 'default');
+
+    if (this.dnsRankings && dnsRankingEnabled()) {
+      this.scheduleJob('DNS blocking policy rankings', dnsRankingSchedule, async date => { await this.runDnsRankings(date); });
+      this.resumeDnsRankings();
+    }
   }
 
-  onModuleDestroy() {
+  async onModuleDestroy() {
     this.stopped = true;
+    clearTimeout(this.rankingStartup);
     for (const job of this.jobs.values()) clearTimeout(job.timer);
     this.jobs.clear();
+    await this.rankingRun?.catch(() => undefined);
+  }
+
+  private async runDnsRankings(slot: Date) {
+    if (this.rankingRun) await this.rankingRun;
+    if (this.stopped || pm2Maintenance()) return;
+    this.rankingRun ??= this.dnsRankings?.run(slot, () => this.stopped || pm2Maintenance()).finally(() => {
+      this.rankingRun = undefined;
+    });
+    return this.rankingRun;
+  }
+
+  private resumeDnsRankings() {
+    if (this.stopped) return;
+    const retry = () => {
+      if (this.stopped) return;
+      this.rankingStartup = setTimeout(() => this.resumeDnsRankings(), 30_000);
+      this.rankingStartup.unref();
+    };
+    if (pm2Maintenance()) {
+      retry();
+      return;
+    }
+    const slot = nextLogImportAt(dnsRankingSchedule, new Date(Date.now() - 12 * dnsRankingHourMs));
+    if (slot) void this.runDnsRankings(slot).then(result => {
+      if (result === 'busy') retry();
+    }).catch(error => this.logger.error('DNS blocking policy rankings could not recover the latest scheduled refresh.', error as Error));
   }
 
   getSchedule(): GatewayLogSchedule {

@@ -140,6 +140,7 @@ The main feature modules are listed here.
   - A failed first attempt persists as `PENDING_RETRY` for a later scheduled occurrence. A second failure records `SKIPPED` and releases the category to process newer windows. The last successful checkpoint advances only when a window completes, including successful empty windows. Completing the window and updating the success checkpoint share a transaction. Leases keep overlapping processes from making competing attempts.
   - Run history and the in-app notification include retry and skip outcomes with their category and time range. Notification metadata records exact UTC bounds and attempt counts. The SQLite initializer and Prisma migrations both provision the window and checkpoint tables.
   - A separate midnight IST job prunes Gateway traffic older than 365 days from event time in SQLite batches. Reads exclude expired rows immediately and imports ignore events past the same cutoff.
+  - Top blocking DNS policies has its own 01:00 and 13:00 IST job. It stores exact account-scoped hourly counts and four preset snapshots for 24 hours, 7 days, 30 days, and 365 days. Import and retention transactions invalidate the hours they actually change. A SQLite lease guards refresh and startup resumes overdue work. The Logs API validates whether a snapshot still covers the same events, otherwise it combines clean hours with raw edges and dirty hours. Filtered and other ranges use the existing on-demand query. [Ranking design and validation](SQLite-DNS-Rankings.md)
   - Weekly Gateway insights are scheduled on Mondays at 18:00 IST. The digest reports the preceding Monday–Sunday IST calendar week from imported events and marks incomplete coverage by category.
 - `r2`: Cloudflare R2 bucket/object/domain operations.
   - The bucket browser groups exact object keys by their slash-delimited prefixes. A zero-byte object whose key ends in a slash is an explicit folder marker. **Add folder** creates the marker through authenticated `POST /api/v1/r2/:bucket/folders`. Empty-folder deletion verifies the exact marker and checks the entire prefix before deleting it. Implicit folders disappear when their last object is removed.
@@ -174,6 +175,7 @@ Prisma uses SQLite through `@prisma/adapter-better-sqlite3`. `PrismaService` res
 | `CloudflareHTTPLog` | Imported HTTP logs; unique `request_id` |
 | `LogImportHistory` | Gateway import run lifecycle with account, trigger, timestamps, and a running lease |
 | `GatewayLogCheckpoint` | Last successful fetch and completed window end keyed by Cloudflare account and log category |
+| `GatewayDnsRankingHour`, `GatewayDnsRankingRefresh` | Rebuildable DNS policy counts keyed by account and UTC hour, with versioned preset snapshots and a per-account refresh lease |
 | `GatewayLogImportWindow` | Per-account and category time ranges, attempt counts, recovery state, and error details |
 | `GatewayLogImportAttempt` | Durable per-run window outcomes keyed by run ID, category, and window start |
 | `GatewayNotificationDelivery` | Email and Telegram queue and per-channel acceptance or failure, keyed by account and event |

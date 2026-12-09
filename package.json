@@ -7,6 +7,7 @@
     "build": "npm run prisma:generate && next build && tsc -p tsconfig.server.json",
     "start": "node dist-server/server/index.js",
     "test": "node scripts/test.js",
+    "benchmark:dns-rankings": "node scripts/benchmark-dns-rankings.js",
     "db:init": "node scripts/init-sqlite.js",
     "release": "node scripts/create-release.js",
     "release:smoke": "node scripts/smoke-release.js",

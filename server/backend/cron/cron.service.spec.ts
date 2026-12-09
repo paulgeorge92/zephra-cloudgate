@@ -24,6 +24,9 @@ import { SetupService } from '../setup/setup.service';
 import { CronService } from './cron.service';
 import { saveDnsPage, saveGatewayLogCheckpoint, saveHttpPage, saveNetworkPage } from './gateway-log-storage';
 import { claimGatewayLogWindow, completeGatewayLogWindow, renewGatewayLogWindow } from './gateway-log-windows';
+import { GatewayDnsRankingJob } from './gateway-dns-ranking.job';
+import { gatewayLogRange } from '../logs/gateway-log-range';
+import { readDnsPolicyRanking, readRawDnsPolicyRanking, refreshDnsPolicyRankings } from '../logs/gateway-dns-ranking';
 
 const epoch = 1_780_000_000;
 const accountId = 'a'.repeat(32);
@@ -99,6 +102,122 @@ test('the scheduled job fires on the IST minute and stops when its module closes
   cron.onModuleDestroy();
   t.mock.timers.tick(86_400_000);
   assert.equal(run.mock.callCount(), 1);
+});
+
+test('DNS rankings catch up on startup and run at 01:00 and 13:00 IST on their own schedule', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: new Date('2026-12-08T19:29:59.500Z') });
+  const config = new ConfigService({ CRON_CLOUDFLARE_24HR_LOGS: 'invalid' });
+  const prisma = { configuration: { findFirst: async () => null } } as unknown as PrismaService;
+  const times: string[] = [];
+  const rankings = { run: async (slot: Date) => { times.push(slot.toISOString()); return 'current'; } } as GatewayDnsRankingJob;
+  const cron = new CronService(config, {} as CloudflareService, prisma, {} as NotificationsService, undefined, undefined, rankings);
+  const imports = t.mock.method(cron, 'runCloudflare24HrLogs', async () => ({ status: 'success', message: 'Done' }));
+  await cron.onModuleInit();
+  assert.deepEqual(times, ['2026-12-08T07:30:00.000Z']);
+  t.mock.timers.tick(500);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  t.mock.timers.tick(dayMs / 2);
+  assert.deepEqual(times, ['2026-12-08T07:30:00.000Z', '2026-12-08T19:30:00.000Z', '2026-12-09T07:30:00.000Z']);
+  assert.equal(imports.mock.callCount(), 0);
+  await cron.onModuleDestroy();
+  t.mock.timers.tick(dayMs);
+  assert.equal(times.length, 3);
+});
+
+test('DNS policy rankings match raw counts across snapshots, partial hours, late writes, and weeks without imports', async t => {
+  const { prisma } = await fixture(t);
+  const hourMs = 3_600_000;
+  t.mock.timers.enable({ apis: ['Date'], now: firstCutoff });
+  const base = await exampleLog(prisma, 'dns', 'rank');
+  const policy = '8d29be50-7988-4025-b60d-6212a3026501';
+  const blocked = (query_id: string, ms: number, policy_uuid = policy, decision = 'blockedRule') => ({
+    ...base, query_id, datetime: (firstCutoff.getTime() + ms) / 1000, policy_uuid, decision,
+  } as unknown as CloudflareDNSLog);
+  const entries = [blocked('old-edge', -dayMs + 120_000), blocked('hour-a', -hourMs - 300_000, policy.replaceAll('-', '')),
+    blocked('hour-b', -hourMs * 2), blocked('other', -hourMs, 'another-policy'), blocked('allow', -hourMs, policy, 'allowedRule'),
+    blocked('end-edge', -60_000), blocked('future', 120_000), blocked('unattributed-policy', -hourMs, '')];
+  assert.equal((await saveDnsPage(prisma, entries, accountId)).inserted, entries.length);
+  await saveDnsPage(prisma, [blocked('different-account', -hourMs, policy)], 'b'.repeat(32));
+
+  const refresh = () => refreshDnsPolicyRankings(prisma, accountId, new Date(), () => false);
+  assert.equal(await refresh(), 'refreshed');
+  assert.equal(await refresh(), 'current');
+  const state = await prisma.gatewayDnsRankingRefresh.findUniqueOrThrow({ where: { accountId } });
+  assert.equal(state.revision, state.publishedRevision);
+  assert.deepEqual(JSON.parse(state.snapshots!).map((snapshot: { days: number }) => snapshot.days), [1, 7, 30, 365]);
+  const first = await readDnsPolicyRanking(prisma, accountId, gatewayLogRange('1'));
+  assert.deepEqual(first, [{ value: policy, count: 4 }, { value: 'another-policy', count: 1 }]);
+
+  assert.equal((await saveDnsPage(prisma, [entries[0]], accountId)).duplicates, 1);
+  assert.equal((await prisma.gatewayDnsRankingRefresh.findUniqueOrThrow({ where: { accountId } })).revision, state.revision);
+  t.mock.timers.tick(60_000);
+  assert.deepEqual(await readDnsPolicyRanking(prisma, accountId, gatewayLogRange('1')), first);
+  t.mock.timers.tick(120_000);
+  assert.deepEqual(await readDnsPolicyRanking(prisma, accountId, gatewayLogRange('1')), first);
+  // A late event dirties a complete hour, so the answer is exact before the next scheduled run.
+  await saveDnsPage(prisma, [blocked('late', -hourMs - 300_000)], accountId);
+  assert.equal(await prisma.gatewayDnsRankingHour.count({ where: { accountId, counts: null } }) >= 1, true);
+  const range = gatewayLogRange('1');
+  assert.deepEqual(await readDnsPolicyRanking(prisma, accountId, range),
+    [{ value: policy, count: 5 }, { value: 'another-policy', count: 1 }]);
+  assert.deepEqual(await readDnsPolicyRanking(prisma, accountId, range), await readRawDnsPolicyRanking(prisma, accountId, range));
+  const service = new LogsService(new CloudflareService(prisma), prisma);
+  const analytics = await service.getAnalytics('dns', '1', undefined, { actions: 'Allow', part: 'rankings' });
+  assert.deepEqual(analytics.rankings.find(({ kind }) => kind === 'policy')?.entries, []);
+
+  t.mock.timers.tick(8 * dayMs);
+  assert.equal(await refresh(), 'refreshed');
+  assert.deepEqual(await readDnsPolicyRanking(prisma, accountId, gatewayLogRange('1')), []);
+  assert.deepEqual(await readDnsPolicyRanking(prisma, accountId, gatewayLogRange('7')), []);
+  const month = gatewayLogRange('30');
+  assert.deepEqual(await readDnsPolicyRanking(prisma, accountId, month), await readRawDnsPolicyRanking(prisma, accountId, month));
+  t.mock.timers.tick(357 * dayMs);
+  const before = await prisma.gatewayDnsRankingRefresh.findUniqueOrThrow({ where: { accountId } });
+  assert.ok(await pruneGatewayLogs(prisma) > 0);
+  assert.ok((await prisma.gatewayDnsRankingRefresh.findUniqueOrThrow({ where: { accountId } })).revision > before.revision);
+  const annual = gatewayLogRange('365');
+  assert.deepEqual(await readDnsPolicyRanking(prisma, accountId, annual), await readRawDnsPolicyRanking(prisma, accountId, annual));
+});
+
+test('DNS ranking rebuild recovers completed hours after interruption and respects an active SQLite lease', async t => {
+  const { prisma, openDatabase } = await fixture(t);
+  t.mock.timers.enable({ apis: ['Date'], now: firstCutoff });
+  const base = await exampleLog(prisma, 'dns', 'resume-ranking');
+  await saveDnsPage(prisma, [{ ...base, datetime: firstEnd - daySeconds, decision: 'Block', policy_uuid: 'policy' } as unknown as CloudflareDNSLog], accountId);
+  let checks = 0;
+  assert.equal(await refreshDnsPolicyRankings(prisma, accountId, firstCutoff, () => ++checks > 1), 'stopped');
+  assert.equal(await prisma.gatewayDnsRankingHour.count({ where: { accountId, counts: { not: null } } }), 6);
+  assert.equal((await prisma.gatewayDnsRankingRefresh.findUniqueOrThrow({ where: { accountId } })).snapshots, null);
+
+  await prisma.gatewayDnsRankingRefresh.update({ where: { accountId }, data: { leaseToken: 'previous-process', leaseUntilMs: BigInt(Date.now() + 1_000) } });
+  const restarted = openDatabase();
+  try {
+    assert.equal(await refreshDnsPolicyRankings(restarted, accountId, firstCutoff, () => false), 'busy');
+    t.mock.timers.tick(1_000);
+    assert.equal(await refreshDnsPolicyRankings(restarted, accountId, firstCutoff, () => false), 'refreshed');
+    const range = gatewayLogRange('7');
+    assert.deepEqual(await readDnsPolicyRanking(restarted, accountId, range), [{ value: 'policy', count: 1 }]);
+    assert.equal((await restarted.gatewayDnsRankingRefresh.findUniqueOrThrow({ where: { accountId } })).leaseToken, null);
+  } finally {
+    await restarted.$disconnect();
+  }
+});
+
+test('DNS inserts and retention roll back when ranking invalidation fails', async t => {
+  const { prisma } = await fixture(t);
+  t.mock.timers.enable({ apis: ['Date'], now: firstCutoff });
+  const base = await exampleLog(prisma, 'dns', 'original');
+  const entry = { ...base, datetime: firstEnd - 1, policy_uuid: 'policy', decision: 'Block' } as unknown as CloudflareDNSLog;
+  await saveDnsPage(prisma, [entry], accountId);
+  const cutoff = new Date(firstEnd * 1000 + 365 * dayMs);
+  const previous = await prisma.gatewayDnsRankingRefresh.findUniqueOrThrow({ where: { accountId } });
+  await prisma.$executeRaw`CREATE TRIGGER fail_ranking_invalidation BEFORE UPDATE ON GatewayDnsRankingRefresh
+    BEGIN SELECT RAISE(ABORT, 'test ranking save failed'); END`;
+
+  await assert.rejects(saveDnsPage(prisma, [{ ...entry, query_id: 'failed' }], accountId), /SQLite could not save this log page/);
+  await assert.rejects(pruneGatewayLogs(prisma, cutoff), /test ranking save failed/);
+  assert.equal(await prisma.cloudflareDNSLog.count(), 1);
+  assert.equal((await prisma.gatewayDnsRankingRefresh.findUniqueOrThrow({ where: { accountId } })).revision, previous.revision);
 });
 
 test('scheduled traffic windows persist each page and deduplicate across pages and repeated runs', async t => {
@@ -391,16 +510,19 @@ test('retention runs at midnight IST even when the import schedule is invalid', 
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: new Date('2026-12-06T18:29:59.990Z') });
   const config = new ConfigService();
   t.mock.method(config, 'get', () => 'invalid');
-  const prisma = { $executeRaw: async () => 0, configuration: { findFirst: async () => null } };
+  const prisma = { $executeRaw: async () => 0, $queryRaw: async () => [], configuration: { findFirst: async () => null },
+    $transaction: <T>(run: (tx: { $queryRaw: () => Promise<never[]> }) => Promise<T>): Promise<T> => run(prisma) };
   const remove = t.mock.method(prisma, '$executeRaw');
+  const removeDns = t.mock.method(prisma, '$queryRaw');
   const cron = new CronService(config, {} as CloudflareService, prisma as unknown as PrismaService, {} as NotificationsService);
   t.after(() => cron.onModuleDestroy());
   await cron.onModuleInit();
   t.mock.timers.tick(9);
   assert.equal(remove.mock.callCount(), 0);
   t.mock.timers.tick(1);
-  for (let i = 0; i < 6; i += 1) await Promise.resolve();
-  assert.equal(remove.mock.callCount(), 3);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(removeDns.mock.callCount(), 1);
+  assert.equal(remove.mock.callCount(), 2);
 });
 
 test('manual fetch starts immediately, shares the running import, and leaves pending retries for the scheduler', async t => {

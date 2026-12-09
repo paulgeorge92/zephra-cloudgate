@@ -4,6 +4,7 @@ import type { CloudflareDNSLog, CloudflareHTTPLog, CloudflareNetworkLog } from '
 import type { PrismaService } from '../prisma.service';
 import type { GatewayLogCategory } from '../shared/types';
 import { gatewayLogRetentionCutoff, gatewayLogTableNames } from '../logs/gateway-log-retention';
+import { invalidateDnsRankingHours } from '../logs/gateway-dns-ranking-store';
 
 export interface LogWriteCounts {
   inserted: number;
@@ -67,6 +68,7 @@ async function insertLogs(
   try {
     inserted = await prisma.$transaction(async tx => {
       let count = 0;
+      const dnsEventTimes: bigint[] = [];
       for (let offset = 0; offset < rows.length; offset += batchSize) {
         const values = rows.slice(offset, offset + batchSize).map(row => {
           const eventId = row[eventKey];
@@ -74,12 +76,20 @@ async function insertLogs(
           const data = fields.slice(1).map(key => sqliteValue(row[key], key));
           return Prisma.sql`(${Prisma.join([randomUUID(), ...data])})`;
         });
-        count += await tx.$executeRaw`
+        const insert = Prisma.sql`
           INSERT INTO ${tableName} (${columns})
           VALUES ${Prisma.join(values)}
           ON CONFLICT (${conflictKey}) DO NOTHING
         `;
+        if (table === gatewayLogTableNames.dns) {
+          const insertedRows = await tx.$queryRaw<{ eventTimeMs: bigint }[]>`${insert} RETURNING "eventTimeMs"`;
+          count += insertedRows.length;
+          for (const { eventTimeMs } of insertedRows) dnsEventTimes.push(eventTimeMs);
+        } else {
+          count += await tx.$executeRaw(insert);
+        }
       }
+      await invalidateDnsRankingHours(tx, sourceAccountId, dnsEventTimes);
       return count;
     }, { maxWait: 10_000, timeout: 30_000 });
   } catch (error) {

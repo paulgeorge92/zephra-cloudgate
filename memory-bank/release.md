@@ -80,6 +80,8 @@ Development, portable, and Docker startup use `scripts/init-sqlite.js`. It provi
 
 Stop the deployed process and take a SQLite-consistent backup before upgrading. Preserve its deployed `.env`, database, and upload storage. For standalone maintenance, set `DATABASE_URL` to the intended database and use `npm run db:init`. Validate schema and migration changes against a disposable database. Keep the previous archive and the matching data backup so rollback can restore both when a migration changes compatibility.
 
+For the DNS ranking migration, see the [upgrade and recovery notes](../docs/SQLite-DNS-Rankings.md#upgrade-and-recovery). The same-release fallback preserves new writes if you need to disable the ranking cache after upgrading.
+
 After starting a manual replacement, verify the home page, login, `/api/v1/auth/me`, one Cloudflare read, uploads, and expected notification and log behavior. Check the startup and scheduled job logs.
 
 ### Update from Settings with PM2

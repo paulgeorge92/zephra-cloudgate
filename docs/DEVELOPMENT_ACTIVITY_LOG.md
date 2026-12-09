@@ -629,3 +629,10 @@ This is an append-only operational record for meaningful repository work. It com
 
 - Domain grouping now uses the ICANN section of the Public Suffix List. The existing shared grouping function applies the same result when opening a group or exporting its events.
 - A read-only query found 1,340 stored DNS entries for `spot-pa.googleapis.com` in the `googleapis.com` group. SQLite regression coverage includes DNS, Network, and HTTP grouping, multi-part suffixes, hostname grouping, drill-down counts, and CSV. The production build and all 223 tests passed. Lint passed with 13 existing warnings.
+
+## 2026-12-09 — Precompute DNS blocking policy rankings (LOG-15)
+
+- Committed the prior Logs filters, labels, and domain grouping work as `45c7f2b`. Added an independent 01:00 and 13:00 IST ranking job, four preset snapshots, and resumable account-scoped hourly counts. DNS imports and retention invalidate affected hours in the same transaction as the raw events. Existing filtered and 90-day ranks continue to use the raw query.
+- Verified separate scheduling, an eight-day import gap, exact rolling ranges, duplicate and late events, rollback on invalidation failure, and job recovery on disposable SQLite databases. Verified a fresh migration and a record-preserving upgrade with a readable pre-upgrade backup. Prisma reported no schema drift. The production build and all 228 tests passed. Lint passed with 13 existing warnings.
+- Added the disposable benchmark command, an exact query-plan check, and the [upgrade and recovery runbook](SQLite-DNS-Rankings.md).
+- Benchmarked 160,000, 1.2 million, and 16,972,500 synthetic DNS rows. At full volume all saved and shifted results matched raw SQL. The 365-day raw, saved, and shifted warm medians were 112.17 seconds, 1.40 ms, and 92.44 ms. The initial summary build took 126.3 seconds and used 4.09 MB of additional SQLite space.

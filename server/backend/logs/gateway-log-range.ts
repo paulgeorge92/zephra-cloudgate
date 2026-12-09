@@ -22,7 +22,7 @@ export function gatewayLogRange(daysInput?: string, untilInput?: string) {
   // The weekly grid starts on Monday at 00:00 IST.
   const offset = days === 365 ? indiaOffsetMs - 4 * dayMs : indiaOffsetMs;
   const floor = Math.floor((start + offset) / step) * step - offset;
-  return { start, end, floor, step };
+  return { start, end, floor, step, days: days as GatewayLogRangeDays };
 }
 
 export type GatewayLogRange = ReturnType<typeof gatewayLogRange>;
