@@ -8,6 +8,7 @@ This is the durable feature/change ledger requested for the memory bank. Dates r
 - Publish tagged Windows ZIP and Linux tar.gz releases with SHA-256 checksums and fresh-install scripts (`OPS-06`, `OPS-07`).
 - Discover public stable releases in Settings and upgrade a supported native PM2 installation with SQLite backup and rollback (`OPS-08`).
 - Use responsive Settings tabs with direct links, in-memory drafts, and on-demand Access grant delivery history (`UX-06`).
+- Adapt management screens, sign-in, and setup to phone, tablet, and desktop widths. Use a shared navigation drawer and tablet rail, scrollable dialog bodies, and locally scrolling tables (`UX-07`).
 - Select a weather city in Settings and use its saved coordinates for dashboard weather (`DASH-04`).
 - Show Gateway log totals and paginated events ahead of charts and rankings (`LOG-13`).
 - Prevent the development worker test from recursively launching Node workers during release validation (`OPS-05`).

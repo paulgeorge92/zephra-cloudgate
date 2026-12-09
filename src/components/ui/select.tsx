@@ -51,7 +51,7 @@ function SelectContent({ className, children, ...props }: SelectContentProps) {
       sideOffset={4}
       align="start"
       alignItemWithTrigger={false}
-      className={cn("z-50 w-[var(--anchor-width)] min-w-40", className)}
+      className={cn("z-50 w-[var(--anchor-width)] max-w-[var(--available-width)] min-w-[min(10rem,var(--available-width))]", className)}
       {...props}
     >
       <SelectPrimitive.Popup
@@ -59,7 +59,7 @@ function SelectContent({ className, children, ...props }: SelectContentProps) {
           "glass-panel w-full overflow-hidden border-[#f38020]/20 bg-black/95 p-1 px-1 shadow-2xl animate-in fade-in zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out data-[state=closed]:zoom-out-95",
         )}
       >
-        <div className="py-1 max-h-[400px] overflow-y-auto custom-scrollbar">
+        <div className="custom-scrollbar max-h-[min(25rem,calc(var(--available-height)-0.5rem))] overflow-y-auto overscroll-contain py-1">
           {children}
         </div>
       </SelectPrimitive.Popup>
@@ -81,7 +81,7 @@ function SelectItem({ className, children, ...props }: React.ComponentPropsWitho
           <Check className="size-4 text-[#f38020]" />
         </SelectPrimitive.ItemIndicator>
       </span>
-      <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
+      <SelectPrimitive.ItemText className="min-w-0 break-words">{children}</SelectPrimitive.ItemText>
     </SelectPrimitive.Item>
   )
 }

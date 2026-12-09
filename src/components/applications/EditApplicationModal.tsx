@@ -165,7 +165,7 @@ export default function EditApplicationModal({ app, onClose, onSaved, onSaveFail
         </button>
       </div>
     }>
-      <form id="edit-application-form" onSubmit={save} className="max-h-[58vh] overflow-y-auto pr-1">
+      <form id="edit-application-form" onSubmit={save}>
         <fieldset disabled={saving} className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="text-sm text-slate-200">Application name<input required className="input-glass mt-1" value={name} onChange={e => setName(e.target.value)} /></label>

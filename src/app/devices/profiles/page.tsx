@@ -10,7 +10,7 @@ import { deviceProfilesHref, loadProfileInventory, ProfileBadges, ProfileHeader,
 const filters = [{ value: 'all', label: 'All profile types' }, ...profileTypes] as const;
 
 export default function DeviceProfilesPage() {
-  return <AppLayout compactNavigation><ProfileInventory /></AppLayout>;
+  return <AppLayout><ProfileInventory /></AppLayout>;
 }
 
 function ProfileInventory() {

@@ -25,7 +25,7 @@ const tabs = [
 
 export default function DeviceDetailPage() {
   const { id } = useParams<{ id: string }>();
-  return <AppLayout compactNavigation><DeviceDetailBody key={id} id={id} /></AppLayout>;
+  return <AppLayout><DeviceDetailBody key={id} id={id} /></AppLayout>;
 }
 
 function DeviceDetailBody({ id }: { id: string }) {

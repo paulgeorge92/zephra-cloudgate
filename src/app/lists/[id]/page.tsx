@@ -202,26 +202,26 @@ export default function ListDetailPage() {
   return (
     <AppLayout>
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-8">
-        <div className="flex items-center gap-4">
-          <button onClick={() => router.back()} className="p-2 rounded-lg bg-white/5 hover:bg-white/10 text-slate-400 transition-colors">
+        <div className="flex min-w-0 items-center gap-3 sm:gap-4">
+          <button onClick={() => router.back()} aria-label="Go back" className="shrink-0 rounded-lg bg-white/5 p-2 text-slate-400 transition-colors hover:bg-white/10">
             <ChevronLeft className="w-5 h-5" />
           </button>
-          <div className="flex items-center gap-3">
+          <div className="flex min-w-0 items-center gap-3">
             {(() => {
               const cfg = getListConfig(list.type);
               const Icon = cfg.icon;
               return (
-                <div className={`w-10 h-10 rounded-xl flex items-center justify-center border ${cfg.bg}`}>
+                <div className={`flex size-10 shrink-0 items-center justify-center rounded-xl border ${cfg.bg}`}>
                   <Icon className={`w-6 h-6 ${cfg.color}`} />
                 </div>
               );
             })()}
-            <div>
+            <div className="min-w-0">
               {isEditingMetadata ? (
                 <div className="flex items-center gap-2">
                   <input
                     type="text"
-                    className="bg-white/5 border border-[#f38020]/30 rounded-lg px-2 py-1 text-white font-bold text-xl outline-none"
+                    className="min-w-0 flex-1 rounded-lg border border-[#f38020]/30 bg-white/5 px-2 py-1 text-base font-bold text-white outline-none sm:text-xl"
                     value={editName}
                     onChange={(e) => setEditName(e.target.value)}
                     autoFocus
@@ -235,16 +235,15 @@ export default function ListDetailPage() {
                 </div>
               ) : (
                 <div className="flex items-center gap-2">
-                  <h1 className="text-2xl font-bold text-white">{list.name}</h1>
+                  <h1 className="min-w-0 text-2xl font-bold break-words text-white">{list.name}</h1>
                   <button onClick={() => setIsEditingMetadata(true)} className="p-1 rounded text-slate-500 hover:text-white transition-colors">
                     <Edit2 className="w-3.5 h-3.5" />
                   </button>
                 </div>
               )}
-              <div className="flex items-center gap-2 text-sm text-slate-500">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-slate-500">
                 <span>{formatType(list.type)}</span>
-                <span>•</span>
-                <span className="font-mono">{list.id}</span>
+                <span className="font-mono break-all">{list.id}</span>
               </div>
             </div>
           </div>
@@ -325,9 +324,9 @@ export default function ListDetailPage() {
         </div>
 
         {/* Right Column: Items management */}
-        <div className="lg:col-span-3 space-y-6">
-          <div className="flex flex-col md:flex-row gap-4 items-center justify-between">
-            <div className="relative w-full md:w-96">
+        <div className="min-w-0 space-y-6 lg:col-span-3">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="relative min-w-0 flex-[1_1_16rem] sm:max-w-96">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
               <input
                 type="text"
@@ -342,7 +341,7 @@ export default function ListDetailPage() {
             </button>
           </div>
 
-          <div className="glass-panel overflow-hidden">
+          <div role="region" aria-label="Reusable list entries table" tabIndex={0} className="glass-panel overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-white/10 bg-white/2">
@@ -373,7 +372,7 @@ export default function ListDetailPage() {
                         <button
                           aria-label={'Remove ' + item.value}
                           onClick={() => setReviewChange({ change: { remove: [item.value] } })}
-                          className="p-2 rounded-lg text-slate-600 hover:text-red-500 hover:bg-red-500/10 transition-all opacity-0 group-hover:opacity-100"
+                          className="rounded-lg p-2 text-slate-500 transition-colors hover:bg-red-500/10 hover:text-red-500"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>

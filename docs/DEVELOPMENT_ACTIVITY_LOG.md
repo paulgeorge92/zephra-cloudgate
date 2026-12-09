@@ -599,3 +599,10 @@ This is an append-only operational record for meaningful repository work. It com
 - Added a SQL endpoint for total and blocked counts per traffic category. The Overview loads these counts before chart buckets and rankings. DNS, Network, and HTTP tabs load their paginated event results before analytics. All requests use the same filters and date window.
 - A read-only 30-day comparison on approximately 114,000 local events returned KPI counts in 0.5–0.7 seconds and the previous combined result in 3.3 seconds. The separated chart and ranking results matched the combined response.
 - The production build, all 220 tests, and lint on changed files passed. Chromium verified request order, cursor pagination, filters, independent chart failure, and mobile layout. Repository-wide lint still reports three existing errors in Tunnels and dashboard charts.
+
+## 2026-12-09 — Adapt the console to phone, tablet, and desktop (UX-07)
+
+- Committed the previous Gateway log optimization as `a639ddb`. Replaced per-page navigation variants with a shared phone drawer, tablet icon rail, and desktop sidebar.
+- Contained table scrolling, made row actions visible to touch users, and adapted forms, cards, and dialog actions to narrower widths. Login and setup use document scrolling. The dashboard charts resize with their cards.
+- Added a browser regression suite with sample records and a disposable SQLite database. Chrome and Edge verified all 30 management routes at 320, 390, 768, 1024, and 1440 px. The interaction checks covered sign-in, all eight setup steps, touch navigation, keyboard dismissal, Settings tabs, tunnel details, Gateway log detail drawers, and the application wizard in short landscape.
+- The production build and all 220 tests passed. Repository lint passed with 13 existing warnings.

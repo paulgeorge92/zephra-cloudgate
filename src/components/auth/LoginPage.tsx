@@ -35,13 +35,13 @@ export default function LoginPage({ onLogin }: { onLogin: () => void }) {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center px-4">
-      <div className="glass-panel w-full max-w-md p-10">
+    <div className="flex min-h-dvh items-center justify-center px-4 py-5">
+      <div className="glass-panel w-full max-w-md p-5 sm:p-10">
         {/* Logo */}
         <div className="flex flex-col items-center mb-10">
           <ServerLogo key={branding?.logoUrl} src={branding?.logoUrl} className="mb-4 h-14 w-14 rounded-2xl" iconClassName="h-8 w-8"
             fallbackClassName="bg-[#f38020] shadow-[0_0_30px_rgba(243,128,32,0.4)]" />
-          <h1 className="text-2xl font-bold text-white text-center">{branding?.name || 'Zephra CloudGate'}</h1>
+          <h1 className="w-full break-words text-center text-2xl font-bold text-white">{branding?.name || 'Zephra CloudGate'}</h1>
           <p className="text-sm text-slate-400 mt-1">Sign in to your control plane</p>
         </div>
 

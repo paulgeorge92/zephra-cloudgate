@@ -189,6 +189,7 @@ Retain completed items and record validation or link to the relevant change befo
   - [x] Update the [URL tests](../src/lib/cloudflare-dashboard.spec.ts) for all six current paths.
   - [ ] Verify the destinations in a signed-in Cloudflare session.
 - [x] **UX-06** Organize Settings into General, Cloudflare, Notifications, and Updates tabs with responsive cards, direct links, and in-memory drafts. Load panels on demand and open email delivery history separately within Notifications. Verified desktop and 320 px and 375 px Chromium layouts, keyboard navigation, browser history, and existing Settings actions with API fixtures. [Settings page](../src/app/settings/page.tsx).
+- [x] **UX-07** Adapt sign-in, setup, and all 30 management routes for phone, tablet, and desktop widths. Use a shared mobile drawer, tablet icon rail, and desktop sidebar. Keep dialog actions reachable, show row actions on touch, and contain wide tables in keyboard-focusable scroll regions. Verified 320, 390, 768, 1024, and 1440 px layouts, all eight setup steps, and short landscape dialogs using the [responsive browser tests](../scripts/responsive-browser.mjs).
 
 ## Persistence security and release readiness
 

@@ -112,12 +112,12 @@ export default function ListsPage() {
 
   return (
     <AppLayout>
-      <div className="flex justify-between items-center mb-8">
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-4 sm:mb-8">
         <div>
           <h1 className="text-3xl font-bold text-white mb-2">Reusable Lists</h1>
           <p className="text-slate-400 text-sm">Manage global Gateway lists that can be reused across multiple policies and rules.</p>
         </div>
-        <div className="flex gap-3">
+        <div className="flex flex-wrap gap-3">
           <button onClick={fetchLists} disabled={loading} className="btn-ghost flex items-center gap-2">
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
             Sync
@@ -128,7 +128,7 @@ export default function ListsPage() {
         </div>
       </div>
 
-      <div className="flex gap-4 mb-6">
+      <div className="mb-6 flex flex-wrap gap-4">
         <div className="relative flex-1 max-w-md">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
           <input
@@ -173,7 +173,7 @@ export default function ListsPage() {
         </div>
       ) : (
         <div className="glass-panel overflow-hidden">
-          <div className="overflow-x-auto">
+          <div role="region" aria-label="Reusable lists table" tabIndex={0} className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-white/10 bg-white/[0.02]">
@@ -249,7 +249,7 @@ export default function ListsPage() {
                               e.stopPropagation();
                               setDeletingId(list.id);
                             }}
-                            className="p-2 rounded-lg text-slate-500 hover:text-red-500 hover:bg-red-500/10 transition-all opacity-0 group-hover:opacity-100"
+                            className="rounded-lg p-2 text-slate-500 transition-colors hover:bg-red-500/10 hover:text-red-500"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>

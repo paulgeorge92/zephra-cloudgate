@@ -139,18 +139,18 @@ export default function TunnelDetailPage({ params }: { params: Promise<{ id: str
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-4">
-            <div className={`w-12 h-12 rounded-2xl flex items-center justify-center bg-linear-to-br from-white/10 to-transparent border border-white/10 ${tunnel.status === 'CONNECTED' ? 'shadow-[0_0_20px_rgba(16,185,129,0.15)]' : ''}`}>
+          <div className="flex min-w-0 items-center gap-3 sm:gap-4">
+            <div className={`flex size-12 shrink-0 items-center justify-center rounded-2xl border border-white/10 bg-linear-to-br from-white/10 to-transparent ${tunnel.status === 'CONNECTED' ? 'shadow-[0_0_20px_rgba(16,185,129,0.15)]' : ''}`}>
               <Server className={`w-6 h-6 ${tunnel.status === 'CONNECTED' ? 'text-emerald-400' : 'text-slate-400'}`} />
             </div>
-            <div>
-              <h1 className="text-3xl font-bold text-white flex items-center gap-3">
-                {tunnel.name}
-                <button onClick={() => setRenameModal(true)} className="p-1.5 rounded-lg hover:bg-white/5 text-slate-500 hover:text-white transition-all">
+            <div className="min-w-0">
+              <h1 className="flex items-center gap-2 text-2xl font-bold text-white sm:text-3xl">
+                <span className="min-w-0 break-words">{tunnel.name}</span>
+                <button onClick={() => setRenameModal(true)} aria-label="Rename tunnel" className="shrink-0 rounded-lg p-2 text-slate-500 transition-colors hover:bg-white/5 hover:text-white">
                   <Settings className="w-4 h-4" />
                 </button>
               </h1>
-              <p className="text-slate-500 font-mono text-sm">{tunnel.cfTunnelId}</p>
+              <p className="font-mono text-sm break-all text-slate-500">{tunnel.cfTunnelId}</p>
             </div>
           </div>
 
@@ -162,12 +162,13 @@ export default function TunnelDetailPage({ params }: { params: Promise<{ id: str
       </div>
 
       {/* Tabs */}
-      <div className="flex gap-2 mb-8 bg-white/5 p-1 rounded-xl w-max border border-white/5">
+      <div className="mb-6 flex w-fit max-w-full flex-wrap gap-1 rounded-xl border border-white/5 bg-white/5 p-1 sm:mb-8 sm:gap-2">
         {TABS.map(tab => (
           <button
             key={tab.id}
             onClick={() => setActiveTab(tab.id)}
-            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold transition-all ${activeTab === tab.id ? 'bg-[#f38020] text-white' : 'text-slate-400 hover:text-white hover:bg-white/5'}`}
+            aria-pressed={activeTab === tab.id}
+            className={`flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-sm font-semibold transition-colors sm:gap-2 sm:px-4 ${activeTab === tab.id ? 'bg-[#f38020] text-white' : 'text-slate-400 hover:text-white hover:bg-white/5'}`}
           >
             <tab.icon className="w-4 h-4" />
             {tab.name}
@@ -198,7 +199,7 @@ export default function TunnelDetailPage({ params }: { params: Promise<{ id: str
                   </div>
                   <div>
                     <label className="text-xs font-bold text-slate-500 uppercase tracking-widest block mb-1">Account ID</label>
-                    <p className="text-white font-mono text-sm">{tunnel.cfOverview?.account_id || '—'}</p>
+                    <p className="font-mono text-sm break-all text-white">{tunnel.cfOverview?.account_id || '—'}</p>
                   </div>
                   <div>
                     <label className="text-xs font-bold text-slate-500 uppercase tracking-widest block mb-1">Architecture</label>
@@ -218,13 +219,13 @@ export default function TunnelDetailPage({ params }: { params: Promise<{ id: str
                 </h3>
                 <p className="text-slate-400 text-sm mb-4">Use this token to authenticate your local cloudflared connector.</p>
 
-                <div className="relative group/token">
-                  <div className="flex items-center gap-3 bg-black/40 border border-white/10 rounded-xl p-4 overflow-hidden">
+                <div className="rounded-xl border border-white/10 bg-black/40 p-3 sm:p-4">
+                  <div className="flex flex-wrap items-center gap-3">
                     <Lock className="w-4 h-4 text-slate-600 shrink-0" />
-                    <div className="flex-1 font-mono text-xs break-all text-slate-300 pr-10">
+                    <div className="min-w-0 flex-1 basis-32 font-mono text-xs break-all text-slate-300">
                       {showToken ? tunnel.token : '•'.repeat(64)}
                     </div>
-                    <div className="absolute right-4 flex items-center gap-2 opacity-0 group-hover/token:opacity-100 transition-opacity">
+                    <div className="ml-auto flex shrink-0 items-center gap-2">
                       <button
                         onClick={() => setShowToken(!showToken)}
                         className="p-2 rounded-lg bg-white/5 hover:bg-white/10 text-slate-400 hover:text-white transition-all"
@@ -269,7 +270,7 @@ export default function TunnelDetailPage({ params }: { params: Promise<{ id: str
 
         {activeTab === 'routes' && (
           <div className="glass-panel overflow-hidden">
-            <div className="p-6 border-b border-white/5 flex justify-between items-center bg-white/2">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/5 bg-white/2 p-4 sm:p-6">
               <div>
                 <h3 className="text-lg font-bold text-white">CIDR Routes</h3>
                 <p className="text-sm text-slate-500 mt-1">Manage private network routes for this tunnel</p>
@@ -279,45 +280,48 @@ export default function TunnelDetailPage({ params }: { params: Promise<{ id: str
               </button>
             </div>
 
-            <table className="w-full text-left">
-              <thead>
-                <tr className="text-xs font-bold text-slate-500 uppercase tracking-widest border-b border-white/5">
-                  <th className="px-6 py-4">Network Route</th>
-                  <th className="px-6 py-4">Tunnel</th>
-                  <th className="px-6 py-4">Created At</th>
-                  <th className="px-6 py-4 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-white/5">
-                {tunnel.routes?.length === 0 ? (
-                  <tr>
-                    <td colSpan={4} className="px-6 py-12 text-center text-slate-500 italic">No network routes configured</td>
+            <div role="region" aria-label="CIDR routes table" tabIndex={0} className="overflow-x-auto">
+              <table className="w-full text-left">
+                <thead>
+                  <tr className="text-xs font-bold text-slate-500 uppercase tracking-widest border-b border-white/5">
+                    <th className="px-6 py-4">Network Route</th>
+                    <th className="px-6 py-4">Tunnel</th>
+                    <th className="px-6 py-4">Created At</th>
+                    <th className="px-6 py-4 text-right">Actions</th>
                   </tr>
-                ) : tunnel.routes.map((r) => (
-                  <tr key={r.id} className="hover:bg-white/1 transition-colors group/row">
-                    <td className="px-6 py-4">
-                      <code className="text-emerald-400 font-bold bg-emerald-500/5 px-2 py-1 rounded-lg border border-emerald-500/10">{r.network}</code>
-                    </td>
-                    <td className="px-6 py-4 text-slate-400 text-sm">{tunnel.name}</td>
-                    <td className="px-6 py-4 text-slate-500 text-sm">{new Date(r.created_at).toLocaleDateString()}</td>
-                    <td className="px-6 py-4 text-right">
-                      <button
-                        onClick={() => handleDeleteRoute(r.id)}
-                        className="p-2 rounded-lg hover:bg-red-500/10 text-slate-600 hover:text-red-500 transition-all opacity-0 group-hover/row:opacity-100"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-white/5">
+                  {tunnel.routes?.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} className="px-6 py-12 text-center text-slate-500 italic">No network routes configured</td>
+                    </tr>
+                  ) : tunnel.routes.map((r) => (
+                    <tr key={r.id} className="hover:bg-white/1 transition-colors group/row">
+                      <td className="px-6 py-4">
+                        <code className="text-emerald-400 font-bold bg-emerald-500/5 px-2 py-1 rounded-lg border border-emerald-500/10">{r.network}</code>
+                      </td>
+                      <td className="px-6 py-4 text-slate-400 text-sm">{tunnel.name}</td>
+                      <td className="px-6 py-4 text-slate-500 text-sm">{new Date(r.created_at).toLocaleDateString()}</td>
+                      <td className="px-6 py-4 text-right">
+                        <button
+                          onClick={() => handleDeleteRoute(r.id)}
+                          aria-label={`Delete route ${r.network}`}
+                          className="rounded-lg p-2 text-slate-500 transition-colors hover:bg-red-500/10 hover:text-red-500"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
 
         {activeTab === 'apps' && (
           <div className="glass-panel overflow-hidden">
-            <div className="p-6 border-b border-white/5 flex justify-between items-center bg-white/2">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/5 bg-white/2 p-4 sm:p-6">
               <div>
                 <h3 className="text-lg font-bold text-white">Published Applications</h3>
                 <p className="text-sm text-slate-500 mt-1">Ingress rules from Cloudflare Tunnel configuration</p>
@@ -334,12 +338,12 @@ export default function TunnelDetailPage({ params }: { params: Promise<{ id: str
               {!tunnel.config?.ingress?.length ? (
                 <div className="p-12 text-center text-slate-500 italic">No published applications found</div>
               ) : tunnel?.config?.ingress?.map((rule, idx) => (
-                <div key={idx} className={`p-6 flex justify-between items-center hover:bg-white/1 transition-colors group/rule ${!rule.hostname ? 'bg-black/20 opacity-50' : ''}`}>
-                  <div className="flex items-center gap-4">
-                    <div className="w-10 h-10 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center">
+                <div key={idx} className={`flex flex-wrap items-center justify-between gap-3 p-4 transition-colors hover:bg-white/1 sm:p-6 ${!rule.hostname ? 'bg-black/20 opacity-50' : ''}`}>
+                  <div className="flex min-w-0 flex-[1_1_15rem] items-center gap-3 sm:gap-4">
+                    <div className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/5">
                       {rule.hostname ? <Globe className="w-5 h-5 text-blue-400" /> : <AlertTriangle className="w-5 h-5 text-slate-600" />}
                     </div>
-                    <div>
+                    <div className="min-w-0 break-all">
                       <h4 className="font-bold text-white">{rule.hostname || 'Default (Fallback)'}{rule.path && <span className="text-slate-400"> {rule.path}</span>}</h4>
                       <p className="text-xs text-slate-500 font-mono mt-1">{rule.service}</p>
                     </div>

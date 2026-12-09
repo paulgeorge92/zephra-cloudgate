@@ -18,7 +18,7 @@ export default function DevicePosturePage() {
   const term = search.trim().toLowerCase();
   const filtered = rules.filter(rule => !term || [rule.name, postureTypeLabel(rule.type), rule.description].some(value => value?.toLowerCase().includes(term)));
 
-  return <AppLayout compactNavigation>
+  return <AppLayout>
     <ProfileHeader back="/devices" backLabel="Devices" title="Device Posture">Review and edit the checks Cloudflare uses to evaluate devices.</ProfileHeader>
     <div className="mb-5">
       <label htmlFor="search-posture" className="sr-only">Search posture checks</label>

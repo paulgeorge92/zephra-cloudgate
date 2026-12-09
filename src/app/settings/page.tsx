@@ -77,7 +77,7 @@ function SettingsTabs() {
 
 export default function SettingsPage() {
   return (
-    <AppLayout compactNavigation>
+    <AppLayout>
       <div className="mx-auto w-full max-w-7xl pb-5">
         <header className="mb-5 sm:mb-7">
           <h1 className="mb-1 text-3xl font-bold tracking-tight text-white sm:text-4xl">Settings</h1>

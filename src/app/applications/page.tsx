@@ -84,7 +84,7 @@ function ApplicationsContent() {
 
   return (
     <>
-      <div className="flex justify-between items-center mb-8">
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-4 sm:mb-8">
         <div>
           <h1 className="text-2xl font-bold text-white">Applications</h1>
           <p className="text-slate-400 text-sm mt-1">Manage local and published applications</p>

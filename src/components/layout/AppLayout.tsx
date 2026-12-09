@@ -15,7 +15,7 @@ function sessionExpiry(token: string): number | undefined {
   }
 }
 
-export default function AppLayout({ children, compactNavigation = false }: { children: React.ReactNode; compactNavigation?: boolean }) {
+export default function AppLayout({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false);
   const [serverName, setServerName] = useState('CloudGate');
   const [serverLogo, setServerLogo] = useState('');
@@ -82,16 +82,16 @@ export default function AppLayout({ children, compactNavigation = false }: { chi
 
   if (!ready) {
     return (
-      <div className="min-h-screen flex items-center justify-center">
+      <div className="min-h-dvh flex items-center justify-center">
         <div className="w-10 h-10 rounded-full border-4 border-[#f38020] border-t-transparent animate-spin" />
       </div>
     );
   }
 
   return (
-    <div className="flex min-h-screen antialiased">
-      <Sidebar serverName={serverName} logoUrl={serverLogo} compact={compactNavigation} />
-      <main className={compactNavigation ? 'min-w-0 flex-1 overflow-y-auto p-3 max-md:h-dvh md:p-6' : 'flex-1 p-6 overflow-y-auto'}>{children}</main>
+    <div className="flex h-dvh flex-col antialiased md:flex-row">
+      <Sidebar serverName={serverName} logoUrl={serverLogo} />
+      <main className="min-h-0 min-w-0 flex-1 overflow-y-auto p-3 sm:p-5 xl:p-6">{children}</main>
     </div>
   );
 }

@@ -72,7 +72,7 @@ export default function FirewallPage() {
 
   return (
     <AppLayout>
-      <div className="flex justify-between items-center mb-8">
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-4 sm:mb-8">
         <div>
           <h1 className="text-2xl font-bold text-white tracking-tight">Firewall</h1>
           <p className="text-slate-400 text-sm mt-1">Configure advanced Network, DNS, and HTTP Gateway policies</p>
@@ -88,12 +88,13 @@ export default function FirewallPage() {
       </div>
 
       {/* Tabs */}
-      <div className="flex border-b border-white/5 mb-8">
+      <div className="mb-6 flex flex-wrap border-b border-white/5 sm:mb-8">
         {FIREWALL_TABS.map((tab) => (
           <button
             key={tab.id}
             onClick={() => setActiveTab(tab.id)}
-            className={`flex items-center gap-2 px-6 py-4 border-b-2 transition-all duration-200 text-sm font-semibold tracking-wide ${
+            aria-pressed={activeTab === tab.id}
+            className={`flex items-center gap-1.5 border-b-2 px-2.5 py-3 text-sm font-semibold transition-colors sm:gap-2 sm:px-6 sm:py-4 ${
               activeTab === tab.id
                 ? 'border-[#f38020] text-white bg-white/5 shadow-[inset_0_-10px_10px_-10px_rgba(243,128,32,0.1)]'
                 : 'border-transparent text-slate-500 hover:text-slate-300 hover:bg-white/[0.02]'
@@ -135,12 +136,12 @@ export default function FirewallPage() {
             <article
               key={rule.id}
               aria-label={rule.name}
-              className="glass-panel p-6 border-white/5 hover:border-[#f38020]/20 transition-all group relative"
+              className="glass-panel group relative min-w-0 border-white/5 p-4 transition-all hover:border-[#f38020]/20 sm:p-6"
             >
               <div className="flex justify-between items-start mb-4">
-                <div className="space-y-1.5 flex-1">
-                  <div className="flex items-center gap-3">
-                    <h3 className="font-bold text-lg text-white group-hover:text-[#f38020] transition-colors truncate max-w-[280px]">
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="min-w-0 max-w-full text-lg font-bold break-words text-white transition-colors group-hover:text-[#f38020]">
                       <Link href={'/firewall/' + encodeURIComponent(rule.id)} className="hover:underline">{rule.name}</Link>
                     </h3>
                     {rule.enabled ? (
@@ -162,7 +163,7 @@ export default function FirewallPage() {
                 <div className="flex gap-2 ml-4">
                   <button
                     onClick={(e) => handleDelete(e, rule.id)}
-                    className="p-2.5 rounded-xl bg-red-500/5 text-slate-500 hover:text-red-500 hover:bg-red-500/10 transition-all opacity-0 group-hover:opacity-100"
+                    className="rounded-xl bg-red-500/5 p-2.5 text-slate-500 transition-colors hover:bg-red-500/10 hover:text-red-500"
                     title="Delete Policy"
                   >
                     <Trash2 className="w-4 h-4" />
@@ -175,8 +176,8 @@ export default function FirewallPage() {
                   onMove={!loadError && managedRules.length > 1 ? () => setMoveRule(rule) : undefined} />
               </div>
 
-              <div className="flex items-center justify-between pt-4 border-t border-white/5">
-                <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/5 pt-4">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className={`text-[10px] font-bold px-2.5 py-1 rounded-lg border tracking-wide uppercase ${TYPE_COLORS[rule.type] || 'text-slate-400 bg-white/5 border-white/10'}`}>
                     {rule.type}
                   </span>
@@ -185,7 +186,7 @@ export default function FirewallPage() {
                   </span>
                 </div>
                 
-                <div className="flex items-center gap-4 text-[10px] text-slate-500 font-medium">
+                <div className="flex flex-wrap items-center gap-3 text-[10px] font-medium text-slate-500">
                   <span>Precedence {rule.precedence}</span>
                   <span className="flex items-center gap-1.5">
                     <Clock className="w-3.5 h-3.5" />

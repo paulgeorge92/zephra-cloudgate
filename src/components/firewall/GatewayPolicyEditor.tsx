@@ -651,15 +651,15 @@ function ExpressionSectionEditor({ section, fields, blocks, draft, metadata, onB
           {blocks.map((block, blockIndex) => (
             <div key={blockIndex} className="space-y-4">
               {blockIndex > 0 && <div className="text-center text-xs font-semibold text-blue-400">OR</div>}
-              <div className="glass-panel space-y-4 border-white/10 p-5 md:p-6">
+              <div className="glass-panel space-y-4 border-white/10 p-3 sm:p-5 md:p-6">
                 {block.conditions.map((condition, rowIndex) => {
                   const field = fields.find(option => option.wf_string === condition.field);
                   const label = [name, 'group', blockIndex + 1, 'condition', rowIndex + 1].join(' ');
                   return (
                     <div key={rowIndex} className="space-y-2">
                       {rowIndex > 0 && <p className="text-xs font-semibold text-blue-400">AND</p>}
-                      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_44px] items-end gap-3 md:grid-cols-[minmax(0,1.2fr)_minmax(0,0.9fr)_minmax(0,1.4fr)_44px]">
-                        <div className="min-w-0">
+                      <div className="grid grid-cols-[minmax(0,1fr)_44px] items-end gap-2 min-[400px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_44px] md:grid-cols-[minmax(0,1.2fr)_minmax(0,0.9fr)_minmax(0,1.4fr)_44px] md:gap-3">
+                        <div className="col-span-2 min-w-0 min-[400px]:col-span-1">
                           <p className="mb-2 text-[10px] font-bold uppercase text-slate-500">Selector</p>
                           <Select value={condition.field} onValueChange={value => {
                             if (value && value !== condition.field) update(blockIndex, rowIndex, newCondition(value));
@@ -687,7 +687,7 @@ function ExpressionSectionEditor({ section, fields, blocks, draft, metadata, onB
                             ))}</SelectContent></SelectPortal>
                           </Select>
                         </div>
-                        <div className="col-span-3 row-start-2 min-w-0 md:col-span-1 md:row-start-auto">
+                        <div className="col-span-full min-w-0 min-[400px]:row-start-2 md:col-span-1 md:row-start-auto">
                           <p className="mb-2 text-[10px] font-bold uppercase text-slate-500">Value</p>
                           {field && <ValueInput {...metadata} fieldDef={field} operator={condition.operator} value={condition.value}
                             label={label + ' value'} onChange={value => update(blockIndex, rowIndex, { ...condition, value })}
@@ -923,9 +923,9 @@ export default function GatewayPolicyEditor({ source, mode = 'create' }: { sourc
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start pb-20">
         {/* Left Column: Scope (Conditions) */}
-        <div className="lg:col-span-8 space-y-12 animate-in slide-in-from-left-4 duration-700">
+        <div className="min-w-0 space-y-8 animate-in slide-in-from-left-4 duration-700 sm:space-y-12 lg:col-span-8">
           {/* Basic Info */}
-          <section className="glass-panel p-8 border-white/10">
+          <section className="glass-panel border-white/10 p-4 sm:p-8">
             <div className="flex items-center gap-3 mb-6">
               <div className="w-8 h-8 rounded-lg bg-emerald-500/10 flex items-center justify-center border border-emerald-500/20">
                 <Info className="w-4 h-4 text-emerald-400" />
@@ -969,9 +969,9 @@ export default function GatewayPolicyEditor({ source, mode = 'create' }: { sourc
             </div>
 
             {/* Traffic Type Selector */}
-            <div className="glass-panel p-8 border-white/10">
+            <div className="glass-panel border-white/10 p-4 sm:p-8">
               <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest block mb-4">If traffic type is...</label>
-              <div className="grid grid-cols-3 gap-4">
+              <div className="grid grid-cols-3 gap-2 sm:gap-4">
                 {([
                   { id: 'DNS', icon: Globe, label: 'DNS', color: 'text-blue-400' },
                   { id: 'NETWORK', icon: Activity, label: 'Network', color: 'text-orange-400' },
@@ -981,7 +981,7 @@ export default function GatewayPolicyEditor({ source, mode = 'create' }: { sourc
                     key={item.id}
                     disabled={!!source}
                     onClick={() => requestTypeChange(item.id)}
-                    className={`flex items-center justify-center gap-3 p-4 rounded-2xl border-2 transition-all group ${type === item.id
+                    className={`group flex flex-col items-center justify-center gap-1.5 rounded-xl border-2 p-2 text-xs transition-all sm:flex-row sm:gap-3 sm:rounded-2xl sm:p-4 sm:text-base ${type === item.id
                         ? 'bg-white/10 border-[#f38020] shadow-[0_0_20px_rgba(243,128,32,0.1)]'
                         : 'bg-white/5 border-white/5 hover:bg-white/10'
                       }`}
@@ -1032,7 +1032,7 @@ export default function GatewayPolicyEditor({ source, mode = 'create' }: { sourc
         </div>
 
         {/* Right Column: Actions & Settings */}
-        <div className="lg:col-span-4 space-y-8 animate-in slide-in-from-right-4 duration-700 sticky top-24">
+        <div className="min-w-0 space-y-8 lg:col-span-4">
           <section>
             <div className="flex items-center gap-3 mb-6 text-emerald-400">
               <div className="w-8 h-8 rounded-lg bg-emerald-500/10 flex items-center justify-center border border-emerald-500/20">
@@ -1041,7 +1041,7 @@ export default function GatewayPolicyEditor({ source, mode = 'create' }: { sourc
               <h3 className="text-xl font-bold text-white tracking-tight">Actions &amp; Settings</h3>
             </div>
 
-            <div className="glass-panel p-8 border-emerald-500/10 space-y-8">
+            <div className="glass-panel space-y-8 border-emerald-500/10 p-4 sm:p-8">
               {/* Action Selection */}
               <div className="space-y-4">
                 <label className="text-[10px] font-black text-slate-500 uppercase tracking-[0.2em] block pl-1">Primary Enforcement</label>

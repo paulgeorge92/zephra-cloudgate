@@ -89,12 +89,12 @@ export default function PoliciesPage() {
 
   return (
     <AppLayout>
-      <div className="flex justify-between items-center mb-8">
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-4 sm:mb-8">
         <div>
           <h1 className="text-3xl font-bold text-white mb-2">Policies</h1>
           <p className="text-slate-400 text-sm">Control inbound traffic to your Access applications. Only users who match your policies will have access to your configured applications</p>
         </div>
-        <div className="flex gap-3">
+        <div className="flex flex-wrap gap-3">
           <button onClick={() => { fetchPolicies() }} disabled={loading} className="btn-ghost flex items-center gap-2">
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
             Sync
@@ -119,7 +119,7 @@ export default function PoliciesPage() {
         </div>
       ) : (
         <div className="glass-panel overflow-hidden">
-          <div className="overflow-x-auto">
+          <div role="region" aria-label="Access policies table" tabIndex={0} className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-white/10 bg-white/[0.02]">
@@ -171,7 +171,7 @@ export default function PoliciesPage() {
                               e.stopPropagation();
                               setDeletingId(policy.id);
                             }}
-                            className="p-2 rounded-lg text-slate-500 hover:text-red-500 hover:bg-red-500/10 transition-all opacity-0 group-hover:opacity-100"
+                            className="rounded-lg p-2 text-slate-500 transition-colors hover:bg-red-500/10 hover:text-red-500"
                           >
                             <Trash2 className="w-4 h-4 cursor-pointer" />
                           </button>

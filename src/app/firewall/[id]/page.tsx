@@ -189,17 +189,17 @@ export default function FirewallDetailPage({ params }: { params: Promise<{ id: s
         </button>
 
         <div className="flex flex-wrap items-end justify-between gap-4 border-b border-white/5 pb-8">
-          <div className="flex items-center gap-6">
-            <div className="w-16 h-16 rounded-4xl flex items-center justify-center bg-linear-to-br from-white/10 to-transparent border border-white/10 shadow-xl relative group overflow-hidden">
+          <div className="flex min-w-0 items-start gap-3 sm:items-center sm:gap-6">
+            <div className="group relative flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-white/10 bg-linear-to-br from-white/10 to-transparent shadow-xl sm:size-16 sm:rounded-4xl">
               <div className="absolute inset-0 bg-linear-to-tr from-[#f38020]/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500" />
               {policy.type === 'DNS' && <Globe className="w-8 h-8 text-blue-400 relative z-10" />}
               {policy.type === 'NETWORK' && <Activity className="w-8 h-8 text-orange-400 relative z-10" />}
               {policy.type === 'HTTP' && <Shield className="w-8 h-8 text-purple-400 relative z-10" />}
             </div>
-            <div className="space-y-2">
-              <div className="flex items-center gap-3">
-                <h1 className="text-4xl font-extrabold text-white tracking-tight">{policy.name}</h1>
-                <div className="flex items-center gap-2">
+            <div className="min-w-0 space-y-2 break-words">
+              <div className="flex flex-wrap items-center gap-3">
+                <h1 className="min-w-0 text-2xl font-extrabold tracking-tight text-white sm:text-4xl">{policy.name}</h1>
+                <div className="flex flex-wrap items-center gap-2">
                   {policy.enabled ? (
                     <span className="flex items-center gap-1.5 text-[10px] bg-emerald-500/10 text-emerald-400 px-3 py-1 rounded-full border border-emerald-500/20 font-bold uppercase tracking-widest">
                       <CheckCircle2 className="w-3 h-3" />

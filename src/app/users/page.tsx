@@ -156,7 +156,7 @@ export default function UsersPage() {
 
   return (
     <AppLayout>
-      <div className="flex justify-between items-center mb-8">
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-4 sm:mb-8">
         <div>
           <h1 className="text-2xl font-bold text-white">Users</h1>
           <p className="text-slate-400 text-sm mt-1">Manage Members and Guests with Zero Trust access</p>
@@ -195,7 +195,7 @@ export default function UsersPage() {
               </>
             )}
           </div>
-          <div className="flex gap-3">
+          <div className="flex flex-wrap gap-3">
             <button onClick={handleSave} disabled={processing} className="btn-orange">
               {processing ? <RefreshCw className="w-4 h-4 animate-spin" /> : editingUser ? 'Save Changes' : 'Add User'}
             </button>
@@ -210,55 +210,59 @@ export default function UsersPage() {
         </div>
       ) : (
         <div className="glass-panel overflow-hidden">
-          <table className="w-full text-sm">
-            <thead className="border-b border-white/10">
-              <tr>
-                {['User', 'Email', 'Role', 'Joined', ''].map(h => (
-                  <th key={h} className="text-left px-6 py-4 text-xs font-semibold text-slate-500 uppercase tracking-wider">{h}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-white/5">
-              {users.map((u) => {
-                const cfg = roleConfig[u.role] || roleConfig.GUEST;
-                const Icon = cfg.icon;
-                const initials = u.name?.split(' ').map((n) => n[0]).join('').slice(0, 2).toUpperCase();
-                return (
-                  <tr key={u.id} className="hover:bg-white/[0.02] transition-colors">
-                    <td className="px-6 py-4 flex items-center gap-3">
-                      <div className="w-9 h-9 rounded-full bg-gradient-to-tr from-purple-500 to-blue-500 flex items-center justify-center text-xs font-bold text-white">
-                        {initials}
-                      </div>
-                      <span className="font-medium text-white">{u.name}</span>
-                    </td>
-                    <td className="px-6 py-4 text-slate-400">{u.email}</td>
-                    <td className="px-6 py-4">
-                      <span className={`inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-full border ${cfg.bg} ${cfg.color}`}>
-                        <Icon className="w-3 h-3" /> {u.role}
-                      </span>
-                    </td>
-                    <td className="px-6 py-4 text-xs text-slate-500">{new Date(u.createdAt as any).toLocaleDateString()}</td>
-                    <td className="px-6 py-4 flex gap-2">
-                      {u.role !== 'ADMIN' && (
-                        <>
-                          <button onClick={() => handleEditClick(u)}
-                            className="text-slate-500 hover:text-white p-1.5 rounded transition-all">
-                            <Pencil className="w-4 h-4" />
-                          </button>
-                          {u.role !== 'CLOUDFLARE ADMIN' && (
-                            <button onClick={() => loadDeletionPreview(u)} aria-label={`Delete ${u.name || u.email}`}
-                              className="text-slate-500 hover:text-red-400 p-1.5 rounded transition-all">
-                              <Trash2 className="w-4 h-4" />
+          <div role="region" aria-label="Users table" tabIndex={0} className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="border-b border-white/10">
+                <tr>
+                  {['User', 'Email', 'Role', 'Joined', ''].map(h => (
+                    <th key={h} className="text-left px-6 py-4 text-xs font-semibold text-slate-500 uppercase tracking-wider">{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/5">
+                {users.map((u) => {
+                  const cfg = roleConfig[u.role] || roleConfig.GUEST;
+                  const Icon = cfg.icon;
+                  const initials = u.name?.split(' ').map((n) => n[0]).join('').slice(0, 2).toUpperCase();
+                  return (
+                    <tr key={u.id} className="hover:bg-white/[0.02] transition-colors">
+                      <td className="px-6 py-4">
+                        <div className="flex items-center gap-3">
+                          <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-tr from-purple-500 to-blue-500 text-xs font-bold text-white">
+                            {initials}
+                          </div>
+                          <span className="font-medium text-white">{u.name}</span>
+                        </div>
+                      </td>
+                      <td className="px-6 py-4 text-slate-400">{u.email}</td>
+                      <td className="px-6 py-4">
+                        <span className={`inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-full border ${cfg.bg} ${cfg.color}`}>
+                          <Icon className="w-3 h-3" /> {u.role}
+                        </span>
+                      </td>
+                      <td className="px-6 py-4 text-xs text-slate-500">{new Date(u.createdAt as any).toLocaleDateString()}</td>
+                      <td className="px-6 py-4">
+                        {u.role !== 'ADMIN' && (
+                          <div className="flex gap-2">
+                            <button onClick={() => handleEditClick(u)} aria-label={`Edit ${u.name || u.email}`}
+                              className="text-slate-500 hover:text-white p-1.5 rounded transition-all">
+                              <Pencil className="w-4 h-4" />
                             </button>
-                          )}
-                        </>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                            {u.role !== 'CLOUDFLARE ADMIN' && (
+                              <button onClick={() => loadDeletionPreview(u)} aria-label={`Delete ${u.name || u.email}`}
+                                className="text-slate-500 hover:text-red-400 p-1.5 rounded transition-all">
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
           {users.length === 0 && (
             <div className="py-16 text-center text-slate-500">No users yet. Add your first user above.</div>
           )}

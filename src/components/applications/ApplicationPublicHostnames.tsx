@@ -57,7 +57,7 @@ export default function ApplicationPublicHostnames({ rows, onChange, zoneOptions
   const domains = zones.map(zone => ({ label: zone.name, value: zone.name.toLowerCase() }));
   return (
     <div className="border-t border-white/10 pt-6">
-      <div className="mb-4 flex items-center justify-between gap-3">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <h3 className="text-sm font-medium text-white">Public URL Configuration</h3>
         <button type="button" disabled={disabled} onClick={() => onChange([...rows, createPublicHostnameRow()])}
           className="btn-ghost flex h-9 items-center gap-2 px-3 text-xs">
@@ -75,13 +75,13 @@ export default function ApplicationPublicHostnames({ rows, onChange, zoneOptions
             onChange(rows.map(item => item.id === row.id ? { id: row.id, subdomain: value.subdomain, zone: value.zone, ...patch } : item));
           return (
             <div key={row.id} className="space-y-1">
-              <div className="flex items-center gap-2">
+              <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto]">
                 <input type="text" aria-label={`Subdomain ${index + 1}`} placeholder="subdomain" value={value.subdomain}
-                  disabled={disabled} onChange={event => update({ subdomain: event.target.value })} className="input-glass min-w-0 flex-1 text-right" />
-                <span aria-hidden="true" className="text-lg font-bold text-slate-400">.</span>
+                  disabled={disabled} onChange={event => update({ subdomain: event.target.value })} className="input-glass col-span-full min-w-0 sm:col-span-1 sm:text-right" />
+                <span aria-hidden="true" className="hidden text-lg font-bold text-slate-400 sm:block">.</span>
                 <Select items={domains} value={value.zone || null} disabled={disabled || !zones.length}
                   onValueChange={zone => { if (zone) update({ zone }); }}>
-                  <SelectTrigger aria-label={`Zone ${index + 1}`} className="min-w-0 flex-1" placeholder="Select domain..." />
+                  <SelectTrigger aria-label={`Zone ${index + 1}`} className="min-w-0" placeholder="Select domain..." />
                   <SelectPortal>
                     <SelectContent className={popupClassName}>
                       {domains.map(domain => <SelectItem key={domain.value} value={domain.value}>{domain.label}</SelectItem>)}

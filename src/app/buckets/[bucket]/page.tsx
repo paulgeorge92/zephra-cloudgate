@@ -255,7 +255,7 @@ export default function BucketDetailPage() {
   };
 
   return (
-    <AppLayout compactNavigation>
+    <AppLayout>
       <div className="flex flex-col gap-6">
         <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
           <div className="flex items-center gap-3">

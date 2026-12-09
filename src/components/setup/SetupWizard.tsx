@@ -271,7 +271,7 @@ export default function SetupWizard({ adminExists }: { adminExists: boolean }) {
 
   // ── Render ──────────────────────────────────────────────────────────────────
   return (
-    <div className="min-h-screen flex flex-col items-center justify-center px-4 py-12">
+    <div className="flex min-h-dvh flex-col items-center justify-center px-3 py-5 sm:px-4 sm:py-12">
       {/* Header */}
       <div className="text-center mb-8 w-full max-w-4xl">
         <div className="flex items-center justify-center gap-3 mb-6">
@@ -289,7 +289,7 @@ export default function SetupWizard({ adminExists }: { adminExists: boolean }) {
           <div className="h-full bg-[#f38020] rounded-full transition-all duration-500" style={{ width: `${progress}%` }} />
         </div>
         {/* Step nav */}
-        <div className="flex justify-between max-w-3xl mx-auto text-xs font-medium px-2">
+        <div className="mx-auto hidden max-w-3xl flex-wrap justify-center gap-x-4 gap-y-2 px-2 text-xs font-medium sm:flex lg:justify-between">
           {STEPS.map((s) => (
             <span key={s.id} className={step === s.id ? 'text-white' : step > s.id ? 'text-[#f38020]' : 'text-slate-500'}>
               {step > s.id ? <Check className="w-3 h-3 inline mr-1" /> : null}{s.label}
@@ -299,14 +299,14 @@ export default function SetupWizard({ adminExists }: { adminExists: boolean }) {
       </div>
 
       {/* Card */}
-      <div className="glass-panel w-full max-w-4xl p-10">
+      <div className="glass-panel w-full max-w-4xl p-4 sm:p-8 lg:p-10">
         {/* Global error banner */}
         {bannerError && <ErrorBanner message={bannerError} onDismiss={() => setBannerError('')} />}
 
         {/* ── STEP 1: Admin Profile ───────────────────────────────────────── */}
         {step === 1 && (
           <div className="flex gap-10 items-stretch">
-            <div className="flex-1">
+            <div className="min-w-0 flex-1 break-words">
               <h2 className="text-2xl font-bold text-white mb-2">{adminExists || adminProfile ? 'Resume Setup' : 'Setup Admin Profile'}</h2>
               {checkingSession ? <p role="status" className="text-slate-400 text-sm">Checking your admin session…</p> : adminProfile ? (
                 <div className="space-y-2">
@@ -348,7 +348,7 @@ export default function SetupWizard({ adminExists }: { adminExists: boolean }) {
               </>
               )}
             </div>
-            <div className="w-1/2 flex justify-center items-center shrink-0 hidden md:flex pt-4">
+            <div className="hidden w-1/2 shrink-0 items-center justify-center pt-4 md:flex">
               <div className="relative w-64 h-64">
                 <div className="absolute inset-0 bg-[#f38020]/10 rounded-full blur-3xl" />
                 <div className="absolute inset-4 rounded-3xl bg-[#111216] border border-white/10 shadow-2xl flex items-center justify-center -rotate-3 hover:rotate-0 transition-transform duration-500">
@@ -368,7 +368,7 @@ export default function SetupWizard({ adminExists }: { adminExists: boolean }) {
         {/* ── STEP 2: Cloudflare Account ──────────────────────────────────── */}
         {step === 2 && (
           <div className="flex gap-10 items-center">
-            <div className="w-1/2">
+            <div className="min-w-0 flex-1">
               <h2 className="text-2xl font-bold text-white mb-4 italic">Setup Cloudflare Account</h2>
               <ol className="space-y-4 text-slate-400 text-sm list-decimal pl-5 mb-8">
                 <li className="pl-2">Go to <a href="https://dash.cloudflare.com/sign-up" target="_blank" className="text-white underline">cloudflare.com <ExternalLink className="w-3 h-3 inline" /></a></li>
@@ -386,7 +386,7 @@ export default function SetupWizard({ adminExists }: { adminExists: boolean }) {
                 </div>
               </div>
             </div>
-            <div className="w-1/2 bg-white rounded-xl overflow-hidden border border-gray-100 shadow-2xl shrink-0 p-4">
+            <div className="hidden w-1/2 shrink-0 overflow-hidden rounded-xl border border-gray-100 bg-white p-4 shadow-2xl md:block">
               <div className="flex justify-between items-center mb-6">
                 <div className="text-gray-700 font-semibold text-sm">Account home</div>
                 <div className="relative">
@@ -409,7 +409,7 @@ export default function SetupWizard({ adminExists }: { adminExists: boolean }) {
         {/* ── STEP 3: API Credentials ─────────────────────────────────────── */}
         {step === 3 && (
           <div className="flex gap-10">
-            <div className="flex-1 space-y-6">
+            <div className="min-w-0 flex-1 space-y-6">
               <h2 className="text-2xl font-bold text-white mb-2 italic">Create API Credentials</h2>
               {[
                 { label: 'Cloudflare Email', type: 'email', key: 'email', placeholder: 'email@example.com', hint: '' },
@@ -462,11 +462,11 @@ export default function SetupWizard({ adminExists }: { adminExists: boolean }) {
             </p>
             <div>
               <label className="block text-sm font-semibold text-white mb-3">Your Zero Trust team name</label>
-              <div className="input-glass flex items-center max-w-sm mx-auto relative">
+              <div className="input-glass mx-auto flex max-w-sm items-center gap-1.5">
                 <input type="text" placeholder="my-awesome-team" value={cf.teamName}
                   onChange={(e) => setCf(c => ({ ...c, teamName: e.target.value }))}
-                  className="bg-transparent outline-none w-full pr-44" />
-                <span className="absolute right-4 text-xs text-slate-500 select-none">.cloudflareaccess.com</span>
+                  className="min-w-0 flex-1 bg-transparent outline-none" />
+                <span className="shrink-0 text-xs text-slate-500 select-none">.cloudflareaccess.com</span>
               </div>
             </div>
           </div>
@@ -497,7 +497,7 @@ export default function SetupWizard({ adminExists }: { adminExists: boolean }) {
                 }} />
               </div>
             </div>
-            <div className="w-1/2 flex justify-center items-center shrink-0 hidden md:flex">
+            <div className="hidden w-1/2 shrink-0 items-center justify-center md:flex">
               <div className="relative w-72 h-72">
                 <div className="absolute inset-0 bg-blue-600/10 rounded-full blur-3xl" />
                 <div className="absolute inset-x-4 top-10 bottom-6 rounded-2xl bg-[#0a0a0a] border border-white/10 shadow-2xl flex flex-col overflow-hidden rotate-2 hover:rotate-0 transition-transform duration-500">
@@ -521,8 +521,8 @@ export default function SetupWizard({ adminExists }: { adminExists: boolean }) {
           <div>
             <h2 className="text-2xl font-bold text-white mb-2 italic">SMTP Configuration</h2>
             <p className="text-slate-400 text-sm mb-8">Configure email for alerts and notifications.</p>
-            <div className="grid grid-cols-2 gap-5 max-w-2xl">
-              <div className="col-span-2 md:col-span-1">
+            <div className="grid max-w-2xl gap-4 sm:grid-cols-2 sm:gap-5">
+              <div>
                 <label className="block text-xs font-semibold text-white mb-1.5">SMTP Host</label>
                 <input type="text" placeholder="smtp.gmail.com" value={smtp.host}
                   onChange={(e) => setSmtp(s => ({ ...s, host: e.target.value }))} className="input-glass" />
@@ -555,7 +555,7 @@ export default function SetupWizard({ adminExists }: { adminExists: boolean }) {
                   </SelectPortal>
                 </Select>
               </div>
-              <label className="col-span-2 md:col-span-1 block text-xs font-semibold text-white">
+              <label className="block text-xs font-semibold text-white">
                 Sender email
                 <input type="email" placeholder="Defaults to SMTP username" value={smtp.sender ?? ''}
                   onChange={e => setSmtp(s => ({ ...s, sender: e.target.value }))} className="input-glass mt-2" />
@@ -616,8 +616,8 @@ export default function SetupWizard({ adminExists }: { adminExists: boolean }) {
         )}
 
         {/* Footer nav */}
-        <div className="mt-12 pt-6 border-t border-white/10 flex justify-between items-center">
-          <div className="flex gap-4">
+        <div className="mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-4 sm:mt-12 sm:pt-6">
+          <div className="flex flex-wrap gap-2 sm:gap-4">
             {step > 1 && step < 8 && (
               <button onClick={() => setStep(s => s - 1)} disabled={loading} className="btn-ghost flex items-center gap-2">
                 <ChevronLeft className="w-4 h-4" /> Back
@@ -629,7 +629,7 @@ export default function SetupWizard({ adminExists }: { adminExists: boolean }) {
               </button>
             )}
           </div>
-          <button onClick={handleNext} disabled={loading || checkingSession} className="btn-orange">
+          <button onClick={handleNext} disabled={loading || checkingSession} className="btn-orange ml-auto">
             {loading ? (
               <span className="w-4 h-4 rounded-full border-2 border-white/50 border-t-white animate-spin" />
             ) : step === 1 && adminExists && !adminProfile ? (

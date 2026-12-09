@@ -51,7 +51,7 @@ export default function DevicesPage() {
   }
 
   return (
-    <AppLayout compactNavigation>
+    <AppLayout>
       <header className="mb-8 flex flex-wrap items-end justify-between gap-5">
         <div>
           <h1 className="mb-2 text-3xl font-bold text-white">Devices</h1>

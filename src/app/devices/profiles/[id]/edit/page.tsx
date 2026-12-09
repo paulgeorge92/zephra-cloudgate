@@ -9,7 +9,7 @@ import { ProfileHeader, profileHref } from '../../profile-ui';
 
 export default function EditDeviceProfilePage() {
   const { id } = useParams<{ id: string }>();
-  return <AppLayout compactNavigation><ProfileEditorLoader key={id} id={id} /></AppLayout>;
+  return <AppLayout><ProfileEditorLoader key={id} id={id} /></AppLayout>;
 }
 
 function ProfileEditorLoader({ id }: { id: string }) {

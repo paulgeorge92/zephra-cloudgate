@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, memo, useMemo } from 'react';
+import { useEffect, useState, memo, useMemo } from 'react';
 
 interface DonutChartProps {
   value: number;
@@ -13,18 +13,20 @@ export function DonutChart({ value, color, label, sublabel }: DonutChartProps) {
   const clamped = Math.min(100, Math.max(0, value));
 
   return (
-    <div className="text-center relative flex-1">
-      <svg viewBox="0 0 36 36" className="w-24 h-24 mx-auto">
-        <path strokeWidth="4" stroke="rgba(255,255,255,0.05)" fill="none"
-          d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
-        <path strokeDasharray={`${clamped}, 100`} strokeWidth="4" strokeLinecap="round"
-          stroke={color} fill="none"
-          className="transition-all duration-700 ease-out"
-          d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
-      </svg>
-      <div className="absolute inset-x-0 top-7.5 flex flex-col items-center">
-        <span className="text-xl font-bold text-white transition-all duration-700">{clamped}%</span>
-        <span className="text-[9px] text-slate-400 mt-0.5">{label}</span>
+    <div className="min-w-0 flex-1 text-center">
+      <div className="relative mx-auto aspect-square w-full max-w-24">
+        <svg viewBox="0 0 36 36" className="h-full w-full">
+          <path strokeWidth="4" stroke="rgba(255,255,255,0.05)" fill="none"
+            d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
+          <path strokeDasharray={`${clamped}, 100`} strokeWidth="4" strokeLinecap="round"
+            stroke={color} fill="none"
+            className="transition-all duration-700 ease-out"
+            d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
+        </svg>
+        <div className="absolute inset-0 flex flex-col items-center justify-center">
+          <span className="text-base font-bold text-white transition-all duration-700 sm:text-xl">{clamped}%</span>
+          <span className="text-[9px] text-slate-400 mt-0.5">{label}</span>
+        </div>
       </div>
       {sublabel && <div className="mt-1 text-[10px] text-slate-500 truncate px-2">{sublabel}</div>}
     </div>
@@ -47,12 +49,12 @@ export const NetworkSparkline = memo(function NetworkSparkline({ upload, downloa
     return Math.max(...allData, 1000);
   }, [points]);
 
-  const maxValRef = useRef(1000);
+  const [smoothedMax, setSmoothedMax] = useState(1000);
   useEffect(() => {
-    maxValRef.current = maxValRef.current * 0.5 + targetMax * 0.5;
+    setSmoothedMax(previous => (previous + targetMax) / 2);
   }, [targetMax]);
 
-  const maxVal = Math.max(maxValRef.current, targetMax, 1000);
+  const maxVal = Math.max(smoothedMax, targetMax);
 
   const formatY = (val: number) => {
     if (val >= 1024 * 1024) return `${(val / (1024 * 1024)).toFixed(1)}M`;
@@ -94,7 +96,7 @@ export const NetworkSparkline = memo(function NetworkSparkline({ upload, downloa
 
   return (
     <div className="flex flex-col h-full">
-      <div className="flex items-center gap-4 mb-3">
+      <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-1">
         <div className="flex items-center gap-1.5 text-xs font-bold text-white">
           <div className="w-2 h-2 rounded-full bg-blue-400" />↑ {upload}
         </div>
@@ -165,7 +167,7 @@ export function MiniCalendar() {
       </div>
       <div className="grid grid-cols-7 text-center text-xs gap-y-2 text-slate-300 font-medium">
         {days.map((d, i) => (
-          <div key={i} className={d === today ? 'bg-[#f38020] text-white rounded-full w-6 h-6 flex items-center justify-center mx-auto shadow-[0_0_12px_rgba(243,128,32,0.5)]' : d ? 'flex items-center justify-center w-6 h-6' : 'text-slate-600'}>
+          <div key={i} className={`mx-auto flex h-6 w-full max-w-6 items-center justify-center ${d === today ? 'rounded-full bg-[#f38020] text-white shadow-[0_0_12px_rgba(243,128,32,0.5)]' : !d ? 'text-slate-600' : ''}`}>
             {d ?? ''}
           </div>
         ))}
@@ -179,9 +181,9 @@ export function StorageBar({ label, used, total, color, icon }: { label: string;
   return (
     <div>
       <div className="flex justify-between items-end mb-1">
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 items-center gap-2">
           <span className="text-xs" style={{ color }}>{icon}</span>
-          <span className="text-xs font-bold text-white">{label}</span>
+          <span className="min-w-0 text-xs font-bold break-words text-white">{label}</span>
         </div>
         <span className="text-[9px] font-bold text-emerald-400 bg-emerald-400/10 px-1.5 py-0.5 rounded border border-emerald-400/20">OK</span>
       </div>

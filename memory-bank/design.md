@@ -27,13 +27,13 @@ Global design is defined in `src/app/globals.css` and configured through `compon
 | Status | Emerald success/online, red destructive/error, blue protected, orange WARP/private |
 | Typography | Geist Sans and Geist Mono loaded by the root layout |
 | Icons | Lucide React |
-| Breakpoints | Tailwind responsive grids; sidebar shell is primarily desktop-oriented |
+| Breakpoints | Tailwind responsive grids, with navigation changes at 768 px and 1280 px |
 
-Reusable primitives include `Button`, Base UI-backed `Select`, animated `Modal`, `Pagination`, and `LoadingScreen`. Feature pages also repeat hand-built cards, badges, tables, and spinners; future UI work should consolidate those repetitions without changing the established visual language.
+Reusable primitives include `Button`, Base UI-backed `Select` and `Modal`, `Pagination`, and `LoadingScreen`. Management screens use the shared navigation drawer on phones, an icon rail on tablets, and a labeled sidebar on desktop. Table regions scroll horizontally when needed. Dialog bodies scroll vertically within the viewport and leave the footer actions in view.
 
 ## 3. Application shell and navigation
 
-`AppLayout` reserves a fixed left sidebar and a scrollable main content region. It authenticates before rendering protected content. `Sidebar` contains Dashboard, Users, Tunnels, Applications, Devices, Firewall, Policies, Reusable Lists, R2 Storage, Logs, and Settings, plus logout.
+`AppLayout` authenticates before rendering protected content and provides a scrollable main region. `Sidebar` uses the same links in each layout, including Dashboard, Users, Tunnels, Applications, Devices, Firewall, Policies, Reusable Lists, R2 Storage, Logs, and Settings, plus logout.
 
 Firewall rule, Tunnel, Reusable List, Access Policy, and R2 bucket details, plus device cards, use the shared **Manage in Cloudflare** button. Pages supply the configured account ID and the resource ID or bucket name. The shared route switch builds the account-scoped link, which opens in a new tab. [Dashboard path reference](../docs/MEMORY_BANK.md#ui-context-and-route-inventory).
 

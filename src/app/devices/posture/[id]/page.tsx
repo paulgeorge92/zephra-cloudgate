@@ -22,7 +22,7 @@ const referenceLabels: Partial<Record<ResourceDeletionReference['type'], string>
 
 export default function PostureDetailPage() {
   const { id } = useParams<{ id: string }>();
-  return <AppLayout compactNavigation><PostureDetail key={id} id={id} /></AppLayout>;
+  return <AppLayout><PostureDetail key={id} id={id} /></AppLayout>;
 }
 
 function PostureDetail({ id }: { id: string }) {

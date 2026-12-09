@@ -100,5 +100,5 @@ function LogsContent() {
 }
 
 export default function LogsPage() {
-  return <AppLayout compactNavigation><LogsContent /></AppLayout>;
+  return <AppLayout><LogsContent /></AppLayout>;
 }

@@ -117,7 +117,7 @@ export default function TunnelsPage() {
 
   return (
     <AppLayout>
-      <div className="flex justify-between items-center mb-8">
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-4 sm:mb-8">
         <div>
           <h1 className="text-2xl font-bold text-white">Cloudflare Tunnels</h1>
           <p className="text-slate-400 text-sm mt-1">Manage secure connections between your server and Cloudflare network</p>
@@ -130,13 +130,13 @@ export default function TunnelsPage() {
       {showCreate && (
         <div className="glass-panel p-6 mb-6">
           <h3 className="font-semibold text-white mb-4">Create New Tunnel</h3>
-          <div className="flex gap-3 max-w-md">
+          <div className="grid max-w-md grid-cols-[auto_1fr] gap-3 sm:flex">
             <input type="text" placeholder="tunnel-name" value={newName} onChange={e => setNewName(e.target.value)}
-              className="input-glass flex-1" onKeyDown={e => e.key === 'Enter' && handleCreate()} />
+              className="input-glass col-span-2 min-w-0 flex-1" onKeyDown={e => e.key === 'Enter' && handleCreate()} />
             <button onClick={handleCreate} disabled={creating} className="btn-orange">
               {creating ? <span className="w-4 h-4 rounded-full border-2 border-white/50 border-t-white animate-spin" /> : 'Create'}
             </button>
-            <button onClick={() => setShowCreate(false)} className="btn-ghost">Cancel</button>
+            <button onClick={() => setShowCreate(false)} className="btn-ghost justify-self-start">Cancel</button>
           </div>
         </div>
       )}
@@ -161,16 +161,16 @@ export default function TunnelsPage() {
         <>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
             {tunnels.map((t) => (
-              <div key={t.id} className="glass-panel p-6 flex flex-col justify-between">
+              <div key={t.id} className="glass-panel flex min-w-0 flex-col justify-between p-4 sm:p-6">
                 <div>
-                  <div className="flex justify-between items-start mb-6">
-                    <Link href={`/tunnels/${t.id}`} className="flex items-center gap-4 group/identity">
-                      <div className={`p-3 rounded-2xl transition-all group-hover/identity:scale-105 ${t.health === 'HEALTHY' ? 'bg-emerald-500/10 border border-emerald-500/20' : 'bg-yellow-500/10 border border-yellow-500/20'}`}>
+                  <div className="mb-6 flex flex-wrap items-start justify-between gap-3">
+                    <Link href={`/tunnels/${t.id}`} className="group/identity flex min-w-0 items-center gap-3">
+                      <div className={`shrink-0 rounded-2xl p-3 transition-all group-hover/identity:scale-105 ${t.health === 'HEALTHY' ? 'bg-emerald-500/10 border border-emerald-500/20' : 'bg-yellow-500/10 border border-yellow-500/20'}`}>
                         <Server className={`w-6 h-6 ${t.health === 'HEALTHY' ? 'text-emerald-400' : 'text-yellow-400'}`} />
                       </div>
-                      <div>
+                      <div className="min-w-0 break-words">
                         <h3 className="font-bold text-white text-lg group-hover/identity:text-[#f38020] transition-colors">{t.name}</h3>
-                        <p className="text-xs font-mono text-slate-500 flex items-center gap-1 mt-0.5">
+                        <p className="mt-0.5 font-mono text-xs break-all text-slate-500">
                           ID: {t.cfTunnelId}
                         </p>
                       </div>
@@ -288,7 +288,7 @@ export default function TunnelsPage() {
           <div>
             <p className="text-white font-semibold text-lg">Are you sure?</p>
             <p className="text-slate-400 text-sm mt-1">
-              You are about to delete <span className="text-white font-medium">"{tunnelToDelete?.name}"</span>. 
+              You are about to delete <span className="font-medium break-words text-white">&quot;{tunnelToDelete?.name}&quot;</span>.
               This action cannot be undone and will disconnect any applications linked to this tunnel.
             </p>
           </div>

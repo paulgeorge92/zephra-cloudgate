@@ -100,13 +100,13 @@ export default function CreateListPage() {
 
   return (
     <AppLayout>
-      <div className="flex items-center justify-between mb-8">
-        <div className="flex items-center gap-4">
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-4 sm:mb-8">
+        <div className="flex min-w-0 items-center gap-3 sm:gap-4">
           <Link href="/lists" className="p-2 rounded-lg bg-white/5 hover:bg-white/10 text-slate-400 transition-colors">
             <ChevronLeft className="w-5 h-5" />
           </Link>
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-[#f38020]/10 border border-[#f38020]/20 flex items-center justify-center">
+            <div className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-[#f38020]/20 bg-[#f38020]/10">
               <Plus className="w-6 h-6 text-[#f38020]" />
             </div>
             <div>
@@ -214,7 +214,7 @@ export default function CreateListPage() {
         </div>
 
         {/* Right Section: Entry Management */}
-        <div className="lg:col-span-7 space-y-8">
+        <div className="min-w-0 space-y-8 lg:col-span-7">
           <div className="glass-panel p-6 space-y-6 h-fit min-h-[500px] shadow-[0_8px_32px_rgba(37,99,235,0.05)]">
             <div className="flex items-center justify-between mb-2 border-b border-white/5 pb-4">
               <div className="flex items-center gap-2">
@@ -263,11 +263,11 @@ export default function CreateListPage() {
               {entries.length > 0 ? (
                 entries.map((entry, idx) => (
                   <div key={idx} className="flex items-center justify-between p-3 rounded-xl bg-white/[0.02] border border-white/5 group hover:bg-white/[0.04] transition-all animate-in fade-in slide-in-from-left-2">
-                    <div className="flex items-center gap-3">
-                      <div className="w-8 h-8 rounded-lg bg-blue-500/10 border border-blue-500/20 flex items-center justify-center">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-blue-500/20 bg-blue-500/10">
                         <Check className="w-4 h-4 text-blue-500" />
                       </div>
-                      <div>
+                      <div className="min-w-0 break-words">
                         <div className="text-sm font-medium text-white">{entry.value}</div>
                         {entry.description && (
                           <div className="text-[10px] text-slate-500">{entry.description}</div>
@@ -276,7 +276,8 @@ export default function CreateListPage() {
                     </div>
                     <button
                       onClick={() => removeEntry(idx)}
-                      className="p-2 rounded-lg text-slate-600 hover:text-red-500 hover:bg-red-500/10 transition-all opacity-0 group-hover:opacity-100"
+                      aria-label={`Remove ${entry.value}`}
+                      className="shrink-0 rounded-lg p-2 text-slate-500 transition-colors hover:bg-red-500/10 hover:text-red-500"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>

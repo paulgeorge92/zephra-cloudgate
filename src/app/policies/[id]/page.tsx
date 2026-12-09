@@ -102,26 +102,25 @@ export default function PolicyDetailPage() {
 
   return (
     <AppLayout>
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-4">
-        <div className="flex items-center gap-4">
-          <button onClick={() => router.push('/policies')} className="p-2 rounded-lg bg-white/5 hover:bg-white/10 text-slate-400 transition-colors">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex min-w-0 items-center gap-3 sm:gap-4">
+          <button onClick={() => router.push('/policies')} aria-label="Back to policies" className="shrink-0 rounded-lg bg-white/5 p-2 text-slate-400 transition-colors hover:bg-white/10">
             <ChevronLeft className="w-5 h-5" />
           </button>
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-orange-500/10 border border-orange-500/20 flex items-center justify-center">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-orange-500/20 bg-orange-500/10">
               <Shield className="w-6 h-6 text-orange-500" />
             </div>
-            <div>
-              <h1 className="text-2xl font-bold text-white">{policy.name}</h1>
-              <div className="flex items-center gap-2 text-sm text-slate-500">
+            <div className="min-w-0">
+              <h1 className="text-2xl font-bold break-words text-white">{policy.name}</h1>
+              <div className="flex flex-wrap items-center gap-x-2 text-sm text-slate-500">
                 <span>Access Policy</span>
-                <span>•</span>
-                <span className="font-mono">{policy.id}</span>
+                <span className="font-mono break-all">{policy.id}</span>
               </div>
             </div>
           </div>
         </div>
-        <div className="flex gap-3">
+        <div className="flex flex-wrap gap-3">
           <Link href={`/policies/${id}/edit`} className="btn-orange">Edit Policy</Link>
           <button
             onClick={() => setShowDeleteModal(true)}
@@ -138,7 +137,7 @@ export default function PolicyDetailPage() {
         <div className="xl:col-span-2 space-y-8">
 
           {/* Section 1: Overview */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-6">
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-4 md:gap-6">
             <OverviewCard label="Action" value={getDecisionBadge(policy.decision)} icon={Activity} />
             {/* <OverviewCard label="Apps Assigned" value={policy.app_count || 0} icon={AppWindow} /> */}
             <OverviewCard label="Total Rules" value={inclCount + reqCount + exclCount} icon={Layers} />

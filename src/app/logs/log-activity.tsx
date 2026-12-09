@@ -55,7 +55,7 @@ function ColumnsPicker({ category, selected, onApply }: { category: GatewayLogCa
     </Dialog.Trigger>
     <Dialog.Portal>
       <Dialog.Backdrop className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm" />
-      <Dialog.Popup className="glass-panel fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 bg-[#111216] p-5 shadow-2xl">
+      <Dialog.Popup className="glass-panel fixed left-1/2 top-1/2 z-50 max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 overflow-y-auto overscroll-contain bg-[#111216] p-5 shadow-2xl">
         <div className="mb-2 flex items-center justify-between gap-3">
           <Dialog.Title className="text-lg font-semibold text-white">{logLabels[category]} columns</Dialog.Title>
           <Dialog.Close aria-label="Close columns" className="rounded-lg p-2 text-slate-400 hover:bg-white/8 hover:text-white"><X aria-hidden size={16} /></Dialog.Close>

@@ -15,7 +15,7 @@ import { deviceProfilesHref, ProfileHeader, ProfileBadges, ProfileDialog, Profil
 
 export default function DeviceProfileDetailPage() {
   const { id } = useParams<{ id: string }>();
-  return <AppLayout compactNavigation><ProfileDetail key={id} id={id} /></AppLayout>;
+  return <AppLayout><ProfileDetail key={id} id={id} /></AppLayout>;
 }
 
 function ProfileDetail({ id }: { id: string }) {

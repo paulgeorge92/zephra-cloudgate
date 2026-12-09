@@ -169,12 +169,12 @@ export default function DashboardPage() {
   if (loading) return <LoadingScreen />;
 
   return (
-    <AppLayout compactNavigation>
+    <AppLayout>
       {/* Header */}
       <header className="flex flex-wrap gap-6 justify-between items-start mb-8">
-        <div>
-          <h1 className="text-3xl font-bold text-white mb-1.5">{getGreeting()}, {user?.name || user?.email?.split('@')[0] || 'Admin'}</h1>
-          <p className="text-slate-400 text-sm flex items-center gap-2">
+        <div className="min-w-0">
+          <h1 className="mb-1.5 text-3xl font-bold break-words text-white">{getGreeting()}, {user?.name || user?.email?.split('@')[0] || 'Admin'}</h1>
+          <p className="flex flex-wrap items-center gap-2 text-sm text-slate-400">
             <Calendar className="w-4 h-4" /> {formatDate(now)}
             <span className="mx-1">•</span>
             <span className="font-mono">{formatTime(now)}</span>
@@ -192,8 +192,8 @@ export default function DashboardPage() {
         ) : (
           <div className="divide-y divide-white/5">
             {notifications.slice(0, 5).map((n: any) => (
-              <button key={n.id} onClick={() => handleClickNotification(n.id)} className="w-full text-left py-2 hover:bg-white/[0.02] flex justify-between items-start">
-                <div>
+              <button key={n.id} onClick={() => handleClickNotification(n.id)} className="flex w-full flex-wrap items-start justify-between gap-2 py-2 text-left hover:bg-white/[0.02]">
+                <div className="min-w-0 break-words">
                   <div className="text-sm font-medium text-white">{n.title}</div>
                   <div className="text-xs text-slate-400">{n.message}</div>
                 </div>
@@ -205,7 +205,7 @@ export default function DashboardPage() {
       </section>
 
       {/* Stat Cards */}
-      <section className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5 mb-6">
+      <section className="mb-6 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
         {statCards.map(({ label, value, icon: Icon, color, glow, link }) => (
           <Link key={label} href={link} className="glass-panel p-6 flex items-center justify-between relative overflow-hidden group">
             <div className={`absolute right-0 top-0 w-32 h-32 ${glow} rounded-full blur-3xl group-hover:opacity-200 transition-all`} />
@@ -221,14 +221,14 @@ export default function DashboardPage() {
       </section>
 
       {/* Main charts row */}
-      <section className="grid grid-cols-1 xl:grid-cols-12 gap-5 mb-6">
+      <section className="mb-6 grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-[minmax(11rem,2fr)_minmax(13rem,3fr)_minmax(0,3fr)_minmax(0,4fr)]">
         {/* Calendar */}
-        <div className="glass-panel p-5 xl:col-span-2">
+        <div className="glass-panel p-4 sm:p-5">
           <MiniCalendar />
         </div>
 
         {/* System Status */}
-        <div className="glass-panel p-6 xl:col-span-3">
+        <div className="glass-panel min-w-0 p-4 sm:p-5">
           <h3 className="text-xs font-bold text-slate-500 tracking-widest uppercase mb-5">System Status</h3>
           <div className="flex justify-between items-center h-32">
             <DonutChart value={system?.cpu?.usage ?? 0} color="#f38020" label="CPU" sublabel={`${system?.cpu?.cores ?? 0} cores`} />
@@ -238,7 +238,7 @@ export default function DashboardPage() {
         </div>
 
         {/* Storage */}
-        <div className="glass-panel p-6 xl:col-span-3">
+        <div className="glass-panel min-w-0 p-4 sm:p-5">
           <h3 className="text-xs font-bold text-slate-500 tracking-widest uppercase mb-5 flex justify-between">
             Storage <span className="text-pink-400">💾</span>
           </h3>
@@ -266,10 +266,10 @@ export default function DashboardPage() {
         </div>
 
         {/* Network */}
-        <div className="glass-panel p-6 xl:col-span-4 flex flex-col">
-          <div className="flex justify-between items-center mb-2">
-            <h3 className="text-xs font-bold text-slate-500 tracking-widest uppercase">Network IP: {system?.network?.interfaceAddress.ipv4}</h3>
-            <span className="text-[10px] font-bold text-orange-300 bg-[#f38020]/20 border border-[#f38020]/30 flex item-center gap-1 px-3 py-1 rounded-full uppercase tracking-wider">
+        <div className="glass-panel flex min-w-0 flex-col p-4 sm:p-5">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-xs font-bold tracking-widest break-words text-slate-500 uppercase">Network IP: {system?.network?.interfaceAddress.ipv4}</h3>
+            <span className="flex min-w-0 items-center gap-1 rounded-full border border-[#f38020]/30 bg-[#f38020]/20 px-3 py-1 text-[10px] font-bold tracking-wider break-all text-orange-300 uppercase">
               {
                 system?.network?.interfaceName == "Wi-Fi" ? <Wifi className="w-4 h-4" /> : <EthernetPort className="w-4 h-4" />
               }

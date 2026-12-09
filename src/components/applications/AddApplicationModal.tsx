@@ -1,9 +1,10 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { X, Globe, Lock, Server, ShieldCheck, ChevronRight, ChevronLeft, Rocket, Save } from 'lucide-react';
+import { Globe, Lock, Server, ShieldCheck, ChevronRight, ChevronLeft, Rocket, Save } from 'lucide-react';
 import { createApplication, getApplicationAccessOptions, getTunnels } from '@/lib/api';
 import { requireActionSuccess, toast } from '@/lib/toast';
+import { Modal } from '@/components/ui/Modal';
 import {
   Select,
   SelectTrigger,
@@ -207,30 +208,37 @@ export default function AddApplicationModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" onClick={onClose} />
-      <div className="relative w-full max-w-2xl max-h-[90vh] glass-panel overflow-hidden flex flex-col shadow-2xl">
-        {/* Header */}
-        <div className="p-6 border-b border-white/10 flex justify-between items-center">
-          <h2 className="text-xl font-bold text-white">Add Application</h2>
-          <button onClick={onClose} className="text-slate-400 hover:text-white transition-colors"><X className="w-5 h-5" /></button>
-        </div>
-
-        {/* Step tabs */}
-        <div className="bg-black/20 px-6 py-3 border-b border-white/5 flex gap-2 text-sm text-slate-500 font-medium overflow-x-auto">
+    <Modal isOpen onClose={onClose} title="Add Application" maxWidth="2xl" headerContent={
+        <div className="flex shrink-0 flex-wrap gap-x-3 gap-y-1 border-b border-white/5 bg-black/20 px-4 py-2 text-xs font-medium text-slate-500 sm:px-6 sm:text-sm">
           {(isLocal ? STEPS.slice(0, 2) : STEPS).map((s, i) => (
-            <div key={s} className={`pb-1 px-2 whitespace-nowrap border-b-2 transition-all ${i === step ? 'text-[#f38020] border-[#f38020]' : i < step ? 'text-white/50 border-transparent' : 'border-transparent'}`}>
+            <div key={s} aria-current={i === step ? 'step' : undefined} className={`border-b-2 pb-1 ${i === step ? 'text-[#f38020] border-[#f38020]' : i < step ? 'text-white/50 border-transparent' : 'border-transparent'}`}>
               {s}
             </div>
           ))}
         </div>
-
-        {/* Content */}
-        <div className="p-8 flex-1 min-h-[400px] overflow-y-auto">
+      } footer={
+        <div className="flex items-center justify-between gap-2">
+          {step > 0 && (
+            <button onClick={prevStep} disabled={editingPolicy} className="btn-ghost flex items-center gap-2 px-3 sm:px-6">
+              <ChevronLeft className="w-4 h-4" /> Back
+            </button>
+          )}
+          {step === 3 || (step === 1 && isLocal) ? (
+            <button onClick={handleSubmit} disabled={loading || editingPolicy || !loginMethodSelectionValid(loginMethods) || (requiresPolicy && !policyReady) || (isLocal && accessMode === 'existing' && (accessLoading || !accessAppId))} className="btn-orange ml-auto bg-emerald-500 px-3 shadow-[0_4px_14px_rgba(16,185,129,0.35)] hover:bg-emerald-400 disabled:opacity-50 sm:px-6">
+              {loading ? <span className="w-4 h-4 rounded-full border-2 border-white/50 border-t-white animate-spin" /> : isLocal ? <>Save Application <Save className="w-4 h-4" /></> : <>Deploy App <Rocket className="w-4 h-4" /></>}
+            </button>
+          ) : (
+            <button onClick={nextStep} disabled={editingPolicy || (step === 2 && requiresPolicy && (!policyReady || !loginMethodSelectionValid(loginMethods)))} className="btn-orange ml-auto disabled:opacity-50">
+              Continue <ChevronRight className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+      }>
+        <div className="min-h-0 sm:min-h-64">
           {/* Step 1: Define App */}
           {step === 0 && (
             <div className="space-y-6">
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid gap-4 sm:grid-cols-2">
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1.5">App Name</label>
                   <input type="text" placeholder="e.g. Nextcloud" value={name} onChange={e => setName(e.target.value)} className="input-glass" />
@@ -439,24 +447,6 @@ export default function AddApplicationModal({
           )}
         </div>
 
-        {/* Footer */}
-        <div className="p-5 border-t border-white/10 bg-black/20 flex justify-between items-center">
-          <button onClick={prevStep} disabled={step === 0 || editingPolicy}
-            className={`btn-ghost flex items-center gap-2 ${step === 0 ? 'invisible' : ''}`}>
-            <ChevronLeft className="w-4 h-4" /> Back
-          </button>
-          {step === 3 || (step === 1 && isLocal) ? (
-            <button onClick={handleSubmit} disabled={loading || editingPolicy || !loginMethodSelectionValid(loginMethods) || (requiresPolicy && !policyReady) || (isLocal && accessMode === 'existing' && (accessLoading || !accessAppId))} className="btn-orange bg-emerald-500 hover:bg-emerald-400 shadow-[0_4px_14px_rgba(16,185,129,0.35)] disabled:opacity-50">
-              {loading ? <span className="w-4 h-4 rounded-full border-2 border-white/50 border-t-white animate-spin" /> : isLocal ? <>Save Application <Save className="w-4 h-4" /></> : <>Deploy App <Rocket className="w-4 h-4" /></>}
-            </button>
-
-          ) : (
-            <button onClick={nextStep} disabled={editingPolicy || (step === 2 && requiresPolicy && (!policyReady || !loginMethodSelectionValid(loginMethods)))} className="btn-orange disabled:opacity-50">
-              Continue <ChevronRight className="w-4 h-4" />
-            </button>
-          )}
-        </div>
-      </div>
-    </div>
+    </Modal>
   );
 }

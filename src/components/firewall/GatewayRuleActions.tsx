@@ -1,7 +1,6 @@
 'use client';
 
 import { useState } from 'react';
-import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { ArrowDownUp, Copy, Pencil, Power } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
@@ -49,7 +48,7 @@ export function GatewayRuleActions({ rule, onUpdated, onMove, disabled = false }
       <Link href={path + '/clone'} className={iconClass}><Copy className="size-3.5" /> Clone</Link>
       <button type="button" className={iconClass} disabled={disabled} onClick={() => setConfirm(true)}><Power className="size-3.5" /> {verb}</button>
       {onMove && <button type="button" className={iconClass} disabled={disabled} onClick={onMove}><ArrowDownUp className="size-3.5" /> Move</button>}
-      {confirm && createPortal(<Modal isOpen title={`${verb} Gateway rule`} onClose={() => { if (!saving) setConfirm(false); }} footer={
+      {confirm && <Modal isOpen title={`${verb} Gateway rule`} onClose={() => { if (!saving) setConfirm(false); }} footer={
         <div className="flex justify-end gap-3">
           <button type="button" className="btn-ghost" disabled={saving} onClick={() => setConfirm(false)}>Cancel</button>
           <button type="button" className="btn-orange" disabled={saving} onClick={toggle}>{saving ? 'Saving…' : verb + ' rule'}</button>
@@ -61,7 +60,7 @@ export function GatewayRuleActions({ rule, onUpdated, onMove, disabled = false }
         {!rule.enabled && emptyFilters.length > 0 && (
           <p className="mt-3 text-sm text-amber-300">Empty {emptyFilters.join(' and ')} {emptyFilters.length > 1 ? 'filters match' : 'filter matches'} any value.</p>
         )}
-      </Modal>, document.body)}
+      </Modal>}
     </div>
   );
 }
