@@ -2,7 +2,7 @@
 
 import { Dialog } from '@base-ui/react/dialog';
 import { ArrowLeft, Columns3, Download, X } from 'lucide-react';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { formatGatewayLogTime } from '@shared/gateway-log-time';
 import type { GatewayLogCategory, GatewayLogEvent, GatewayLogFilters, GatewayLogGroupMode, GatewayLogRangeDays } from '@shared/types';
 import { columnLabels, defaultColumns, gatewayLogCell, gatewayLogExportLimits, optionalColumns, type GatewayLogColumn as Column } from '@shared/gateway-log-columns';
@@ -81,9 +81,10 @@ function ColumnsPicker({ category, selected, onApply }: { category: GatewayLogCa
 
 type ActivityProps = {
   category: GatewayLogCategory; days: GatewayLogRangeDays; until: number; names: LogNames; filters: GatewayLogFilters;
+  onReady: () => void;
 };
 
-function EventTable({ category, days, until, names, filters, group }: ActivityProps & {
+function EventTable({ category, days, until, names, filters, group, onReady }: ActivityProps & {
   group?: { mode: GatewayLogGroupMode; key: string };
 }) {
   const [additional, setAdditional] = useState(() => savedColumns(category));
@@ -95,6 +96,7 @@ function EventTable({ category, days, until, names, filters, group }: ActivityPr
     getGatewayLogEvents(category, cursor, signal, days, until, filters, group), [category, days, until, filters, group]);
   const paging = useLogPager(load);
   const page = paging.page;
+  useEffect(() => { if (page) onReady(); }, [page, onReady]);
   const exportRangeTooLong = days > gatewayLogExportLimits.days;
 
   async function downloadCsv() {
@@ -166,13 +168,14 @@ function EventTable({ category, days, until, names, filters, group }: ActivityPr
   </section>;
 }
 
-function GroupTable({ category, days, until, filters, mode, onSelect }: Pick<ActivityProps, 'category' | 'days' | 'until' | 'filters'> & {
+function GroupTable({ category, days, until, filters, mode, onSelect, onReady }: Pick<ActivityProps, 'category' | 'days' | 'until' | 'filters' | 'onReady'> & {
   mode: GatewayLogGroupMode; onSelect: (key: string) => void;
 }) {
   const load = useCallback((cursor: string | undefined, signal: AbortSignal) =>
     getGatewayLogGroups(category, mode, cursor, signal, days, until, filters), [category, mode, days, until, filters]);
   const paging = useLogPager(load);
   const page = paging.page;
+  useEffect(() => { if (page) onReady(); }, [page, onReady]);
   const title = mode === 'hostname' ? 'Hostname' : 'Domain';
   return <section aria-labelledby={`log-groups-${category}`} className="glass-panel min-w-0 overflow-hidden">
     <h2 id={`log-groups-${category}`} className="px-4 py-4 text-lg font-semibold text-white">{logLabels[category]} groups</h2>

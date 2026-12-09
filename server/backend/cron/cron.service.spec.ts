@@ -607,6 +607,16 @@ test('date ranges scope the activity and analytics, normalize provider actions, 
     ['Safe Search', 'Override', 'Block', 'Allow', 'Allow']);
   const overview = await logs.getAnalytics('overview', '1', String(end));
   assert.deepEqual(overview.series.map(item => [item.category, item.total]), [['dns', 5], ['network', 0], ['http', 0]]);
+  const { from, to, series, rankings } = overview;
+  assert.deepEqual(await logs.getTotals({ days: '1', until: String(end) }), {
+    from, to, categories: [
+      { category: 'dns', total: 5, blocked: 1 },
+      { category: 'network', total: 0, blocked: 0 },
+      { category: 'http', total: 0, blocked: 0 },
+    ],
+  });
+  assert.deepEqual(await logs.getAnalytics('overview', '1', String(end), { part: 'series' }), { from, to, series, rankings: [] });
+  assert.deepEqual(await logs.getAnalytics('overview', '1', String(end), { part: 'rankings' }), { from, to, series: [], rankings });
   await assert.rejects(logs.getAnalytics('dns', '400', String(end)), /Invalid Gateway log date range/);
   await assert.rejects(logs.getEvents('dns', undefined, '1', 'NaN'), /Invalid Gateway log end time/);
 });
@@ -642,6 +652,11 @@ test('traffic filters agree with analytics and hostname and domain groups drill 
   const listed = await logs.getEvents('dns', undefined, query.days, query.until, query);
   assert.equal(analytics.series[0].total, listed.events.length);
   assert.equal(listed.events.length, 32);
+  const totals = await logs.getTotals(query);
+  assert.equal(totals.from, analytics.from);
+  assert.equal(totals.to, analytics.to);
+  assert.deepEqual(totals.categories[0], { category: 'dns', total: 32, blocked: 32 });
+  assert.deepEqual((await logs.getTotals({ ...query, actions: 'Allow' })).categories[0], { category: 'dns', total: 1, blocked: 0 });
   assert.ok(listed.events.every(event => event.decision === 'Block'));
   assert.ok(analytics.rankings.find(rank => rank.kind === 'blockedUser')?.entries.every(entry => entry.value === 'user@example.test'));
 

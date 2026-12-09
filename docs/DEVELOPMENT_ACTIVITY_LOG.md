@@ -593,3 +593,9 @@ This is an append-only operational record for meaningful repository work. It com
 - Committed the Settings redesign as `6e838dd`. Added a searchable city picker under Settings → General, verified the selected ID against Open-Meteo, and persisted one instance-wide Configuration row. Weather forecasts use the saved coordinates. A throttled refresh can show the timestamped last reading for the selected city.
 - Verified live Open-Meteo search, lookup, and forecast responses. Exercised keyboard and 320 px mobile selection, same-name cities, out-of-order search results, authenticated settings, app restart, location changes, and simulated throttling in Chromium and automated tests. Enabled the existing compact Dashboard navigation so the weather card fits on narrow screens.
 - Passed the production build, all 220 tests, and lint on changed files. Repository-wide lint reports the three existing Tunnels and dashboard chart errors.
+
+## 2026-12-09 — Show Gateway log totals and records earlier (LOG-13)
+
+- Added a SQL endpoint for total and blocked counts per traffic category. The Overview loads these counts before chart buckets and rankings. DNS, Network, and HTTP tabs load their paginated event results before analytics. All requests use the same filters and date window.
+- A read-only 30-day comparison on approximately 114,000 local events returned KPI counts in 0.5–0.7 seconds and the previous combined result in 3.3 seconds. The separated chart and ranking results matched the combined response.
+- The production build, all 220 tests, and lint on changed files passed. Chromium verified request order, cursor pagination, filters, independent chart failure, and mobile layout. Repository-wide lint still reports three existing errors in Tunnels and dashboard charts.

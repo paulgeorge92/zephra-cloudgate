@@ -8,9 +8,9 @@ import type { ServiceAlertSettings, TelegramSettings, TelegramSettingsDraft } fr
 import type { CloudflareAccountContext } from '@shared/types';
 import type { R2BucketDeletePreview, R2DownloadGrant, R2MultipartStart, R2TransferOptions } from '@shared/types';
 import type {
-  GatewayLogAnalytics, GatewayLogCategory, GatewayLogEventDetail, GatewayLogEventPage, GatewayLogFilters, GatewayLogGroupMode,
+  GatewayLogAnalytics, GatewayLogAnalyticsPart, GatewayLogCategory, GatewayLogEventDetail, GatewayLogEventPage, GatewayLogFilters, GatewayLogGroupMode,
   GatewayLogGroupPage, GatewayLogHistoryPage, GatewayLogImportStatus, GatewayLogInsights, GatewayLogLabels, GatewayLogRangeDays,
-  GatewayLogRun, GatewayLogSchedule, GatewayLogView,
+  GatewayLogRun, GatewayLogSchedule, GatewayLogTotals, GatewayLogView,
 } from '@shared/types';
 import type { ConfirmReusableListChange, CreateReusableList, ReusableListChange, ReusableListChangePreview, ReusableListMetadata } from '@shared/types';
 import type { ApplicationDeletionPreview, ApplicationRecovery, ConfirmApplicationDeletion } from '@shared/types';
@@ -148,8 +148,11 @@ export const getGatewayLogHistory = (cursor: string | undefined, signal: AbortSi
   api.get<RequestResponse<GatewayLogHistoryPage>>('/api/v1/logs/import-history', { params: { cursor }, signal });
 export const getGatewayLogEventDetail = (category: GatewayLogCategory, id: string, signal: AbortSignal) =>
   api.get<RequestResponse<GatewayLogEventDetail>>(`/api/v1/logs/events/${encodeURIComponent(id)}`, { params: { category }, signal });
-export const getGatewayLogAnalytics = (view: GatewayLogView, days: GatewayLogRangeDays, until: number, signal: AbortSignal, filters: GatewayLogFilters) =>
-  api.get<RequestResponse<GatewayLogAnalytics>>('/api/v1/logs/analytics', { params: { view, days, until, ...gatewayFilterParams(filters) }, signal });
+export const getGatewayLogAnalytics = (
+  view: GatewayLogView, part: GatewayLogAnalyticsPart, days: GatewayLogRangeDays, until: number, signal: AbortSignal, filters: GatewayLogFilters,
+) => api.get<RequestResponse<GatewayLogAnalytics>>('/api/v1/logs/analytics', { params: { view, part, days, until, ...gatewayFilterParams(filters) }, signal });
+export const getGatewayLogTotals = (days: GatewayLogRangeDays, until: number, signal: AbortSignal, filters: GatewayLogFilters) =>
+  api.get<RequestResponse<GatewayLogTotals>>('/api/v1/logs/totals', { params: { days, until, ...gatewayFilterParams(filters) }, signal });
 export const getGatewayLogLabels = (signal: AbortSignal) =>
   api.get<RequestResponse<GatewayLogLabels>>('/api/v1/logs/labels', { signal });
 export const getGatewayLogInsights = (cursor: string | undefined, signal: AbortSignal) =>

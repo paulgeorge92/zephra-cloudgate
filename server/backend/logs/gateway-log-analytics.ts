@@ -2,7 +2,7 @@ import { Prisma } from '@prisma/client';
 import type { PrismaService } from '../prisma.service';
 import {
   gatewayLogCategories, type GatewayLogAction, type GatewayLogAnalytics, type GatewayLogAnalyticsBucket,
-  type GatewayLogCategory, type GatewayLogFilters, type GatewayLogRanking, type GatewayLogView,
+  type GatewayLogAnalyticsPart, type GatewayLogCategory, type GatewayLogFilters, type GatewayLogRanking, type GatewayLogTotals, type GatewayLogView,
 } from '../shared/types';
 import { gatewayActionSql } from './gateway-log-actions';
 import { readHttpInsights } from './gateway-log-activity';
@@ -15,6 +15,22 @@ const rankingLimit = 5;
 function eventRange(accountId: string, range: GatewayLogRange) {
   return Prisma.sql`"sourceAccountId" = ${accountId}
     AND "eventTimeMs" >= ${BigInt(range.start)} AND "eventTimeMs" < ${BigInt(range.end)}`;
+}
+
+export async function readGatewayTotals(
+  prisma: PrismaService, accountId: string, range: GatewayLogRange, filters: GatewayLogFilters,
+): Promise<GatewayLogTotals> {
+  const counts = gatewayLogCategories.map(category => Prisma.sql`
+    SELECT ${category} AS "category", COUNT(*) AS "total",
+      COUNT(CASE WHEN ${gatewayActionSql(category)} = 'Block' THEN 1 END) AS "blocked"
+    FROM ${Prisma.raw(`"${gatewayLogTableNames[category]}"`)}
+    WHERE ${eventRange(accountId, range)} ${gatewayLogFilterSql(category, filters)}
+  `);
+  const rows = await prisma.$queryRaw<{ category: GatewayLogCategory; total: bigint; blocked: bigint }[]>(Prisma.join(counts, ' UNION ALL '));
+  return {
+    from: new Date(range.start).toISOString(), to: new Date(range.end).toISOString(),
+    categories: rows.map(({ category, total, blocked }) => ({ category, total: Number(total), blocked: Number(blocked) })),
+  };
 }
 
 type ImportCoverage = { windowStart: Date; windowEnd: Date };
@@ -117,7 +133,7 @@ async function trafficRankings(
 
 export async function readGatewayAnalytics(
   prisma: PrismaService, accountId: string, view: GatewayLogView, range: GatewayLogRange,
-  filters?: GatewayLogFilters,
+  filters?: GatewayLogFilters, part?: GatewayLogAnalyticsPart,
 ): Promise<GatewayLogAnalytics> {
   const overview = view === 'overview';
   const categories = overview ? gatewayLogCategories : [view];
@@ -126,10 +142,10 @@ export async function readGatewayAnalytics(
   const series: GatewayLogAnalytics['series'] = [];
   const rankings: GatewayLogRanking[] = [];
   for (const category of categories) {
-    series.push(await trafficSeries(prisma, accountId, category, range, filters));
-    rankings.push(...await trafficRankings(prisma, accountId, category, range, overview, filters));
+    if (part !== 'rankings') series.push(await trafficSeries(prisma, accountId, category, range, filters));
+    if (part !== 'series') rankings.push(...await trafficRankings(prisma, accountId, category, range, overview, filters));
   }
-  if (overview || view === 'http') {
+  if (part !== 'series' && (overview || view === 'http')) {
     const http = await readHttpInsights(prisma, accountId, { from, to, startMs: range.start, endMs: range.end }, undefined, filters);
     rankings.push({
       category: 'http', kind: 'uniqueHttpHosts',

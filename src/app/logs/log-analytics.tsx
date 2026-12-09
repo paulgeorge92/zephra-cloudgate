@@ -1,13 +1,13 @@
 'use client';
 
 import { Activity, Globe2, Network, ShieldBan, Waypoints } from 'lucide-react';
-import { useEffect, useState, type KeyboardEvent } from 'react';
-import { getGatewayLogAnalytics } from '@/lib/api';
+import { useCallback, useEffect, useState, type KeyboardEvent } from 'react';
+import { getGatewayLogAnalytics, getGatewayLogTotals } from '@/lib/api';
 import { formatGatewayLogTime } from '@shared/gateway-log-time';
 import {
   gatewayLogActions, type GatewayLogAction, type GatewayLogAnalytics, type GatewayLogAnalyticsBucket,
   type GatewayLogCategoryAnalytics, type GatewayLogFilters, type GatewayLogRangeDays, type GatewayLogRanking,
-  type GatewayLogView,
+  type GatewayLogTotals, type GatewayLogView, type RequestResponse,
 } from '@shared/types';
 import { actionColors, countryName, LogError, LogPolicy, logCounts, logLabels, type LogNames } from './log-ui';
 
@@ -50,14 +50,15 @@ function linePath(buckets: GatewayLogAnalyticsBucket[], max: number, height: num
   }).join(' ');
 }
 
-function Metrics({ data, onSelect }: {
-  data: GatewayLogAnalytics; onSelect: (view: GatewayLogView) => void;
+function Metrics({ totals, series, onSelect }: {
+  totals: GatewayLogTotals; series?: GatewayLogCategoryAnalytics[]; onSelect: (view: GatewayLogView) => void;
 }) {
-  const total = data.series.reduce((sum, series) => sum + series.total, 0);
-  const blocked = data.series.reduce((sum, series) => sum + actionTotal(series, 'Block'), 0);
+  const total = totals.categories.reduce((sum, item) => sum + item.total, 0);
+  const blocked = totals.categories.reduce((sum, item) => sum + item.blocked, 0);
   return <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-    {data.series.map(({ category, total, buckets }) => {
+    {totals.categories.map(({ category, total }) => {
       const Icon = trafficIcons[category];
+      const buckets = series?.find(item => item.category === category)?.buckets;
       return <button key={category} type="button" onClick={() => onSelect(category)}
         className="glass-panel flex items-end justify-between gap-1 text-left hover:border-orange-400/40 focus-visible:outline-2 focus-visible:outline-orange-400">
         <span className="block px-4 py-4">
@@ -66,7 +67,7 @@ function Metrics({ data, onSelect }: {
           </span>
           <strong className="block text-2xl tabular-nums text-white">{logCounts.format(total)}</strong>
         </span>
-        <span className="mb-5 mr-3 hidden sm:block"><Sparkline buckets={buckets} color={seriesColors[category]} /></span>
+        {buckets && <span className="mb-5 mr-3 hidden sm:block"><Sparkline buckets={buckets} color={seriesColors[category]} /></span>}
       </button>;
     })}
     <div className="glass-panel px-4 py-4">
@@ -225,30 +226,52 @@ const overviewOrder = [
   'dns:policy', 'dns:blockedUser', 'dns:device', 'dns:country',
 ] as const;
 
-export default function LogAnalytics({ view, days, until, filters, names, onSelect }: {
-  view: GatewayLogView; days: GatewayLogRangeDays; until: number; filters: GatewayLogFilters; names: LogNames; onSelect: (view: GatewayLogView) => void;
-}) {
-  const [data, setData] = useState<GatewayLogAnalytics | 'error'>();
+function useAnalyticsSection<T>(load: (signal: AbortSignal) => Promise<{ data: RequestResponse<T> }>, enabled: boolean) {
+  const [data, setData] = useState<T | 'error'>();
+  const [settled, setSettled] = useState(false);
   const [revision, setRevision] = useState(0);
-  const overview = view === 'overview';
   useEffect(() => {
+    if (!enabled) return;
     const controller = new AbortController();
-    void getGatewayLogAnalytics(view, days, until, controller.signal, filters).then(({ data: response }) => {
+    void load(controller.signal).then(({ data: response }) => {
       if (!controller.signal.aborted) setData(response.success && response.result ? response.result : 'error');
     }).catch(() => {
       if (!controller.signal.aborted) setData('error');
+    }).finally(() => {
+      if (!controller.signal.aborted) setSettled(true);
     });
     return () => controller.abort();
-  }, [view, days, until, filters, revision]);
+  }, [enabled, load, revision]);
+  return { data, settled, retry: () => { setData(undefined); setRevision(value => value + 1); } };
+}
 
-  if (data === 'error') return <LogError message="CloudGate could not load Gateway analytics." retry={() => { setData(undefined); setRevision(value => value + 1); }} />;
-  if (!data) return <p role="status" className="glass-panel p-5 text-sm text-slate-400">Loading Gateway analytics…</p>;
-  const rankings = overview ? overviewOrder.flatMap(key => data.rankings.filter(item => `${item.category}:${item.kind}` === key)) : data.rankings;
+export default function LogAnalytics({ view, days, until, filters, names, onSelect, activityReady }: {
+  view: GatewayLogView; days: GatewayLogRangeDays; until: number; filters: GatewayLogFilters; names: LogNames;
+  onSelect: (view: GatewayLogView) => void; activityReady: boolean;
+}) {
+  const overview = view === 'overview';
+  const loadTotals = useCallback((signal: AbortSignal) => getGatewayLogTotals(days, until, signal, filters), [days, until, filters]);
+  const loadSeries = useCallback((signal: AbortSignal) => getGatewayLogAnalytics(view, 'series', days, until, signal, filters),
+    [view, days, until, filters]);
+  const loadRankings = useCallback((signal: AbortSignal) => getGatewayLogAnalytics(view, 'rankings', days, until, signal, filters),
+    [view, days, until, filters]);
+  const totals = useAnalyticsSection(loadTotals, overview);
+  const trend = useAnalyticsSection(loadSeries, overview ? totals.settled : activityReady);
+  const rankingSection = useAnalyticsSection(loadRankings, trend.settled);
+  const series = trend.data && trend.data !== 'error' ? trend.data : undefined;
+  const rankings = rankingSection.data && rankingSection.data !== 'error' ? rankingSection.data.rankings : undefined;
+  const orderedRankings = overview ? overviewOrder.flatMap(key => rankings?.filter(item => `${item.category}:${item.kind}` === key) ?? []) : rankings;
+
   return <>
-    {overview && <Metrics data={data} onSelect={onSelect} />}
-    <Chart data={data} overview={overview} days={days} />
-    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-      {rankings.map(ranking => <Ranking key={`${ranking.category}:${ranking.kind}`} ranking={ranking} names={names} overview={overview} />)}
-    </div>
+    {overview && (totals.data === 'error' ? <LogError message="CloudGate could not load Gateway traffic totals." retry={totals.retry} /> : totals.data
+      ? <Metrics totals={totals.data} series={series?.series} onSelect={onSelect} />
+      : <p role="status" className="glass-panel p-5 text-sm text-slate-400">Loading Gateway traffic totals…</p>)}
+    {trend.data === 'error' ? <LogError message="CloudGate could not load the Gateway traffic chart." retry={trend.retry} /> : series
+      ? <Chart data={series} overview={overview} days={days} />
+      : <p role="status" className="glass-panel p-5 text-sm text-slate-400">Loading Gateway traffic chart…</p>}
+    {rankingSection.data === 'error' ? <LogError message="CloudGate could not load Gateway rankings." retry={rankingSection.retry} /> : orderedRankings
+      ? <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        {orderedRankings.map(ranking => <Ranking key={`${ranking.category}:${ranking.kind}`} ranking={ranking} names={names} overview={overview} />)}
+      </div> : <p role="status" className="glass-panel p-5 text-sm text-slate-400">Loading Gateway rankings…</p>}
   </>;
 }

@@ -3,7 +3,7 @@ import { CloudflareService } from '../cloudflare/cloudflare.service';
 import { PrismaService } from '../prisma.service';
 import { gatewayLogCategories, type GatewayLogCategory, type GatewayLogImportStatus, type GatewayLogLabels } from '../shared/types';
 import { readGatewayEventDetail, readGatewayEvents, readGatewayExportEvents, readGatewayInsights } from './gateway-log-activity';
-import { readGatewayAnalytics } from './gateway-log-analytics';
+import { readGatewayAnalytics, readGatewayTotals } from './gateway-log-analytics';
 import { readGatewayLogLabels } from './gateway-log-labels';
 import { gatewayLogRange } from './gateway-log-range';
 import { gatewayLogFilters } from './gateway-log-filters';
@@ -21,6 +21,7 @@ export interface GatewayLogQuery {
   grouping?: string;
   group?: string;
   columns?: string;
+  part?: string;
 }
 
 @Injectable()
@@ -81,7 +82,15 @@ export class LogsService {
   async getAnalytics(view: string, days?: string, until?: string, query: GatewayLogQuery = {}) {
     const selected = view === 'overview' ? view : this.activityCategory(view);
     const range = gatewayLogRange(days, until);
-    return readGatewayAnalytics(this.prisma, await this.activityAccountId(), selected, range, gatewayLogFilters(query.actions, query.email));
+    const { part } = query;
+    if (part !== undefined && part !== 'series' && part !== 'rankings') throw new BadRequestException('Choose a valid analytics section.');
+    return readGatewayAnalytics(this.prisma, await this.activityAccountId(), selected, range, gatewayLogFilters(query.actions, query.email), part);
+  }
+
+  async getTotals(query: GatewayLogQuery) {
+    const range = gatewayLogRange(query.days, query.until);
+    const filters = gatewayLogFilters(query.actions, query.email);
+    return readGatewayTotals(this.prisma, await this.activityAccountId(), range, filters);
   }
 
   async getImportHistory(cursor?: string, activeId?: string) {

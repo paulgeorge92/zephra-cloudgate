@@ -539,6 +539,7 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
     assert.equal((await request('PATCH', '/notifications/service-alerts', { applicationOrigins: false, cloudflareTunnels: true })).status, 401);
     assert.equal((await request('GET', '/logs/events/example-id?category=http')).status, 401);
     assert.equal((await request('GET', '/logs/analytics?view=overview')).status, 401);
+    assert.equal((await request('GET', '/logs/totals')).status, 401);
     assert.equal((await request('GET', '/logs/groups?category=dns&grouping=hostname')).status, 401);
     assert.equal((await request('GET', '/logs/import-history')).status, 401);
     assert.equal((await request('GET', '/logs/labels')).status, 401);
@@ -582,6 +583,11 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
     assert.equal(missingDetail.status, 404);
     assert.equal(missingDetail.headers.get('cache-control'), 'no-store');
     assert.equal((await request('GET', '/logs/analytics?view=overview&days=400', undefined, token)).status, 400);
+    assert.equal((await request('GET', '/logs/analytics?view=overview&part=invalid', undefined, token)).status, 400);
+    const totals = await fetch(base + '/logs/totals?days=1', { headers: { Authorization: 'Bearer ' + token } });
+    assert.equal(totals.status, 200);
+    assert.equal(totals.headers.get('cache-control'), 'no-store');
+    assert.deepEqual((await totals.json()).result.categories, ['dns', 'network', 'http'].map(category => ({ category, total: 0, blocked: 0 })));
     assert.equal((await request('GET', '/logs/events?category=dns&actions=invalid', undefined, token)).status, 400);
     assert.deepEqual(requireResult(await request('GET', '/logs/groups?category=dns&grouping=domain&actions=Block&email=user%40example.test', undefined, token)), {
       groups: [], nextCursor: null,

@@ -3,7 +3,7 @@ import { CronService } from '../cron/cron.service';
 import { LogsService, type GatewayLogQuery } from './logs.service';
 import type {
   GatewayLogAnalytics, GatewayLogEventDetail, GatewayLogEventPage, GatewayLogGroupPage, GatewayLogHistoryPage, GatewayLogImportStatus, GatewayLogInsights,
-  GatewayLogLabels, GatewayLogRun, GatewayLogSchedule, RequestResponse,
+  GatewayLogLabels, GatewayLogRun, GatewayLogSchedule, GatewayLogTotals, RequestResponse,
 } from '../shared/types';
 
 @Controller('logs')
@@ -73,10 +73,17 @@ export class LogsController {
 
   @Get('analytics')
   @Header('Cache-Control', 'no-store')
+  @Header('Cache-Control', 'no-store')
   async getAnalytics(
     @Query('view') view: string, @Query() query: GatewayLogQuery,
   ): Promise<RequestResponse<GatewayLogAnalytics>> {
     return { success: true, result: await this.logsService.getAnalytics(view, query.days, query.until, query) };
+  }
+
+  @Get('totals')
+  @Header('Cache-Control', 'no-store')
+  async getTotals(@Query() query: GatewayLogQuery): Promise<RequestResponse<GatewayLogTotals>> {
+    return { success: true, result: await this.logsService.getTotals(query) };
   }
 
   @Get('labels')

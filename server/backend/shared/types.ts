@@ -149,6 +149,14 @@ export interface GatewayLogAnalytics {
   rankings: GatewayLogRanking[];
 }
 
+export type GatewayLogAnalyticsPart = 'series' | 'rankings';
+
+export interface GatewayLogTotals {
+  from: string;
+  to: string;
+  categories: { category: GatewayLogCategory; total: number; blocked: number }[];
+}
+
 export interface GatewayLogEventPage {
   events: GatewayLogEvent[];
   nextCursor: string | null;

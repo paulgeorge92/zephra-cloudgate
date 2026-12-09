@@ -5,7 +5,7 @@ import { CalendarDays } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import AppLayout from '@/components/layout/AppLayout';
 import { getGatewayLogLabels } from '@/lib/api';
-import { gatewayLogCategories, gatewayLogRangeDays, type GatewayLogFilters, type GatewayLogLabels, type GatewayLogRangeDays } from '@shared/types';
+import { gatewayLogCategories, gatewayLogRangeDays, type GatewayLogFilters, type GatewayLogLabels, type GatewayLogRangeDays, type GatewayLogView } from '@shared/types';
 import LogFetchControl from './log-fetch-control';
 import LogImportStatus from './log-import-status';
 import LogAnalytics from './log-analytics';
@@ -16,6 +16,20 @@ import { logLabels, type LogNames } from './log-ui';
 
 const views = ['overview', ...gatewayLogCategories, 'history'] as const;
 type LogView = typeof views[number];
+
+function LogTrafficPanel({ view, days, until, filters, names, dataKey, trafficKey, onSelect }: {
+  view: GatewayLogView; days: GatewayLogRangeDays; until: number; filters: GatewayLogFilters; names: LogNames;
+  dataKey: string; trafficKey: string; onSelect: (view: LogView) => void;
+}) {
+  const [readyKey, setReadyKey] = useState<string>();
+  const onReady = useCallback(() => setReadyKey(trafficKey), [trafficKey]);
+
+  return <>
+    <LogAnalytics key={trafficKey} view={view} days={days} until={until} filters={filters} names={names} onSelect={onSelect} activityReady={readyKey === trafficKey} />
+    {view === 'overview' ? <LogImportStatus key={dataKey} /> :
+      <LogActivity category={view} days={days} until={until} filters={filters} names={names} dataKey={trafficKey} onReady={onReady} />}
+  </>;
+}
 
 function LogsContent() {
   const [view, setView] = useState<LogView>('overview');
@@ -77,11 +91,8 @@ function LogsContent() {
           <LogFilters filters={filters} onApply={next => { setFilters(next); setFilterRevision(value => value + 1); }} />
         </div>}
         {views.map(value => <Tabs.Panel className="space-y-4" key={value} value={value}>
-          {value === 'history' ? <LogHistory /> : <>
-            <LogAnalytics key={`analytics-${trafficKey}`} view={value} days={days} until={until} filters={filters} names={names} onSelect={setView} />
-            {value === 'overview' ? <LogImportStatus key={`status-${dataKey}`} /> :
-              <LogActivity category={value} days={days} until={until} filters={filters} names={names} dataKey={trafficKey} />}
-          </>}
+          {value === 'history' ? <LogHistory /> :
+            <LogTrafficPanel view={value} days={days} until={until} filters={filters} names={names} dataKey={dataKey} trafficKey={trafficKey} onSelect={setView} />}
         </Tabs.Panel>)}
       </Tabs.Root>
     </>
