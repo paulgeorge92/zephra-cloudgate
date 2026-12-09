@@ -12,6 +12,7 @@ export function gatewayActionSql(category: GatewayLogCategory) {
   return Prisma.sql`CASE ${dnsFlags}
     WHEN ${action} IN ('block', 'blocked', 'deny', 'denied', 'blockedrule', 'blockedbycategory', 'blockedalwayscategory') THEN 'Block'
     WHEN ${action} IN ('allow', 'allowed', 'allowedrule', 'allowedonnopolicymatch', 'allowedonnolocation') THEN 'Allow'
+    WHEN ${action} IN ('bypass', 'bypassed') THEN 'Bypass'
     WHEN ${action} IN ('overrideforsafesearch', 'safesearch') THEN 'Safe Search'
     WHEN ${action} IN ('override', 'overridden', 'overrideapplied') THEN 'Override'
     WHEN ${action} IN ('authenticate', 'authentication') THEN 'Authenticate'

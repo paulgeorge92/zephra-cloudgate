@@ -1,17 +1,24 @@
 import type { CloudflareService } from '../cloudflare/cloudflare.service';
 import type { CloudflareDevice } from '../cloudflare/cloudflare.types';
 import type { GatewayLogLabels } from '../shared/types';
+import { gatewayLogPolicyId } from '../shared/gateway-log-policy-id';
+import { cloudflareGlobalPolicyIds, cloudflareGlobalPolicyLabels } from './cloudflare-global-policies';
 
 const maxDevicePages = 40;
 
 export async function readGatewayLogLabels(cloudflare: CloudflareService, accountId: string): Promise<GatewayLogLabels> {
-  const client = await cloudflare.createGatewayLogLabelReader(accountId);
+  const client = await cloudflare.createGatewayLogLabelReader(accountId).catch(() => undefined);
+  if (!client) return { policies: cloudflareGlobalPolicyLabels, devices: [] };
   const [policies, devices] = await Promise.allSettled([
     client.rules().then(response => response.success && Array.isArray(response.result) ? response.result : []),
     fetchDevices(client),
   ]);
   return {
-    policies: policies.status === 'fulfilled' ? resourceNames(policies.value) : [],
+    policies: [
+      ...(policies.status === 'fulfilled'
+        ? resourceNames(policies.value, gatewayLogPolicyId).filter(({ id }) => !cloudflareGlobalPolicyIds.has(id)) : []),
+      ...cloudflareGlobalPolicyLabels,
+    ],
     devices: devices.status === 'fulfilled' ? resourceNames(devices.value) : [],
   };
 }
@@ -33,10 +40,10 @@ async function fetchDevices(client: LabelReader) {
   return devices;
 }
 
-function resourceNames(records: { id?: string; name?: string }[]) {
+function resourceNames(records: { id?: string; name?: string }[], normalizeId = (id: string) => id.trim().toLowerCase()) {
   const names = new Map<string, string>();
   for (const { id, name } of records) {
-    if (typeof id === 'string' && typeof name === 'string' && name.trim()) names.set(id.toLowerCase(), name.trim());
+    if (typeof id === 'string' && id.trim() && typeof name === 'string' && name.trim()) names.set(normalizeId(id), name.trim());
   }
   return Array.from(names, ([id, name]) => ({ id, name }));
 }

@@ -5,29 +5,34 @@ import { CalendarDays } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import AppLayout from '@/components/layout/AppLayout';
 import { getGatewayLogLabels } from '@/lib/api';
+import { gatewayLogPolicyId } from '@shared/gateway-log-policy-id';
 import { gatewayLogCategories, gatewayLogRangeDays, type GatewayLogFilters, type GatewayLogLabels, type GatewayLogRangeDays, type GatewayLogView } from '@shared/types';
 import LogFetchControl from './log-fetch-control';
-import LogImportStatus from './log-import-status';
+import LogImportStatus, { LogWindowEnd, useLogImportStatus } from './log-import-status';
 import LogAnalytics from './log-analytics';
 import LogActivity from './log-activity';
 import LogFilters, { noLogFilters } from './log-filters';
 import LogHistory from './log-history';
-import { logLabels, type LogNames } from './log-ui';
+import { logLabels, withDrilldown, type LogDrilldown, type LogNames } from './log-ui';
 
 const views = ['overview', ...gatewayLogCategories, 'history'] as const;
 type LogView = typeof views[number];
 
-function LogTrafficPanel({ view, days, until, filters, names, dataKey, trafficKey, onSelect }: {
+function LogTrafficPanel({ view, days, until, filters, names, trafficKey, drilldown, onSelect, onDrilldown, onClearDrilldown }: {
   view: GatewayLogView; days: GatewayLogRangeDays; until: number; filters: GatewayLogFilters; names: LogNames;
-  dataKey: string; trafficKey: string; onSelect: (view: LogView) => void;
+  trafficKey: string; drilldown?: LogDrilldown; onSelect: (view: LogView) => void;
+  onDrilldown: (selection: LogDrilldown) => void; onClearDrilldown: () => void;
 }) {
   const [readyKey, setReadyKey] = useState<string>();
   const onReady = useCallback(() => setReadyKey(trafficKey), [trafficKey]);
+  const eventFilters = useMemo(() => withDrilldown(filters, drilldown), [filters, drilldown]);
+  const eventKey = drilldown ? `${drilldown.kind}:${drilldown.value}` : 'all-events';
 
   return <>
-    <LogAnalytics key={trafficKey} view={view} days={days} until={until} filters={filters} names={names} onSelect={onSelect} activityReady={readyKey === trafficKey} />
-    {view === 'overview' ? <LogImportStatus key={dataKey} /> :
-      <LogActivity category={view} days={days} until={until} filters={filters} names={names} dataKey={trafficKey} onReady={onReady} />}
+    <LogAnalytics key={trafficKey} view={view} days={days} until={until} filters={filters} names={names} onSelect={onSelect}
+      onDrilldown={onDrilldown} activityReady={readyKey === trafficKey} />
+    {view !== 'overview' && <LogActivity key={eventKey} category={view} days={days} until={until} filters={eventFilters}
+      names={names} dataKey={trafficKey} onReady={onReady} drilldown={drilldown} onClearDrilldown={onClearDrilldown} />}
   </>;
 }
 
@@ -38,10 +43,13 @@ function LogsContent() {
   const [revision, setRevision] = useState(0);
   const [filters, setFilters] = useState<GatewayLogFilters>(noLogFilters);
   const [filterRevision, setFilterRevision] = useState(0);
+  const [drilldown, setDrilldown] = useState<LogDrilldown>();
+  const importStatus = useLogImportStatus(revision);
   const [labels, setLabels] = useState<GatewayLogLabels>({ devices: [], policies: [] });
   const names = useMemo<LogNames>(() => ({
     devices: new Map(labels.devices.map(({ id, name }) => [id, name])),
-    policies: new Map(labels.policies.map(({ id, name }) => [id, name])),
+    policies: new Map(labels.policies.map(({ id, name }) => [gatewayLogPolicyId(id), name])),
+    globalPolicies: new Set(labels.policies.filter(policy => policy.global).map(policy => gatewayLogPolicyId(policy.id))),
   }), [labels]);
 
   useEffect(() => {
@@ -53,6 +61,21 @@ function LogsContent() {
     });
     return () => controller.abort();
   }, [revision]);
+
+  useEffect(() => {
+    if (!drilldown) return;
+    const frame = requestAnimationFrame(() => {
+      const table = document.getElementById(`log-events-${drilldown.category}`);
+      table?.scrollIntoView({ block: 'start' });
+      table?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [drilldown]);
+
+  function selectDrilldown(selection: LogDrilldown) {
+    setView(selection.category);
+    setDrilldown(selection);
+  }
 
   const refreshLogs = useCallback(() => {
     setUntil(Date.now());
@@ -87,12 +110,20 @@ function LogsContent() {
             </select>
           </label>}
         </div>
-        {view !== 'history' && <div className="mb-4">
-          <LogFilters filters={filters} onApply={next => { setFilters(next); setFilterRevision(value => value + 1); }} />
+        {view !== 'history' && <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <LogFilters filters={filters} labels={labels} onApply={next => {
+            setDrilldown(undefined);
+            setFilters(next);
+            setFilterRevision(value => value + 1);
+          }} />
+          {view !== 'overview' && <LogWindowEnd category={view} {...importStatus} />}
         </div>}
         {views.map(value => <Tabs.Panel className="space-y-4" key={value} value={value}>
           {value === 'history' ? <LogHistory /> :
-            <LogTrafficPanel view={value} days={days} until={until} filters={filters} names={names} dataKey={dataKey} trafficKey={trafficKey} onSelect={setView} />}
+            <LogTrafficPanel view={value} days={days} until={until} filters={filters} names={names} trafficKey={trafficKey}
+              drilldown={drilldown?.category === value ? drilldown : undefined} onSelect={setView}
+              onDrilldown={selectDrilldown} onClearDrilldown={() => setDrilldown(undefined)} />}
+          {value === 'overview' && <LogImportStatus {...importStatus} />}
         </Tabs.Panel>)}
       </Tabs.Root>
     </>

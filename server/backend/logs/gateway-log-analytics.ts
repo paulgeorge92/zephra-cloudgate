@@ -8,7 +8,7 @@ import { gatewayActionSql } from './gateway-log-actions';
 import { readHttpInsights } from './gateway-log-activity';
 import type { GatewayLogRange } from './gateway-log-range';
 import { gatewayLogTableNames } from './gateway-log-retention';
-import { gatewayLogFilterSql } from './gateway-log-filters';
+import { gatewayLogFilterSql, gatewayLogPolicySql, gatewayLogTargetSql } from './gateway-log-filters';
 
 const rankingLimit = 5;
 
@@ -86,18 +86,11 @@ async function trafficSeries(
   return { category, total, buckets };
 }
 
-const targetColumns = {
-  dns: Prisma.sql`CASE WHEN trim("query") = '.' THEN '.' ELSE lower(rtrim(trim("query"), '.')) END`,
-  network: Prisma.sql`lower(coalesce(nullif(trim("sni"), ''), trim("destination_ip")))`,
-  http: Prisma.sql`lower(rtrim(trim("http_host"), '.'))`,
-};
-
 async function trafficRankings(
   prisma: PrismaService, accountId: string, category: GatewayLogCategory, range: GatewayLogRange, overview: boolean,
   filters?: GatewayLogFilters,
 ): Promise<GatewayLogRanking[]> {
   const table = Prisma.raw(`"${gatewayLogTableNames[category]}"`);
-  const policy = category === 'dns' ? Prisma.sql`"policy_uuid"` : Prisma.sql`"rule_id"`;
   const validTarget = Prisma.sql`replace(replace(target, '[', ''), ']', '') NOT GLOB '*[^a-z0-9_.:-]*'`;
   const ranked = [
     { kind: 'target', field: Prisma.sql`target`, condition: validTarget },
@@ -116,9 +109,9 @@ async function trafficRankings(
   `);
   const rows = await prisma.$queryRaw<{ kind: GatewayLogRanking['kind']; value: string; count: bigint }[]>`
     WITH events AS NOT MATERIALIZED (
-      SELECT ${targetColumns[category]} AS target, ${gatewayActionSql(category)} AS decision,
+      SELECT ${gatewayLogTargetSql(category)} AS target, ${gatewayActionSql(category)} AS decision,
         lower(trim("email")) AS email, lower(trim("device_id")) AS device,
-        trim("src_country") AS country, lower(trim(${policy})) AS policy
+        trim("src_country") AS country, ${gatewayLogPolicySql(category)} AS policy
       FROM ${table} WHERE ${eventRange(accountId, range)} ${gatewayLogFilterSql(category, filters)}
     ), groups AS (${Prisma.join(groups, ' UNION ALL ')}), ranked AS (
       SELECT *, row_number() OVER (PARTITION BY "kind" ORDER BY "count" DESC, "value") AS "position" FROM groups

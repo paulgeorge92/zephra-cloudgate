@@ -1,4 +1,5 @@
 import { formatGatewayLogTime } from './gateway-log-time';
+import { gatewayLogPolicyId } from './gateway-log-policy-id';
 import type { GatewayLogCategory, GatewayLogEvent } from './types';
 
 export const columnLabels = {
@@ -24,6 +25,7 @@ export const optionalColumns: Record<GatewayLogCategory, GatewayLogColumn[]> = {
 export interface LogNames {
   devices: ReadonlyMap<string, string>;
   policies: ReadonlyMap<string, string>;
+  globalPolicies?: ReadonlySet<string>;
 }
 
 const countryNames = new Intl.DisplayNames(['en'], { type: 'region' });
@@ -37,7 +39,7 @@ export function gatewayLogCell(column: GatewayLogColumn, event: GatewayLogEvent,
     case 'time': return formatGatewayLogTime(event.observedAt, true);
     case 'action': return event.decision;
     case 'policy':
-    case 'policyName': return event.policyId && (names.policies.get(event.policyId.toLowerCase()) ?? event.policyId);
+    case 'policyName': return event.policyId && (names.policies.get(gatewayLogPolicyId(event.policyId)) ?? 'Unknown policy');
     case 'email': return event.email;
     case 'device': return event.deviceId && (names.devices.get(event.deviceId.toLowerCase()) ?? event.deviceId);
     case 'country': return event.country && countryName(event.country);

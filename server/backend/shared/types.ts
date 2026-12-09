@@ -30,7 +30,7 @@ export type GatewayLogRun = {
   | { status: 'success' | 'failed'; message: string }
 );
 
-export const gatewayLogActions = ['Allow', 'Block', 'Override', 'Safe Search', 'Authenticate', 'Audit SSH', 'Do not inspect', 'Isolate', 'Other'] as const;
+export const gatewayLogActions = ['Allow', 'Block', 'Bypass', 'Override', 'Safe Search', 'Authenticate', 'Audit SSH', 'Do not inspect', 'Isolate', 'Other'] as const;
 export type GatewayLogAction = typeof gatewayLogActions[number];
 export const gatewayLogRangeDays = [1, 7, 30, 90, 365] as const;
 export type GatewayLogRangeDays = typeof gatewayLogRangeDays[number];
@@ -38,6 +38,9 @@ export type GatewayLogView = 'overview' | GatewayLogCategory;
 export interface GatewayLogFilters {
   actions: GatewayLogAction[];
   email: string;
+  deviceId?: string;
+  policyId?: string;
+  target?: string;
 }
 
 export type GatewayLogGroupMode = 'hostname' | 'domain';
@@ -119,7 +122,7 @@ export interface GatewayLogEventDetail {
 }
 
 export interface GatewayLogLabels {
-  policies: { id: string; name: string }[];
+  policies: { id: string; name: string; global?: boolean }[];
   devices: { id: string; name: string }[];
 }
 

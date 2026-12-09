@@ -10,7 +10,7 @@ import { exportGatewayLogEvents, getGatewayLogEvents, getGatewayLogGroups } from
 import { toast } from '@/lib/toast';
 import LogDetail from './log-detail';
 import { LogPager, useLogPager } from './log-pagination';
-import { LogAction, LogError, LogPolicy, logCounts, logLabels, type LogNames } from './log-ui';
+import { drilldownName, LogAction, LogError, LogPolicy, logCounts, logLabels, type LogDrilldown, type LogNames } from './log-ui';
 
 function sessionKey(category: GatewayLogCategory) {
   return `cloudgate.gateway-log-columns.v1.${category}`;
@@ -207,11 +207,27 @@ function GroupTable({ category, days, until, filters, mode, onSelect, onReady }:
     </section>;
 }
 
-export default function LogActivity(props: ActivityProps & { dataKey: string }) {
+const drilldownLabel: Record<LogDrilldown['kind'], string> = {
+  target: 'Target', blockedTarget: 'Blocked target', blockedUser: 'Blocked user', device: 'Device', policy: 'Blocking policy',
+};
+
+export default function LogActivity(props: ActivityProps & {
+  dataKey: string; drilldown?: LogDrilldown; onClearDrilldown: () => void;
+}) {
   const [mode, setMode] = useState<'events' | GatewayLogGroupMode>('events');
   const [selected, setSelected] = useState<string>();
   const group = useMemo(() => mode !== 'events' && selected !== undefined ? { mode, key: selected } : undefined, [mode, selected]);
-  return <div className="space-y-3">
+  const { drilldown, names, onClearDrilldown } = props;
+  return <div id={`log-events-${props.category}`} tabIndex={-1} className="scroll-mt-3 space-y-3">
+    {drilldown && <div className="flex flex-wrap items-center gap-2 rounded-xl border border-orange-400/20 bg-orange-400/8 px-3 py-2 text-xs"
+      aria-label="Active ranking filter" role="group">
+      <span className="min-w-0 break-all text-orange-200">
+        {drilldownLabel[drilldown.kind]} · {drilldownName(drilldown.kind, drilldown.value, names)}
+        {['blockedTarget', 'blockedUser', 'policy'].includes(drilldown.kind) && ' · Block'}
+      </span>
+      <button type="button" className="ml-auto shrink-0 p-1 text-slate-300 underline-offset-4 hover:text-white hover:underline"
+        onClick={onClearDrilldown}>Clear ranking filter</button>
+    </div>}
     <div className="flex flex-wrap items-center justify-between gap-2">
       <label className="flex items-center gap-2 text-xs text-slate-400">
         Group events by

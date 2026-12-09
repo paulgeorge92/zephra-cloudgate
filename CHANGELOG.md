@@ -6,6 +6,8 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Fixed
 
+- Roll up Gateway logs from hosted subdomains to their registered parent domain when grouping by Domain.
+- Resolve Gateway policy names when stored events use UUIDs without hyphens. Combine both formats in rankings and policy filters.
 - Fit management screens, login, and setup to phone, tablet, and desktop widths. Keep navigation, form actions, and wide tables usable on smaller screens.
 - Keep Windows dashboard network and storage checks and the startup SQLite initializer from opening console windows under PM2.
 - Show a dash while dashboard network rates are unavailable. Chart only measured rates, including measured zeros.
@@ -14,6 +16,7 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Changed
 
+- Show Gateway policy names and amber Bypass actions in Logs. Add searchable identity and policy filters, ranking drill-downs, and the latest successful import window end to each traffic tab.
 - Show the first and last fetched event times in IST and the elapsed import time in Gateway log fetch emails.
 - Load Gateway log totals and the first page of events before running chart and ranking queries for the selected date range and filters.
 - Organize Settings into General, Cloudflare, Notifications, and Updates tabs. Keep unsaved edits when switching tabs and open Access grant delivery history on demand.

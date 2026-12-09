@@ -11,6 +11,7 @@ This is the durable feature/change ledger requested for the memory bank. Dates r
 - Adapt management screens, sign-in, and setup to phone, tablet, and desktop widths. Use a shared navigation drawer and tablet rail, scrollable dialog bodies, and locally scrolling tables (`UX-07`).
 - Select a weather city in Settings and use its saved coordinates for dashboard weather (`DASH-04`).
 - Show Gateway log totals and paginated events ahead of charts and rankings (`LOG-13`).
+- Add Gateway Logs policy names, amber Bypass, searchable filters, clickable rankings, and per-tab import window times (`LOG-14`).
 - Show the fetched event range in IST and the elapsed import time in Gateway log emails (`NTF-02`).
 - Prevent the development worker test from recursively launching Node workers during release validation (`OPS-05`).
 - Use the Compact Notice HTML design for new Access grants. Use Server Profile branding, include an optional application logo, and link to a matching private web origin with WARP instructions (`APP-13`).
@@ -19,6 +20,8 @@ This is the durable feature/change ledger requested for the memory bank. Dates r
 
 ### Fixed
 
+- Group hosted Gateway log subdomains under the registered parent domain (`LOG-08`).
+- Resolve compact Gateway policy UUIDs against hyphenated rule IDs in the Logs screen and CSV export (`LOG-14`).
 - Hide Windows console windows during dashboard telemetry and packaged startup under PM2 (`DASH-03`).
 
 - Bound scheduled Cloudflare traffic pagination, make log inserts safe to replay, and provision the SQLite tables used by the importer on fresh and legacy installations (`LOG-02`).

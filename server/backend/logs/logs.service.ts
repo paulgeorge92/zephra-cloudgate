@@ -6,18 +6,16 @@ import { readGatewayEventDetail, readGatewayEvents, readGatewayExportEvents, rea
 import { readGatewayAnalytics, readGatewayTotals } from './gateway-log-analytics';
 import { readGatewayLogLabels } from './gateway-log-labels';
 import { gatewayLogRange } from './gateway-log-range';
-import { gatewayLogFilters } from './gateway-log-filters';
+import { gatewayLogFilters, type GatewayLogFilterQuery } from './gateway-log-filters';
 import { logGroupKey, logGroupMode, readGatewayGroups } from './gateway-log-groups';
 import { readGatewayHistory } from './gateway-log-history';
 import { gatewayEventsCsv, gatewayExportColumns } from './gateway-log-export';
 import { gatewayLogExportLimits } from '../shared/gateway-log-columns';
 
-export interface GatewayLogQuery {
+export interface GatewayLogQuery extends GatewayLogFilterQuery {
   cursor?: string;
   days?: string;
   until?: string;
-  actions?: string;
-  email?: string;
   grouping?: string;
   group?: string;
   columns?: string;
@@ -43,14 +41,14 @@ export class LogsService {
     const group = query.grouping === undefined && query.group === undefined ? undefined :
       { mode: logGroupMode(query.grouping), key: logGroupKey(query.group) };
     return readGatewayEvents(this.prisma, await this.activityAccountId(), selected, cursor, range,
-      gatewayLogFilters(query.actions, query.email), group);
+      gatewayLogFilters(query), group);
   }
 
   async getGroups(category: string, query: GatewayLogQuery) {
     const selected = this.activityCategory(category);
     const mode = logGroupMode(query.grouping);
     const range = gatewayLogRange(query.days, query.until);
-    const filters = gatewayLogFilters(query.actions, query.email);
+    const filters = gatewayLogFilters(query);
     return readGatewayGroups(this.prisma, await this.activityAccountId(), selected, mode, range, filters, query.cursor);
   }
 
@@ -61,7 +59,7 @@ export class LogsService {
       throw new BadRequestException(`Choose a date range of ${gatewayLogExportLimits.days} days or less to export Gateway logs.`);
     }
     const columns = gatewayExportColumns(selected, query.columns);
-    const filters = gatewayLogFilters(query.actions, query.email);
+    const filters = gatewayLogFilters(query);
     const group = query.grouping === undefined && query.group === undefined ? undefined :
       { mode: logGroupMode(query.grouping), key: logGroupKey(query.group) };
     const accountId = await this.activityAccountId();
@@ -84,12 +82,12 @@ export class LogsService {
     const range = gatewayLogRange(days, until);
     const { part } = query;
     if (part !== undefined && part !== 'series' && part !== 'rankings') throw new BadRequestException('Choose a valid analytics section.');
-    return readGatewayAnalytics(this.prisma, await this.activityAccountId(), selected, range, gatewayLogFilters(query.actions, query.email), part);
+    return readGatewayAnalytics(this.prisma, await this.activityAccountId(), selected, range, gatewayLogFilters(query), part);
   }
 
   async getTotals(query: GatewayLogQuery) {
     const range = gatewayLogRange(query.days, query.until);
-    const filters = gatewayLogFilters(query.actions, query.email);
+    const filters = gatewayLogFilters(query);
     return readGatewayTotals(this.prisma, await this.activityAccountId(), range, filters);
   }
 

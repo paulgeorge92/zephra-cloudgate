@@ -9,7 +9,7 @@ import {
   type GatewayLogCategoryAnalytics, type GatewayLogFilters, type GatewayLogRangeDays, type GatewayLogRanking,
   type GatewayLogTotals, type GatewayLogView, type RequestResponse,
 } from '@shared/types';
-import { actionColors, countryName, LogError, LogPolicy, logCounts, logLabels, type LogNames } from './log-ui';
+import { actionColors, countryName, drilldownKind, drilldownName, LogError, logCounts, logLabels, type LogDrilldown, type LogNames } from './log-ui';
 
 const trafficLabels = { dns: 'DNS queries', network: 'Network sessions', http: 'HTTP requests' };
 const seriesColors = { dns: '#fb923c', network: '#a78bfa', http: '#38bdf8' };
@@ -199,25 +199,34 @@ function rankingTitle({ kind, category }: GatewayLogRanking, overview: boolean) 
   }
 }
 
-function Ranking({ ranking, names, overview }: { ranking: GatewayLogRanking; names: LogNames; overview: boolean }) {
+function Ranking({ ranking, names, overview, onDrilldown }: {
+  ranking: GatewayLogRanking; names: LogNames; overview: boolean; onDrilldown: (selection: LogDrilldown) => void;
+}) {
+  const { category, kind } = ranking;
   const peak = ranking.entries[0]?.count ?? 1;
   const palette = ['#fb923c', '#38bdf8', '#a78bfa', '#2dd4bf', '#fbbf24'];
   return <article className="glass-panel min-w-0 p-4">
     <h3 className="mb-3 text-sm font-semibold text-white">{rankingTitle(ranking, overview)}</h3>
     {!ranking.entries.length ? <p className="text-xs text-slate-400">No matching events in this range.</p> :
-      <ol className="space-y-2.5">{ranking.entries.map(({ value, count }, index) => <li key={value}>
-        <div className="mb-1 flex min-w-0 justify-between gap-3 text-xs">
-          <span className="min-w-0 break-all text-slate-200">
-            {ranking.kind === 'policy' ? <LogPolicy id={value} names={names} /> :
-              ranking.kind === 'device' ? names.devices.get(value.toLowerCase()) ?? value :
-                ranking.kind === 'country' ? countryName(value) : value}
+      <ol className="space-y-1">{ranking.entries.map(({ value, count }, index) => {
+        const name = kind === 'country' ? countryName(value) : drilldownName(kind, value, names);
+        const entry = <>
+          <span className="mb-1 flex min-w-0 justify-between gap-3 text-xs">
+            <span className="min-w-0 break-words text-slate-200">{name}</span>
+            <span className="shrink-0 tabular-nums text-slate-400">{logCounts.format(count)}</span>
           </span>
-          <span className="shrink-0 tabular-nums text-slate-400">{logCounts.format(count)}</span>
-        </div>
-        <div className="h-1 rounded-full bg-white/8" aria-hidden>
-          <div className="h-full rounded-full" style={{ width: `${count / peak * 100}%`, backgroundColor: palette[index] }} />
-        </div>
-      </li>)}</ol>}
+          <span className="block h-1 rounded-full bg-white/8" aria-hidden>
+            <span className="block h-full rounded-full" style={{ width: `${count / peak * 100}%`, backgroundColor: palette[index] }} />
+          </span>
+        </>;
+        return <li key={value}>
+          {drilldownKind(kind) ? <button type="button"
+            className="w-full rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-white/8 focus-visible:outline-2 focus-visible:outline-orange-400"
+            aria-label={`Filter ${logLabels[category]} events by ${name}, ${logCounts.format(count)} events`}
+            onClick={() => onDrilldown({ kind, category, value })}>{entry}</button> :
+            <div className="px-2 py-1.5">{entry}</div>}
+        </li>;
+      })}</ol>}
   </article>;
 }
 
@@ -245,9 +254,10 @@ function useAnalyticsSection<T>(load: (signal: AbortSignal) => Promise<{ data: R
   return { data, settled, retry: () => { setData(undefined); setRevision(value => value + 1); } };
 }
 
-export default function LogAnalytics({ view, days, until, filters, names, onSelect, activityReady }: {
+export default function LogAnalytics({ view, days, until, filters, names, onSelect, onDrilldown, activityReady }: {
   view: GatewayLogView; days: GatewayLogRangeDays; until: number; filters: GatewayLogFilters; names: LogNames;
   onSelect: (view: GatewayLogView) => void; activityReady: boolean;
+  onDrilldown: (selection: LogDrilldown) => void;
 }) {
   const overview = view === 'overview';
   const loadTotals = useCallback((signal: AbortSignal) => getGatewayLogTotals(days, until, signal, filters), [days, until, filters]);
@@ -271,7 +281,8 @@ export default function LogAnalytics({ view, days, until, filters, names, onSele
       : <p role="status" className="glass-panel p-5 text-sm text-slate-400">Loading Gateway traffic chart…</p>}
     {rankingSection.data === 'error' ? <LogError message="CloudGate could not load Gateway rankings." retry={rankingSection.retry} /> : orderedRankings
       ? <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-        {orderedRankings.map(ranking => <Ranking key={`${ranking.category}:${ranking.kind}`} ranking={ranking} names={names} overview={overview} />)}
+        {orderedRankings.map(ranking => <Ranking key={`${ranking.category}:${ranking.kind}`} ranking={ranking}
+          names={names} overview={overview} onDrilldown={onDrilldown} />)}
       </div> : <p role="status" className="glass-panel p-5 text-sm text-slate-400">Loading Gateway rankings…</p>}
   </>;
 }

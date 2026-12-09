@@ -636,6 +636,8 @@ test('traffic filters agree with analytics and hostname and domain groups drill 
     row('hosted-site', 'one.owner.blogspot.com'),
     row('hosted-service', 'blogspot.com'),
     row('other-hosted-site', 'other.blogspot.com'),
+    row('google-spot', 'spot-pa.googleapis.com'),
+    row('google-drive', 'drive.googleapis.com'),
     row('missing-hostname', ''),
     ...Array.from({ length: 26 }, (_, index) => row(`extra-${index}`, `host-${index}.example.test`)),
   ], accountId);
@@ -644,6 +646,14 @@ test('traffic filters agree with analytics and hostname and domain groups drill 
     ...await exampleLog(prisma, 'l4', 'net-group'), datetime: firstEnd - 60,
     sni: '', destination_ip: '2001:0db8::1', action_name: 'allow',
   } as unknown as CloudflareNetworkLog], accountId);
+  await saveNetworkPage(prisma, [{
+    ...await exampleLog(prisma, 'l4', 'network-google'), datetime: firstEnd - 60,
+    sni: 'spot-pa.googleapis.com', action_name: 'allow',
+  } as unknown as CloudflareNetworkLog], accountId);
+  await saveHttpPage(prisma, [{
+    ...await exampleLog(prisma, 'http', 'http-google'), datetime: firstEnd - 60,
+    http_host: 'spot-pa.googleapis.com', action_name: 'allow',
+  } as unknown as CloudflareHTTPLog], accountId);
   const { id: networkId } = await prisma.cloudflareNetworkLog.findUniqueOrThrow({ where: { session_id: 'net-group' } });
 
   const logs = new LogsService(new CloudflareService(prisma), prisma);
@@ -651,21 +661,20 @@ test('traffic filters agree with analytics and hostname and domain groups drill 
   const analytics = await logs.getAnalytics('dns', query.days, query.until, query);
   const listed = await logs.getEvents('dns', undefined, query.days, query.until, query);
   assert.equal(analytics.series[0].total, listed.events.length);
-  assert.equal(listed.events.length, 32);
+  assert.equal(listed.events.length, 34);
   const totals = await logs.getTotals(query);
   assert.equal(totals.from, analytics.from);
   assert.equal(totals.to, analytics.to);
-  assert.deepEqual(totals.categories[0], { category: 'dns', total: 32, blocked: 32 });
+  assert.deepEqual(totals.categories[0], { category: 'dns', total: 34, blocked: 34 });
   assert.deepEqual((await logs.getTotals({ ...query, actions: 'Allow' })).categories[0], { category: 'dns', total: 1, blocked: 0 });
   assert.ok(listed.events.every(event => event.decision === 'Block'));
   assert.ok(analytics.rankings.find(rank => rank.kind === 'blockedUser')?.entries.every(entry => entry.value === 'user@example.test'));
 
   const grouped = await logs.getGroups('dns', { ...query, grouping: 'domain' });
-  assert.deepEqual(grouped.groups.slice(0, 2).map(group => [group.key, group.count, group.blockedCount]),
-    [['example.test', 26, 26], ['example.co.uk', 2, 2]]);
-  for (const key of ['blogspot.com', 'owner.blogspot.com', '']) {
-    assert.equal(grouped.groups.find(group => group.key === key)?.count, 1);
-    assert.equal((await logs.getEvents('dns', undefined, query.days, query.until, { ...query, grouping: 'domain', group: key })).events.length, 1);
+  assert.deepEqual(grouped.groups.map(group => [group.key, group.count, group.blockedCount]),
+    [['example.test', 26, 26], ['blogspot.com', 3, 3], ['example.co.uk', 2, 2], ['googleapis.com', 2, 2], ['', 1, 1]]);
+  for (const group of grouped.groups) {
+    assert.equal((await logs.getEvents('dns', undefined, query.days, query.until, { ...query, grouping: 'domain', group: group.key })).events.length, group.count);
   }
   const drill = await logs.getEvents('dns', undefined, query.days, query.until, { ...query, grouping: 'domain', group: 'example.co.uk' });
   assert.deepEqual(drill.events.map(event => event.category === 'dns' && event.name).sort(), ['A.example.co.uk.', 'b.example.co.uk']);
@@ -677,6 +686,10 @@ test('traffic filters agree with analytics and hostname and domain groups drill 
     '"Query","Action","Email"',
     '"b.example.co.uk","Block","User@Example.test"',
   ]);
+  const googleCsv = await logs.exportEvents('dns', { ...exportQuery, group: 'googleapis.com', columns: 'query' });
+  assert.deepEqual(googleCsv.data.toString().trim().split('\r\n').sort(), [
+    '"Query"', '"drive.googleapis.com"', '"spot-pa.googleapis.com"',
+  ]);
   await assert.rejects(logs.exportEvents('dns', { ...exportQuery, days: '90' }), /30 days or less/);
   await assert.rejects(logs.exportEvents('dns', { ...exportQuery, columns: 'query,source_ip' }), /Invalid Gateway export columns/);
   await assert.rejects(readGatewayExportEvents(prisma, accountId, 'dns', { group: { mode: 'domain', key: 'example.co.uk' } }, 1),
@@ -685,12 +698,17 @@ test('traffic filters agree with analytics and hostname and domain groups drill 
   assert.equal(hosts.groups.length, 25);
   assert.ok(hosts.nextCursor);
   const next = await logs.getGroups('dns', { ...query, grouping: 'hostname', cursor: hosts.nextCursor });
-  assert.equal(new Set([...hosts.groups, ...next.groups].map(group => group.key)).size, 32);
+  const hostnameKeys = new Set([...hosts.groups, ...next.groups].map(group => group.key));
+  assert.equal(hostnameKeys.size, 34);
+  assert.ok(hostnameKeys.has('spot-pa.googleapis.com'));
   await assert.rejects(logs.getGroups('dns', { ...query, grouping: 'domain', cursor: hosts.nextCursor }), /Invalid Gateway group cursor/);
   const network = await logs.getGroups('network', { grouping: 'domain', days: query.days, until: query.until });
   assert.equal(network.groups[0].key, '2001:db8::1');
+  assert.equal(network.groups.find(group => group.key === 'googleapis.com')?.count, 1);
   const networkEvents = await logs.getEvents('network', undefined, query.days, query.until, { grouping: 'domain', group: '2001:db8::1' });
   assert.deepEqual(networkEvents.events.map(event => event.id), [networkId]);
+  const http = await logs.getGroups('http', { grouping: 'domain', days: query.days, until: query.until });
+  assert.deepEqual(http.groups.map(group => group.key), ['googleapis.com']);
   await assert.rejects(logs.getAnalytics('dns', query.days, query.until, { actions: 'UnknownAction' }), /Choose valid Gateway actions/);
   await assert.rejects(logs.getEvents('dns', undefined, query.days, query.until, { email: 'invalid' }), /Enter a valid email/);
 });
@@ -739,9 +757,10 @@ test('HTTP CSV uses IST, redacts URLs, resolves labels, and neutralizes spreadsh
   assert.doesNotMatch(csv, /secret|private/);
 });
 
-test('policy and device labels follow paginated provider inventory and are cached per account', async t => {
+test('policy and device labels include Cloudflare global policies and are cached per account', async t => {
   const { prisma } = await fixture(t);
   const cloudflare = new CloudflareService(prisma);
+  const policyId = 'aabbccdd-1234-5678-9abc-abcdef012345';
   const original = axios.defaults.adapter;
   t.after(() => { axios.defaults.adapter = original; });
   let requested = 0;
@@ -753,20 +772,88 @@ test('policy and device labels follow paginated provider inventory and are cache
     const isRule = url.endsWith('/gateway/rules');
     return { config, status: 200, statusText: 'OK', headers: {}, data: {
       success: true,
-      result: isRule ? [{ id: 'RULE-1', name: scope.slice(0, 1) + ' rule' }] : cursor ? [{ id: 'device-2', name: 'Device Two' }] :
+      result: isRule ? [{ id: policyId.toUpperCase().replaceAll('-', ''), name: scope.slice(0, 1) + ' rule' }] : cursor ? [{ id: 'device-2', name: 'Device Two' }] :
         [{ id: 'DEVICE-1', name: 'Device One' }],
       result_info: isRule || cursor ? {} : { cursor: 'second-page' },
     } };
   };
   const logs = new LogsService(cloudflare, prisma);
   const labels = await logs.getLabels();
-  assert.deepEqual(labels.policies, [{ id: 'rule-1', name: 'a rule' }]);
+  assert.deepEqual(labels.policies.filter(policy => !policy.global), [{ id: policyId, name: 'a rule' }]);
+  assert.deepEqual(labels.policies.find(policy => policy.id === '00000001-a424-43fb-b1f1-d3eb35ed7ddd'),
+    { id: '00000001-a424-43fb-b1f1-d3eb35ed7ddd', name: 'Bypass CF API', global: true });
   assert.deepEqual(labels.devices, [{ id: 'device-1', name: 'Device One' }, { id: 'device-2', name: 'Device Two' }]);
   assert.deepEqual(await logs.getLabels(), labels);
   assert.equal(requested, 3);
   await prisma.configuration.updateMany({ where: { name: 'cf_account_id' }, data: { value: 'b'.repeat(32) } });
-  assert.deepEqual((await logs.getLabels()).policies, [{ id: 'rule-1', name: 'b rule' }]);
+  assert.deepEqual((await logs.getLabels()).policies.filter(policy => !policy.global), [{ id: policyId, name: 'b rule' }]);
   assert.equal(requested, 6);
+});
+
+test('Gateway log drill-downs use exact device, policy, and target filters across events, rankings, and export', async t => {
+  const { prisma } = await fixture(t);
+  t.mock.timers.enable({ apis: ['Date'], now: firstCutoff });
+  const policyId = 'dbeaf129-c546-4fab-b0f1-2e2c3555e9f7';
+  const compactPolicyId = policyId.replaceAll('-', '');
+  const dns = {
+    ...await exampleLog(prisma, 'dns', 'dns-source'), datetime: firstEnd - 60, decision: 'blockedRule', email: ' Operator@Example.test ',
+    query: 'Exact.Example.test.', device_id: ' FIXTURE-DEVICE ', policy_uuid: compactPolicyId.toUpperCase(),
+  } as unknown as CloudflareDNSLog;
+  const matches = Array.from({ length: 65 }, (_, index) => ({
+    ...dns, query_id: `match-${index}`, policy_uuid: index % 2 ? policyId : dns.policy_uuid,
+  }));
+  await saveDnsPage(prisma, [
+    ...matches,
+    { ...dns, query_id: 'allow', decision: 'allow' },
+    { ...dns, query_id: 'other-policy', policy_uuid: 'other' },
+    { ...dns, query_id: 'other-device', device_id: 'fixture-device-2' },
+    { ...dns, query_id: 'other-target', query: 'sub.exact.example.test' },
+    { ...dns, query_id: 'bypass', decision: 'Bypass' },
+  ], accountId);
+  await saveDnsPage(prisma, [{ ...dns, query_id: 'other-account' }], 'b'.repeat(32));
+  const ruleId = '00000001-a424-43fb-b1f1-d3eb35ed7ddd';
+  await saveNetworkPage(prisma, [{
+    ...await exampleLog(prisma, 'l4', 'network-bypass'), datetime: firstEnd - 60,
+    sni: '', destination_ip: '2001:db8::1', action_name: 'Bypass', rule_id: ruleId.replaceAll('-', ''), device_id: 'fixture-device',
+  } as unknown as CloudflareNetworkLog], accountId);
+  await saveHttpPage(prisma, [{
+    ...await exampleLog(prisma, 'http', 'http-block'), datetime: firstEnd - 60,
+    http_host: 'Exact.Example.test.', action_name: 'block', rule_id: policyId, device_id: 'fixture-device',
+  } as unknown as CloudflareHTTPLog], accountId);
+  const cloudflare = new CloudflareService(prisma);
+  t.mock.method(cloudflare, 'createGatewayLogLabelReader', async () => ({
+    rules: async () => ({ success: true, result: [{ id: policyId, name: 'Office DNS blocking' }] }),
+    devices: async () => ({ success: true, result: [] }),
+  }));
+  const logs = new LogsService(cloudflare, prisma);
+  const range = { days: '1', until: String(firstCutoff.getTime()) };
+  const query = { ...range, actions: 'Block', email: 'OPERATOR@example.test', deviceId: 'FIXTURE-DEVICE', policyId,
+    target: 'exact.example.test' };
+  const page = await logs.getEvents('dns', undefined, query.days, query.until, query);
+  assert.equal(page.events.length, 50);
+  assert.ok(page.nextCursor);
+  const next = await logs.getEvents('dns', page.nextCursor, query.days, query.until, { ...query, policyId: compactPolicyId });
+  assert.equal(next.events.length, 15);
+  assert.equal(new Set([...page.events, ...next.events].map(event => event.id)).size, 65);
+  const totals = await logs.getTotals(query);
+  assert.deepEqual(totals.categories[0], { category: 'dns', total: 65, blocked: 65 });
+  const groups = await logs.getGroups('dns', { ...query, grouping: 'hostname' });
+  assert.deepEqual(groups.groups.map(group => [group.key, group.count]), [['exact.example.test', 65]]);
+  const rankings = await logs.getAnalytics('dns', query.days, query.until, query);
+  assert.deepEqual(rankings.rankings.find(item => item.kind === 'policy')?.entries, [{ value: policyId, count: 65 }]);
+  const csv = await logs.exportEvents('dns', { ...query, columns: 'policy,action,query' });
+  assert.equal(csv.data.toString().trim().split('\r\n').length, 66);
+  assert.equal(csv.data.toString().match(/Office DNS blocking/g)?.length, 65);
+  const bypasses = await logs.getEvents('dns', undefined, query.days, query.until, { ...range, actions: 'Bypass' });
+  assert.deepEqual(bypasses.events.map(event => event.decision), ['Bypass']);
+  assert.deepEqual((await logs.getTotals({ ...query, actions: 'Bypass,Block' })).categories[0], { category: 'dns', total: 66, blocked: 65 });
+  const network = await logs.getEvents('network', undefined, query.days, query.until, { ...range, policyId: ruleId, target: '2001:db8::1' });
+  assert.equal(network.events[0]?.decision, 'Bypass');
+  const networkCsv = await logs.exportEvents('network', { ...range, policyId: ruleId, columns: 'policyName,action' });
+  assert.match(networkCsv.data.toString(), /Bypass CF API/);
+  const http = await logs.getEvents('http', undefined, query.days, query.until, { ...range, policyId, target: 'exact.example.test' });
+  assert.equal(http.events[0]?.decision, 'Block');
+  await assert.rejects(logs.getEvents('dns', undefined, query.days, query.until, { policyId: 'a/b' }), /valid Gateway policy/);
 });
 
 test('insights use retained account-scoped checkpoint windows and count allowed distinct HTTP hosts by user', async t => {

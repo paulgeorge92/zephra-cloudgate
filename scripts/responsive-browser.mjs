@@ -39,14 +39,20 @@ const device = { id: resourceId, name, model: 'Fixture laptop', device_type: 'wi
   tags: { 'long-fixture-tag': 'a-very-long-device-tag-for-smaller-screen-widths' }, user, profile: { id: resourceId, name } };
 const bucket = { name: 'fixture-bucket', creation_date: now, storage_class: 'Standard', location: 'ENAM' };
 const categories = ['dns', 'network', 'http'];
+const logsDevice = { id: resourceId, name: 'Fixture workstation' };
+const logsPolicy = { id: resourceId, name: 'Fixture DNS policy' };
+const bypassPolicy = { id: '00000001-a424-43fb-b1f1-d3eb35ed7ddd', name: 'Bypass CF API', global: true };
+const windowEnds = { dns: '2026-12-07T10:00:00Z', network: '2026-12-07T10:01:00Z', http: '2026-12-07T10:02:00Z' };
 const events = {
   dns: { name: host, queryType: 'A', responseCode: 0 },
   network: { hostname: host, destinationIp: '192.0.2.32', destinationPort: 443, detectedProtocol: 'TLS' },
   http: { hostname: host, url: `https://${host}/a-long-fixture-path?example=1`, method: 'GET', status: 200 },
 };
 function logEvent(category) {
-  return { ...events[category], category, id: 'fixture-event', observedAt: now, email: user.email, decision: 'Block',
-    policyId: resourceId, deviceId: resourceId, country: 'IN' };
+  return { ...events[category], category, id: 'fixture-event', observedAt: now, email: user.email,
+    decision: category === 'network' ? 'Bypass' : 'Block',
+    policyId: (category === 'network' ? bypassPolicy.id : resourceId).replaceAll('-', ''),
+    deviceId: resourceId, country: 'IN' };
 }
 
 const fixtures = {
@@ -77,13 +83,19 @@ const fixtures = {
     fallbackDomains: [{ suffix: 'example.test' }], revision: 'fixture' },
   '/r2': [bucket], '/r2/fixture-bucket': bucket,
   '/r2/fixture-bucket/objects': [{ key: 'fixtures/example.txt', name: 'example.txt', size: 100, last_modified: now, contentType: 'text/plain' }],
-  '/logs/import-status': [], '/logs/import-history': { runs: [], nextCursor: null },
+  '/logs/import-status': categories.map(category => ({ category, lastSuccessfulFetchAt: now, windowEnd: windowEnds[category] })),
+  '/logs/import-history': { runs: [], nextCursor: null },
   '/logs/schedule': { expression: '0 * * * *', source: 'default', nextRunAt: null },
-  '/logs/labels': { policies: [gatewayRule], devices: [device] },
+  '/logs/labels': { policies: [logsPolicy, bypassPolicy], devices: [logsDevice] },
   '/logs/totals': { from: now, to: now, categories: categories.map(category => ({ category, total: 1, blocked: 1 })) },
   '/logs/analytics': { from: now, to: now, series: categories.map(category => ({ category, total: 1, buckets: [
     { from: new Date(Date.now() - 3600000).toISOString(), to: now, coverage: 'complete', actions: { Block: 1 } },
-  ] })), rankings: [] },
+  ] })), rankings: [
+    { category: 'dns', kind: 'target', entries: [{ value: host, count: 12 }] },
+    { category: 'dns', kind: 'device', entries: [{ value: logsDevice.id, count: 9 }] },
+    { category: 'dns', kind: 'blockedUser', entries: [{ value: user.email, count: 5 }] },
+    { category: 'dns', kind: 'policy', entries: [{ value: logsPolicy.id, count: 4 }] },
+  ] },
 };
 
 async function mockApi(page, mode) {
@@ -96,6 +108,7 @@ async function mockApi(page, mode) {
     if (endpoint === '/setup/status') result = { setupComplete: mode !== 'setup', adminExists: mode !== 'setup' };
     if (endpoint === '/logs/events') result = { events: [logEvent(category)], nextCursor: null };
     if (endpoint === '/logs/events/fixture-event') result = { event: logEvent(category), fields: { Query: host } };
+    if (endpoint === '/logs/export') return route.fulfill({ contentType: 'text/csv', body: 'Action\r\nBypass\r\n' });
     const result_info = endpoint === '/users' ? { page: 1, per_page: 10, total_count: 20, total_pages: 2, count: 1 } : undefined;
     return route.fulfill({ json: { success: true, result, result_info } });
   });
@@ -169,6 +182,62 @@ async function checkReady(page, selector) {
   await page.waitForLoadState('networkidle', { timeout: 7000 });
 }
 
+function logRequest(page, endpoint, values) {
+  return page.waitForRequest(request => {
+    const url = new URL(request.url());
+    return url.pathname === '/api/v1/logs/' + endpoint &&
+      Object.entries(values).every(([key, value]) => url.searchParams.get(key) === value);
+  }, { timeout: 10000 });
+}
+
+async function checkLogFilters(page, base, failures) {
+  await page.goto(base + '/logs');
+  const dns = page.getByRole('tab', { name: 'DNS', exact: true });
+  const drilldowns = [
+    [host, { target: host, actions: null }],
+    [logsDevice.name, { deviceId: logsDevice.id, actions: null, target: null }],
+    [user.email, { email: user.email, actions: 'Block', deviceId: null }],
+    [logsPolicy.name, { policyId: logsPolicy.id, actions: 'Block', email: null }],
+  ];
+  const rankingFilter = page.getByRole('group', { name: 'Active ranking filter' });
+  for (const [label, params] of drilldowns) {
+    const request = logRequest(page, 'events', { category: 'dns', ...params });
+    await page.getByRole('button', { name: `Filter DNS events by ${label},`, exact: false }).tap();
+    await request;
+    await rankingFilter.getByText(label, { exact: false }).waitFor();
+    assert.equal(await dns.getAttribute('aria-selected'), 'true');
+  }
+  const filteredExport = logRequest(page, 'export', { category: 'dns', policyId: logsPolicy.id, actions: 'Block' });
+  await page.getByRole('button', { name: 'Export CSV' }).tap();
+  await filteredExport;
+  const clear = logRequest(page, 'events', { category: 'dns', policyId: null, actions: null });
+  await rankingFilter.getByRole('button', { name: 'Clear ranking filter' }).tap();
+  await clear;
+  assert.equal(await rankingFilter.count(), 0);
+
+  await page.getByRole('button', { name: 'Filters', exact: true }).tap();
+  const dialog = page.getByRole('dialog', { name: 'Traffic filters' });
+  for (const [label, value, search] of [
+    ['User', `${name} · ${user.email}`, 'very.long'],
+    ['Device', logsDevice.name, 'workstation'],
+    ['Policy', logsPolicy.name, 'dns policy'],
+  ]) {
+    await dialog.getByLabel(label, { exact: true }).tap();
+    await page.getByPlaceholder(`Search ${label.toLowerCase()}`).fill(search);
+    await page.getByRole('option', { name: value, exact: true }).tap();
+  }
+  await dialog.getByRole('combobox', { name: 'Actions' }).tap();
+  await page.getByRole('option', { name: 'Block', exact: true }).tap();
+  await page.getByRole('option', { name: 'Bypass', exact: true }).tap();
+  await page.keyboard.press('Escape');
+  const selected = logRequest(page, 'events', {
+    category: 'dns', actions: 'Block,Bypass', email: user.email, deviceId: logsDevice.id, policyId: logsPolicy.id,
+  });
+  await dialog.getByRole('button', { name: 'Apply filters' }).tap();
+  await selected;
+  await reportOverflow(page, '320 Logs / Applied filters', failures);
+}
+
 async function checkActions(browser, base, failures) {
   const page = await browser.newPage({ viewport: { width: 320, height: 640 }, hasTouch: true });
   page.setDefaultTimeout(7000);
@@ -216,11 +285,25 @@ async function checkActions(browser, base, failures) {
     for (const category of categories) {
       await page.getByRole('tab', { name: new RegExp('^' + category + '$', 'i') }).tap();
       await checkReady(page, page.getByRole('button', { name: /^View event at / }));
+      const lastWindow = page.getByText('Last refresh', { exact: true }).locator('..').locator('time');
+      assert.equal(await lastWindow.getAttribute('datetime'), windowEnds[category]);
       await reportOverflow(page, `320 Logs / ${category}`, failures);
+      if (category === 'network') {
+        const row = page.getByRole('region', { name: 'Network event table' });
+        await row.getByText('Bypass CF API', { exact: true }).waitFor();
+        assert.equal(await row.getByText('Bypass', { exact: true }).locator('span[aria-hidden="true"]')
+          .evaluate(dot => getComputedStyle(dot).backgroundColor), 'rgb(245, 158, 11)');
+      }
+      if (category === 'dns') {
+        const policyLink = page.getByRole('region', { name: 'DNS event table' })
+          .getByRole('link', { name: logsPolicy.name, exact: true });
+        assert.equal(await policyLink.getAttribute('href'), '/firewall/' + logsPolicy.id);
+      }
       await page.getByRole('button', { name: /^View event at / }).tap();
       const eventDetail = page.getByRole('dialog');
       await eventDetail.getByRole('button', { name: 'Close event details' }).tap();
     }
+    await checkLogFilters(page, base, failures);
 
     await page.setViewportSize({ width: 568, height: 320 });
     await page.goto(base + '/applications');
@@ -328,7 +411,8 @@ async function main() {
     }
     assert.equal(failures.length, 0, failures.sort().join('\n'));
     console.log(`Verified ${routes.length} management routes at ${viewports.map(viewport => viewport.width).join(', ')} pixels.`);
-    console.log('Verified mobile login, all setup steps, touch navigation, Settings tabs, tables, event drawers, and a short landscape dialog.');
+    console.log('Verified mobile login, onboarding, touch navigation, Settings tabs, tables, event drawers, and a short landscape dialog.');
+    console.log('Verified Gateway refresh times, policy names, amber Bypass, ranking drill-downs, searchable filters, and CSV filter parity.');
   } catch (error) {
     if (!browser) console.error(output);
     throw error;

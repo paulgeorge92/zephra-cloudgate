@@ -2,13 +2,13 @@
 
 import { Clock3, RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import type { GatewayLogImportStatus } from '@shared/types';
+import type { GatewayLogCategory, GatewayLogImportStatus } from '@shared/types';
 import { getGatewayLogImportStatus } from '@/lib/api';
 import { formatGatewayLogTime } from '@shared/gateway-log-time';
 
 const categoryLabels = { dns: 'DNS', network: 'Network', http: 'HTTP' };
 
-export default function LogImportStatus() {
+export function useLogImportStatus(importRevision: number) {
   const [status, setStatus] = useState<GatewayLogImportStatus[] | 'error'>();
   const [revision, setRevision] = useState(0);
 
@@ -20,13 +20,30 @@ export default function LogImportStatus() {
       if (!controller.signal.aborted) setStatus('error');
     });
     return () => controller.abort();
-  }, [revision]);
+  }, [importRevision, revision]);
 
   function refresh() {
     setStatus(undefined);
     setRevision(value => value + 1);
   }
 
+  return { status, refresh };
+}
+
+type ImportStatus = ReturnType<typeof useLogImportStatus>;
+
+export function LogWindowEnd({ category, status, refresh }: ImportStatus & { category: GatewayLogCategory }) {
+  const windowEnd = Array.isArray(status) ? status.find(entry => entry.category === category)?.windowEnd : null;
+  return <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-400">
+    <Clock3 aria-hidden className="size-4 shrink-0 text-orange-400" />
+    <span>Last refresh</span>
+    {windowEnd ? <time className="text-slate-200" dateTime={windowEnd}>{formatGatewayLogTime(windowEnd, true)}</time>
+      : status === 'error' ? <button type="button" className="text-amber-300 underline underline-offset-4" onClick={refresh}>Unavailable · Retry</button>
+        : <span>{status ? 'No successful fetch recorded' : 'Checking…'}</span>}
+  </div>;
+}
+
+export default function LogImportStatus({ status, refresh }: ImportStatus) {
   return (
     <section aria-labelledby="log-import-status" className="glass-panel mb-6 p-4 sm:p-5">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">

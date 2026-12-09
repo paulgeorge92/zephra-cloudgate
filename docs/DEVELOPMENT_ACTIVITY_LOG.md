@@ -612,3 +612,20 @@ This is an append-only operational record for meaningful repository work. It com
 - Committed the responsive layout work as `8303ee9`. Updated HTML and plain-text import emails to show the earliest and latest fetched DNS, Network, and HTTP event timestamps in IST and the elapsed import time.
 - Tracked timestamps while processing fetched pages, including duplicates and pages received before an error. Added distinct messages for empty responses and unavailable timestamps. Preserved rendering for previously queued email payloads.
 - Verified the event range with SQLite and mocked provider responses. Tests cover paginated and out-of-order events, duplicate boundary events, partial imports, empty fetches, and email rendering. The production build and all 222 tests passed. Repository lint passed with 13 existing warnings.
+
+## 2026-12-09 — Extend Gateway Logs filters and drill-downs (LOG-14)
+
+- Committed the prior log email update as `8ec76e7`. Added policy names for account and documented global Gateway rules, amber Bypass, and each traffic category's last successful import window end in IST.
+- Added searchable User, Device, and Policy filters plus multi-select Actions. Ranking rows open the appropriate traffic tab and filter the events and CSV export. Blocking policy and user rankings constrain results to Block.
+- Verified filters and account isolation with SQLite, including exact target matching, pagination, and CSV. Chromium checked the ranking clicks, filter controls, policy labels, amber marker, and window timestamps at 320 px. All 223 tests and the production build passed. Repository lint passed with 13 existing warnings.
+
+## 2026-12-09 — Resolve compact Gateway policy UUIDs (LOG-14)
+
+- Reproduced the three unresolved DNS policy rows in the local SQLite data and confirmed all three match live Gateway rules when UUID separators are normalized.
+- Applied the same UUID handling to policy labels, links, rankings, filters, and exports. Both forms work for existing events without rewriting rows. SQLite tests cover mixed-format aggregation, pagination, and CSV resolution. The production build and all 223 tests passed, and lint passed with 13 existing warnings.
+- The focused Chrome run verified policy names and links for compact IDs, as well as ranking filters and CSV request parity. The cross-app browser sweep timed out on unrelated routes.
+
+## 2026-12-09 — Group hosted Gateway traffic by registered domain (LOG-08)
+
+- Domain grouping now uses the ICANN section of the Public Suffix List. The existing shared grouping function applies the same result when opening a group or exporting its events.
+- A read-only query found 1,340 stored DNS entries for `spot-pa.googleapis.com` in the `googleapis.com` group. SQLite regression coverage includes DNS, Network, and HTTP grouping, multi-part suffixes, hostname grouping, drill-down counts, and CSV. The production build and all 223 tests passed. Lint passed with 13 existing warnings.

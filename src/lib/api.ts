@@ -124,6 +124,7 @@ export const getGatewayLogImportStatus = (signal?: AbortSignal) =>
   api.get<RequestResponse<GatewayLogImportStatus[]>>('/api/v1/logs/import-status', { signal });
 const gatewayFilterParams = (filters: GatewayLogFilters) => ({
   actions: filters.actions.length ? filters.actions.join(',') : undefined, email: filters.email || undefined,
+  deviceId: filters.deviceId, policyId: filters.policyId, target: filters.target,
 });
 export const getGatewayLogEvents = (
   category: GatewayLogCategory, cursor: string | undefined, signal: AbortSignal, days: GatewayLogRangeDays, until: number,
@@ -225,7 +226,8 @@ export const deleteTunnel = (id: string) => api.delete<void>(`/api/v1/tunnels/${
 //#endregion
 
 //#region Users API request
-export const getUsers = (page?: number, per_page?: number) => api.get<RequestResponse<User[]>>('/api/v1/users', { params: { page, per_page } });
+export const getUsers = (page?: number, per_page?: number, signal?: AbortSignal) =>
+  api.get<RequestResponse<User[]>>('/api/v1/users', { params: { page, per_page }, signal });
 export const createUser = (data: CreateUserData) => api.post<RequestResponse<User>>('/api/v1/users', data);
 export const updateUser = (id: string, data: UpdateUserData) => api.put<RequestResponse<User>>(`/api/v1/users/${id}`, data);
 export const getUserDeletionPreview = (id: string, signal?: AbortSignal) =>

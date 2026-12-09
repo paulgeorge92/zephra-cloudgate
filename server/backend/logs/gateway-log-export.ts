@@ -1,6 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { columnLabels, defaultColumns, gatewayLogCell, optionalColumns, type GatewayLogColumn } from '../shared/gateway-log-columns';
 import type { GatewayLogCategory, GatewayLogEvent, GatewayLogLabels } from '../shared/types';
+import { gatewayLogPolicyId } from '../shared/gateway-log-policy-id';
 
 export function gatewayExportColumns(category: GatewayLogCategory, raw: unknown): GatewayLogColumn[] {
   const defaults = defaultColumns[category];
@@ -24,7 +25,7 @@ function csvCell(value: string | number | null) {
 
 export function gatewayEventsCsv(events: GatewayLogEvent[], columns: GatewayLogColumn[], labels: GatewayLogLabels) {
   const names = {
-    policies: new Map(labels.policies.map(({ id, name }) => [id.toLowerCase(), name])),
+    policies: new Map(labels.policies.map(({ id, name }) => [gatewayLogPolicyId(id), name])),
     devices: new Map(labels.devices.map(({ id, name }) => [id.toLowerCase(), name])),
   };
   const lines = [columns.map(column => csvCell(columnLabels[column])).join(',')];

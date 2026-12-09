@@ -96,6 +96,7 @@ export default function LogDetail({ event, names, onClose }: { event: GatewayLog
           <dl className="divide-y divide-white/5 rounded-xl border border-white/8 px-3">
             <DetailItem label="Action"><LogAction action={event.decision} /></DetailItem>
             <DetailItem label="Policy"><LogPolicy id={event.policyId} names={names} /></DetailItem>
+            {event.policyId && <DetailItem label="Policy ID"><code>{event.policyId}</code></DetailItem>}
             <DetailItem label="Device">{event.deviceId ? names.devices.get(event.deviceId.toLowerCase()) ?? event.deviceId : '—'}</DetailItem>
             <DetailItem label="Email">{event.email ?? '—'}</DetailItem>
             <DetailItem label="Time (IST)"><time dateTime={event.observedAt}>{formatGatewayLogTime(event.observedAt, true)}</time></DetailItem>

@@ -60,7 +60,8 @@ export function queryGatewayGroups<T>(prisma: PrismaService, query: Prisma.Sql):
       if (mode !== 'domain' || !host || isIP(host)) return host;
       const cached = domains.get(host);
       if (cached !== undefined) return cached;
-      const domain = getDomain(host, { allowPrivateDomains: true }) ?? host;
+      // Group hosted subdomains under the provider's registered domain.
+      const domain = getDomain(host, { allowPrivateDomains: false }) ?? host;
       if (domains.size < 8192) domains.set(host, domain);
       return domain;
     });
