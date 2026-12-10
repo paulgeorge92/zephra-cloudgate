@@ -3,7 +3,7 @@ import { formatGatewayLogTime } from '../shared/gateway-log-time';
 
 const dayMs = 86_400_000;
 const istOffsetMs = 330 * 60_000;
-const labels = { dns: 'DNS queries', network: 'Network sessions', http: 'HTTP requests' };
+const labels = { dns: 'DNS queries', network: 'Network events', http: 'HTTP requests' };
 const counts = new Intl.NumberFormat('en-IN');
 
 export function gatewayWeekEnd(scheduledAt: Date) {

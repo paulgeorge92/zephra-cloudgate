@@ -6,7 +6,7 @@ import type { GatewayLogCategory, GatewayLogImportStatus } from '@shared/types';
 import { getGatewayLogImportStatus } from '@/lib/api';
 import { formatGatewayLogTime } from '@shared/gateway-log-time';
 
-const categoryLabels = { dns: 'DNS', network: 'Network', http: 'HTTP' };
+const categoryLabels = { dns: 'DNS', network: 'Network', http: 'HTTP', sessions: 'Network sessions' };
 
 export function useLogImportStatus(importRevision: number) {
   const [status, setStatus] = useState<GatewayLogImportStatus[] | 'error'>();
@@ -56,8 +56,8 @@ export default function LogImportStatus({ status, refresh }: ImportStatus) {
       </div>
       {status === 'error' ? <p role="alert" className="text-sm text-amber-200">CloudGate could not load the import status.</p> :
         !status ? <p role="status" className="text-sm text-slate-400">Loading import status…</p> :
-          <dl className="grid gap-3 sm:grid-cols-3">
-            {status.map(({ category, lastSuccessfulFetchAt, windowEnd }) => (
+          <dl className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            {status.map(({ category, lastSuccessfulFetchAt, windowEnd, sourceChangedAt }) => (
               <div key={category} className="rounded-xl border border-white/10 bg-white/3 p-3">
                 <dt className="text-xs font-semibold text-slate-400">{categoryLabels[category]}</dt>
                 <dd className="mt-1 text-sm font-medium text-white">
@@ -66,6 +66,9 @@ export default function LogImportStatus({ status, refresh }: ImportStatus) {
                 </dd>
                 {windowEnd && <dd className="mt-1 text-xs text-slate-400">
                   Window ended <time dateTime={windowEnd}>{formatGatewayLogTime(windowEnd)}</time>
+                </dd>}
+                {sourceChangedAt && <dd className="mt-1 text-xs text-slate-400">
+                  Log Explorer cutover <time dateTime={sourceChangedAt}>{formatGatewayLogTime(sourceChangedAt)}</time>
                 </dd>}
               </div>
             ))}

@@ -26,14 +26,14 @@ export function LogAction({ action }: { action: GatewayLogAction }) {
   </span>;
 }
 
-export function LogPolicy({ id, names }: { id: string | null; names: LogNames }) {
-  if (!id) return '—';
+export function LogPolicy({ id, names, recordedName }: { id: string | null; names: LogNames; recordedName?: string | null }) {
+  if (!id) return recordedName || '—';
   const key = gatewayLogPolicyId(id);
   const name = names.policies.get(key);
-  if (!name) return 'Unknown policy';
-  if (names.globalPolicies?.has(key)) return name;
+  if (!name) return recordedName || 'Unknown policy';
+  if (names.globalPolicies?.has(key)) return recordedName || name;
   return <Link className="text-orange-300 underline-offset-4 hover:underline" href={`/firewall/${encodeURIComponent(key)}`}
-    onClick={event => event.stopPropagation()}>{name}</Link>;
+    onClick={event => event.stopPropagation()}>{recordedName || name}</Link>;
 }
 
 type DrilldownKind = 'target' | 'blockedTarget' | 'device' | 'blockedUser' | 'policy';

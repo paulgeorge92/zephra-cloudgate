@@ -8,11 +8,14 @@ export type UserRole = 'ADMIN' | 'MEMBER' | 'GUEST' | 'CLOUDFLARE ADMIN';
 export const gatewayLogTimeZone = 'Asia/Kolkata';
 export const gatewayLogCategories = ['dns', 'network', 'http'] as const;
 export type GatewayLogCategory = typeof gatewayLogCategories[number];
+export const gatewayImportCategories = [...gatewayLogCategories, 'sessions'] as const;
+export type GatewayImportCategory = typeof gatewayImportCategories[number];
 
 export interface GatewayLogImportStatus {
-  category: GatewayLogCategory;
+  category: GatewayImportCategory;
   lastSuccessfulFetchAt: string | null;
   windowEnd: string | null;
+  sourceChangedAt?: string;
 }
 
 export interface GatewayLogSchedule {
@@ -27,7 +30,7 @@ export type GatewayLogRun = {
   startedAt: string;
 } & (
   | { status: 'running' }
-  | { status: 'success' | 'failed'; message: string }
+  | { status: 'success' | 'partial' | 'failed'; message: string }
 );
 
 export const gatewayLogActions = ['Allow', 'Block', 'Bypass', 'Override', 'Safe Search', 'Authenticate', 'Audit SSH', 'Do not inspect', 'Isolate', 'Other'] as const;
@@ -56,11 +59,11 @@ export interface GatewayLogGroupPage {
 }
 
 export interface GatewayLogHistoryAttempt {
-  category: GatewayLogCategory;
+  category: GatewayImportCategory;
   from: string;
   to: string;
   attempts: number;
-  status: 'running' | 'success' | 'pendingRetry' | 'skipped' | 'interrupted';
+  status: 'running' | 'success' | 'pendingRetry' | 'skipped' | 'interrupted' | 'gap';
   startedAt: string | null;
   finishedAt: string | null;
   reason: string | null;
@@ -71,7 +74,7 @@ export interface GatewayLogHistoryRun {
   trigger: 'manual' | 'scheduled' | null;
   startedAt: string;
   finishedAt: string | null;
-  status: 'running' | 'success' | 'failed' | 'interrupted';
+  status: 'running' | 'success' | 'partial' | 'failed' | 'interrupted';
   message: string | null;
   windows: GatewayLogHistoryAttempt[];
   deliveries: GatewayNotificationDeliveryStatus[];
@@ -106,11 +109,13 @@ interface GatewayLogEventBase {
   policyId: string | null;
   deviceId: string | null;
   country: string | null;
+  policyName?: string | null;
+  deviceName?: string | null;
 }
 
 export type GatewayLogEvent = GatewayLogEventBase & (
-  | { category: 'dns'; name: string | null; queryType: string | null; protocol: string | null; responseCode: number }
-  | { category: 'network'; hostname: string | null; protocol: string | null; detectedProtocol: string | null; destinationIp: string | null; destinationPort: number }
+  | { category: 'dns'; name: string | null; queryType: string | null; protocol: string | null; responseCode: number | null }
+  | { category: 'network'; hostname: string | null; protocol: string | null; detectedProtocol: string | null; destinationIp: string | null; destinationPort: number | null }
   | { category: 'http'; hostname: string | null; url: string | null; method: string | null; status: number | null; version: string | null }
 );
 
@@ -150,6 +155,30 @@ export interface GatewayLogAnalytics {
   to: string;
   series: GatewayLogCategoryAnalytics[];
   rankings: GatewayLogRanking[];
+}
+
+export interface GatewaySessionUsage {
+  from: string;
+  to: string;
+  coverage: 'complete' | 'partial' | 'unknown';
+  completedSessions: number | null;
+  ambiguousSessions: number;
+  uploadBytes: string | null;
+  downloadBytes: string | null;
+  totalBytes: string | null;
+  measuredUploadSessions: number;
+  measuredDownloadSessions: number;
+}
+
+export interface GatewaySessionAnalytics extends GatewaySessionUsage {
+  activeUsers: number;
+  activeDevices: number;
+  rankings: {
+    dimension: string;
+    entries: { value: string | null; sessions: number; uploadBytes: string | null; downloadBytes: string | null }[];
+  }[];
+  timings: { metric: string; measured: number; averageMs: number | null }[];
+  series: { from: string; to: string; sessions: number; uploadBytes: string | null; downloadBytes: string | null }[];
 }
 
 export type GatewayLogAnalyticsPart = 'series' | 'rankings';

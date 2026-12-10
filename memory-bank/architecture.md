@@ -101,8 +101,8 @@ The Nest composition root imports global configuration and Prisma plus these act
 | `lists` | None | Gateway list CRUD |
 | `domains` / `dns` | None | Zone reads and DNS mutation |
 | `firewall` | None | Gateway rule CRUD and UI metadata |
-| `logs` | Imported traffic tables and `GatewayLogCheckpoint` | Live Gateway analytics proxy and account-scoped activity, insights, and import status from SQLite |
-| `cron` | Log tables/history/notifications | Scheduled 24-hour traffic-log import |
+| `logs` | Gateway logs, Network sessions, import windows and checkpoints | Read-only Log Explorer proxies and account-scoped SQLite traffic, session analytics, and import status |
+| `cron` | Log tables, Explorer leases and progress, history, notifications | Scheduled 24-hour Log Explorer import, startup recovery, retention, and DNS ranking refresh |
 | `r2` | None | R2 bucket/object/domain proxy |
 | `notifications` | `Notification` | Unread list, create, mark read |
 
@@ -114,17 +114,15 @@ Controllers parse HTTP inputs, call a service, and return the shared envelope. S
 
 `CloudflareService` is the integration hub. It reads encrypted global API key plus email and account ID from `Configuration`, builds `X-Auth-Key`/`X-Auth-Email` headers, and sends requests to `https://api.cloudflare.com/client/v4`. Although an API token is stored and verified during setup, normal adapter calls currently use the global API key, not the token.
 
-The adapter covers account members/roles, Cloudflare Tunnels, private network routes, zones/DNS, Access applications/policies/groups, devices/posture, Gateway lists/rules/metadata, Gateway analytics logs, data import, and R2 endpoints. It also migrates an old `config.json` when no database configuration exists.
+The adapter covers account members/roles, Cloudflare Tunnels, private network routes, zones/DNS, Access applications/policies/groups, devices/posture, Gateway lists/rules/metadata, Log Explorer, data import, and R2 endpoints. It also migrates an old `config.json` when no database configuration exists.
 
 Local application creation writes to SQLite and can optionally link or create a Cloudflare Access app. Creating a private Access app validates the destination and selected policy before calling Cloudflare. It uses an existing private route. Published creation provisions remote resources before inserting a local record and attempts to undo remote writes on failure. Existing app IDs remain stable, and new records use a separate provider ID for Access. The application edit service checks local version and provider ownership, updates DNS, ingress, and Access as needed, and saves SQLite after provider operations succeed. It attempts to restore earlier provider changes on failure. Application deletion currently removes the SQLite record.
 
 ## 8. Background processing
 
-`CronService` implements a small five-field cron matcher with `setTimeout`; it does not use `@nestjs/schedule`. At module initialization it schedules the Cloudflare 24-hour log import using `CRON_CLOUDFLARE_24HR_LOGS`, default `36 16 * * *`, in the server process's local timezone.
+`CronService` uses a five-field cron matcher with `setTimeout` in Asia/Kolkata. It reads the saved schedule, then `CRON_CLOUDFLARE_24HR_LOGS`, then `36 16 * * *`. Startup checks the original due time for any missed occurrence.
 
-Each run creates `LogImportHistory`, fetches all paginated DNS/L4/HTTP activity, serializes array/object fields, bulk-inserts the three log tables, marks success/failure, and creates a notification. Duplicate remote IDs can make `createMany` fail because the schema has unique log identifiers and no skip/upsert strategy is used.
-
-An additional `server/backend/import/` feature contains manual range/data-import logic, but it is not imported by `AppModule`; its current absolute imports and `Console` injection also require correction before activation.
+The import worker leases the account, queries DNS, Network, HTTP, and Network sessions through Log Explorer, and stores verified slices and their cursors together. It resumes incomplete ranges and publishes complete, partial or failed results through import history and notifications. [Upgrade and architecture details](../docs/Log-Explorer-Upgrade.md)
 
 ## 9. Security architecture
 

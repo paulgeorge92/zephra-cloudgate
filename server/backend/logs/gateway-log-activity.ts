@@ -60,30 +60,33 @@ const eventFields = {
 interface StoredEvent {
   id: string;
   eventTime: string;
-  email: string;
+  email: string | null;
   decision: GatewayLogAction;
-  policyId: string;
-  deviceId: string;
-  country: string;
-  hostname: string;
-  queryType: string;
-  protocol: string;
-  destinationIp: string;
-  destinationPort: number;
-  method: string;
-  status: number;
-  responseCode: number;
-  detectedProtocol: string;
-  url: string;
-  version: string;
+  policyId: string | null;
+  policyName: string | null;
+  deviceId: string | null;
+  deviceName: string | null;
+  country: string | null;
+  hostname: string | null;
+  queryType: string | null;
+  protocol: string | null;
+  destinationIp: string | null;
+  destinationPort: number | null;
+  method: string | null;
+  status: number | null;
+  responseCode: number | null;
+  detectedProtocol: string | null;
+  url: string | null;
+  version: string | null;
 }
 
-function displayHost(value: string) {
-  const host = value.trim();
-  return /^[\p{L}\p{N}._:[\]-]{1,255}$/u.test(host) ? host : null;
+function displayHost(value: string | null) {
+  const host = value?.trim();
+  return host && /^[\p{L}\p{N}._:[\]-]{1,255}$/u.test(host) ? host : null;
 }
 
-function displayUrl(value: string) {
+function displayUrl(value: string | null) {
+  if (!value) return null;
   try {
     const url = new URL(value);
     return url.protocol === 'http:' || url.protocol === 'https:' ? url.origin + url.pathname : null;
@@ -96,33 +99,36 @@ function displayEvent(category: GatewayLogCategory, row: StoredEvent): GatewayLo
   const event = {
     id: row.id,
     observedAt: new Date(Number(row.eventTime)).toISOString(),
-    email: row.email.trim() || null,
+    email: row.email?.trim() || null,
     decision: row.decision,
-    policyId: row.policyId.trim() || null,
-    deviceId: row.deviceId.trim() || null,
-    country: row.country.trim() || null,
+    policyId: row.policyId?.trim() || null,
+    deviceId: row.deviceId?.trim() || null,
+    country: row.country?.trim() || null,
+    ...(row.policyName?.trim() ? { policyName: row.policyName.trim() } : {}),
+    ...(row.deviceName?.trim() ? { deviceName: row.deviceName.trim() } : {}),
   };
   const hostname = displayHost(row.hostname);
   switch (category) {
     case 'dns':
-      return { ...event, category, name: hostname, queryType: row.queryType.trim() || null, protocol: row.protocol.trim() || null, responseCode: row.responseCode };
+      return { ...event, category, name: hostname, queryType: row.queryType?.trim() || null, protocol: row.protocol?.trim() || null, responseCode: row.responseCode };
     case 'network':
       return {
-        ...event, category, hostname, protocol: row.protocol.trim() || null,
-        detectedProtocol: row.detectedProtocol.trim() || null,
-        destinationIp: row.destinationIp.trim() || null, destinationPort: row.destinationPort,
+        ...event, category, hostname, protocol: row.protocol?.trim() || null,
+        detectedProtocol: row.detectedProtocol?.trim() || null,
+        destinationIp: row.destinationIp?.trim() || null, destinationPort: row.destinationPort,
       };
     case 'http':
       return {
-        ...event, category, hostname, url: displayUrl(row.url), method: row.method.trim() || null,
-        status: row.status || null, version: row.version.trim() || null,
+        ...event, category, hostname, url: displayUrl(row.url), method: row.method?.trim() || null,
+        status: row.status || null, version: row.version?.trim() || null,
       };
   }
 }
 
 function eventSelection(category: GatewayLogCategory) {
   return Prisma.sql`"id", CAST("eventTimeMs" AS TEXT) AS "eventTime", "email", "src_country" AS "country",
-    "device_id" AS "deviceId", ${gatewayActionSql(category)} AS "decision", ${eventFields[category]}`;
+    "device_id" AS "deviceId", "loggedDeviceName" AS "deviceName", "loggedPolicyName" AS "policyName",
+    ${gatewayActionSql(category)} AS "decision", ${eventFields[category]}`;
 }
 
 interface EventSelection {

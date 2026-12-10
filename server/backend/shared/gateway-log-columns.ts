@@ -39,9 +39,9 @@ export function gatewayLogCell(column: GatewayLogColumn, event: GatewayLogEvent,
     case 'time': return formatGatewayLogTime(event.observedAt, true);
     case 'action': return event.decision;
     case 'policy':
-    case 'policyName': return event.policyId && (names.policies.get(gatewayLogPolicyId(event.policyId)) ?? 'Unknown policy');
+    case 'policyName': return event.policyName ?? (event.policyId && (names.policies.get(gatewayLogPolicyId(event.policyId)) ?? 'Unknown policy'));
     case 'email': return event.email;
-    case 'device': return event.deviceId && (names.devices.get(event.deviceId.toLowerCase()) ?? event.deviceId);
+    case 'device': return event.deviceName ?? (event.deviceId && (names.devices.get(event.deviceId.toLowerCase()) ?? event.deviceId));
     case 'country': return event.country && countryName(event.country);
     case 'query': return event.category === 'dns' ? event.name : null;
     case 'queryType': return event.category === 'dns' ? event.queryType : null;

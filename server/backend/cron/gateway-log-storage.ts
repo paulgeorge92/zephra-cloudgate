@@ -1,8 +1,8 @@
-import { randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import type { CloudflareDNSLog, CloudflareHTTPLog, CloudflareNetworkLog } from '../cloudflare/cloudflare.types';
 import type { PrismaService } from '../prisma.service';
-import type { GatewayLogCategory } from '../shared/types';
+import type { GatewayImportCategory } from '../shared/types';
 import { gatewayLogRetentionCutoff, gatewayLogTableNames } from '../logs/gateway-log-retention';
 import { invalidateDnsRankingHours } from '../logs/gateway-dns-ranking-store';
 
@@ -19,7 +19,7 @@ type DatedLogRow = LogRow & { datetime: Date };
 const maxSqlParameters = 900;
 
 export async function saveGatewayLogCheckpoint(
-  prisma: Pick<PrismaService, '$executeRaw'>, accountId: string, category: GatewayLogCategory, windowEnd: Date, completedAt: Date,
+  prisma: Pick<PrismaService, '$executeRaw'>, accountId: string, category: GatewayImportCategory, windowEnd: Date, completedAt: Date,
 ) {
   try {
     await prisma.$executeRaw`
@@ -62,7 +62,6 @@ async function insertLogs(
   const fields = ['id', ...Object.keys(rows[0])];
   const columns = Prisma.join(fields.map(identifier));
   const tableName = identifier(table);
-  const conflictKey = identifier(eventKey);
   const batchSize = Math.floor(maxSqlParameters / fields.length);
   let inserted: number;
   try {
@@ -74,12 +73,13 @@ async function insertLogs(
           const eventId = row[eventKey];
           if (typeof eventId !== 'string' || !eventId.trim()) throw new GatewayLogStorageError('A log entry is missing its Cloudflare event ID.');
           const data = fields.slice(1).map(key => sqliteValue(row[key], key));
-          return Prisma.sql`(${Prisma.join([randomUUID(), ...data])})`;
+          const id = createHash('sha256').update(JSON.stringify([table, sourceAccountId, eventId])).digest('base64url');
+          return Prisma.sql`(${Prisma.join([id, ...data])})`;
         });
         const insert = Prisma.sql`
           INSERT INTO ${tableName} (${columns})
           VALUES ${Prisma.join(values)}
-          ON CONFLICT (${conflictKey}) DO NOTHING
+          ON CONFLICT ("id") DO NOTHING
         `;
         if (table === gatewayLogTableNames.dns) {
           const insertedRows = await tx.$queryRaw<{ eventTimeMs: bigint }[]>`${insert} RETURNING "eventTimeMs"`;

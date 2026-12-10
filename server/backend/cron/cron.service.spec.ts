@@ -23,7 +23,8 @@ import { PrismaService } from '../prisma.service';
 import { SetupService } from '../setup/setup.service';
 import { CronService } from './cron.service';
 import { saveDnsPage, saveGatewayLogCheckpoint, saveHttpPage, saveNetworkPage } from './gateway-log-storage';
-import { claimGatewayLogWindow, completeGatewayLogWindow, renewGatewayLogWindow } from './gateway-log-windows';
+import { ExplorerError, explorerDatasets, explorerTimestamp, type ExplorerDataset, type ExplorerInterval, type ExplorerRow, type LogExplorerClient } from '../cloudflare/log-explorer';
+import type { GatewayImportCategory } from '../shared/types';
 import { GatewayDnsRankingJob } from './gateway-dns-ranking.job';
 import { gatewayLogRange } from '../logs/gateway-log-range';
 import { readDnsPolicyRanking, readRawDnsPolicyRanking, refreshDnsPolicyRankings } from '../logs/gateway-dns-ranking';
@@ -67,12 +68,39 @@ async function fixture(t: TestContext) {
   });
   const config = new ConfigService();
   const notifications = new NotificationsService(prisma);
-  const service = new CronService(config, new CloudflareService(prisma), prisma, notifications);
+  const cloudflare = new CloudflareService(prisma);
+  stubExplorer(t, cloudflare);
+  const service = new CronService(config, cloudflare, prisma, notifications);
   await prisma.configuration.createMany({ data: [
     { name: 'cf_account_id', value: accountId }, { name: 'cf_email', value: 'admin@example.test' },
     { name: 'cf_global_api_key', value: 'test-only' },
   ] });
   return { prisma, service, initialize, openDatabase };
+}
+
+function stubExplorer(t: TestContext, cloudflare: CloudflareService,
+  events: Partial<Record<GatewayImportCategory, ExplorerRow[]>> = {}, before?: (category: GatewayImportCategory, interval: ExplorerInterval) => void,
+  onRead?: (rows: ExplorerRow[]) => void,
+) {
+  const rows = (dataset: ExplorerDataset, interval: ExplorerInterval) => (events[dataset.category] ?? []).filter(row => {
+    const time = explorerTimestamp(row[dataset.timestamp])!;
+    return time >= interval.from && time < interval.to;
+  });
+  t.mock.method(cloudflare, 'createLogExplorerClient', async () => ({
+    accountId, dataset: async (category: GatewayImportCategory) => ({
+      category, name: explorerDatasets[category].name, timestamp: category === 'sessions' ? 'sessionendtime' : 'datetime',
+      unavailable: [], fields: [], createdAtMs: firstCutoff.getTime() - 2 * dayMs,
+    }),
+    count: async (dataset: ExplorerDataset, interval: ExplorerInterval) => {
+      before?.(dataset.category, interval);
+      return rows(dataset, interval).length;
+    },
+    read: async (dataset: ExplorerDataset, interval: ExplorerInterval) => {
+      const result = rows(dataset, interval);
+      onRead?.(result);
+      return result;
+    },
+  } as LogExplorerClient));
 }
 
 async function exampleLog(prisma: PrismaService, category: LogCategory, sourceId: string) {
@@ -91,7 +119,7 @@ test('the scheduled job fires on the IST minute and stops when its module closes
   const config = new ConfigService();
   t.mock.method(config, 'get', () => undefined);
   const prisma = { configuration: { findFirst: async () => null } } as unknown as PrismaService;
-  const cron = new CronService(config, {} as CloudflareService, prisma, {} as NotificationsService);
+  const cron = new CronService(config, { getConfiguredAccountId: async () => '' } as CloudflareService, prisma, {} as NotificationsService);
   const run = t.mock.method(cron, 'runCloudflare24HrLogs', async () => ({ status: 'success', message: 'Done' }));
   await cron.onModuleInit();
   t.mock.timers.tick(499);
@@ -110,7 +138,7 @@ test('DNS rankings catch up on startup and run at 01:00 and 13:00 IST on their o
   const prisma = { configuration: { findFirst: async () => null } } as unknown as PrismaService;
   const times: string[] = [];
   const rankings = { run: async (slot: Date) => { times.push(slot.toISOString()); return 'current'; } } as GatewayDnsRankingJob;
-  const cron = new CronService(config, {} as CloudflareService, prisma, {} as NotificationsService, undefined, undefined, rankings);
+  const cron = new CronService(config, { getConfiguredAccountId: async () => '' } as CloudflareService, prisma, {} as NotificationsService, undefined, undefined, rankings);
   const imports = t.mock.method(cron, 'runCloudflare24HrLogs', async () => ({ status: 'success', message: 'Done' }));
   await cron.onModuleInit();
   assert.deepEqual(times, ['2026-12-08T07:30:00.000Z']);
@@ -220,278 +248,6 @@ test('DNS inserts and retention roll back when ranking invalidation fails', asyn
   assert.equal((await prisma.gatewayDnsRankingRefresh.findUniqueOrThrow({ where: { accountId } })).revision, previous.revision);
 });
 
-test('scheduled traffic windows persist each page and deduplicate across pages and repeated runs', async t => {
-  const { prisma, service, initialize } = await fixture(t);
-  t.mock.timers.enable({ apis: ['Date'], now: firstCutoff });
-  const dns = { ...await exampleLog(prisma, 'dns', 'query-a'), query: "example.test'host", query_category_ids: [42] };
-  const l4 = { ...await exampleLog(prisma, 'l4', 'session-a'), application_ids: [17] };
-  const http = { ...await exampleLog(prisma, 'http', 'request-a'), file_info: { f: ['report.pdf'] }, app_control_info: null };
-  const seen: { category: LogCategory; page: number; from: number; to: number }[] = [];
-  const original = axios.defaults.adapter;
-  t.after(() => { axios.defaults.adapter = original; });
-  axios.defaults.adapter = async config => {
-    const suffix = config.url?.split('/gateway-analytics/activities').at(1);
-    const category = suffix === '' ? 'dns' : suffix === '/l4' ? 'l4' : suffix === '/http' ? 'http' : assert.fail('Unexpected provider route');
-    assert.equal(config.timeout, 15_000);
-    const query = config.params as URLSearchParams;
-    const page = Number(query.get('page'));
-    seen.push({ category, page, from: Number(query.get('from')), to: Number(query.get('to')) });
-    const logs = category === 'dns'
-      ? (page === 1 ? [dns, dns] : page === 2 ? [dns, { ...dns, query_id: 'query-b' }] : [])
-      : (page === 1 ? [category === 'l4' ? l4 : http] : []);
-    return { config, status: 200, statusText: 'OK', headers: {}, data: { success: true, result: { logs }, errors: [], messages: [] } };
-  };
-  await service.runCloudflare24HrLogs();
-  const firstRun = seen.splice(0);
-  assert.equal(firstRun.length, 7);
-  assert.ok(firstRun.every(({ from, to }) => to - from === 86_400 && to === firstRun[0].to));
-  const storedDns = await prisma.cloudflareDNSLog.findUnique({ where: { query_id: 'query-a' } });
-  assert.equal(storedDns?.query, dns.query);
-  assert.equal(storedDns?.datetime.toISOString(), new Date(epoch * 1000).toISOString());
-  assert.deepEqual(storedDns?.query_category_ids, [42]);
-  assert.deepEqual((await prisma.cloudflareNetworkLog.findFirst())?.application_ids, [17]);
-  assert.deepEqual((await prisma.cloudflareHTTPLog.findFirst())?.file_info, { f: ['report.pdf'] });
-  assert.equal((await prisma.cloudflareHTTPLog.findFirst())?.app_control_info, null);
-
-  initialize();
-  t.mock.timers.tick(dayMs);
-  await service.runCloudflare24HrLogs();
-  assert.equal(await prisma.cloudflareDNSLog.count(), 2);
-  assert.equal((await prisma.cloudflareDNSLog.findUnique({ where: { query_id: 'query-a' } }))?.id, storedDns?.id);
-  assert.deepEqual((await prisma.logImportHistory.findMany()).map(history => history.status), ['SUCCESS', 'SUCCESS']);
-  const messages = await prisma.notification.findMany();
-  assert.ok(messages.some(notification => notification.message.includes('Saved 2 DNS, 1 Network, 1 HTTP logs. Skipped 2 duplicates.')));
-  assert.ok(messages.some(notification => notification.message.includes('Saved 0 DNS, 0 Network, 0 HTTP logs. Skipped 6 duplicates.')));
-});
-
-function mockLogPages(t: TestContext, read: (category: LogCategory, page: number, from: number, to: number) => object) {
-  const requests: { category: LogCategory; from: number; to: number }[] = [];
-  const original = axios.defaults.adapter;
-  t.after(() => { axios.defaults.adapter = original; });
-  axios.defaults.adapter = async config => {
-    const suffix = config.url?.split('/gateway-analytics/activities').at(1);
-    const category = suffix === '' ? 'dns' : suffix === '/l4' ? 'l4' : suffix === '/http' ? 'http' : assert.fail('Unexpected provider route');
-    const query = config.params as URLSearchParams;
-    const from = Number(query.get('from'));
-    const to = Number(query.get('to'));
-    const page = Number(query.get('page'));
-    if (page === 1) requests.push({ category, from, to });
-    return { config, status: 200, statusText: 'OK', headers: {}, data: read(category, page, from, to) };
-  };
-  return requests;
-}
-
-const logPage = (logs: unknown[] = []) => ({ success: true, result: { logs } });
-
-test('the next scheduled run retries only the failed window after restart and deduplicates its previously saved page', async t => {
-  const { prisma, service, initialize, openDatabase } = await fixture(t);
-  t.mock.timers.enable({ apis: ['Date'], now: firstCutoff });
-  const early = await exampleLog(prisma, 'l4', 'already-saved');
-  const resumed = await exampleLog(prisma, 'l4', 'resumed-page');
-  let retry = false;
-  const requests = mockLogPages(t, (category, page, _from, to) => {
-    if (category !== 'l4' || to !== firstEnd) return logPage();
-    if (page === 1) return logPage([early]);
-    if (page === 2) return retry ? logPage([resumed]) : { success: false };
-    return logPage();
-  });
-  await service.runCloudflare24HrLogs();
-  const firstWindows = await prisma.gatewayLogImportWindow.findMany({ orderBy: { category: 'asc' } });
-  assert.deepEqual(firstWindows.map(window => [window.category, window.status, window.attempts]),
-    [['dns', 'SUCCESS', 1], ['http', 'SUCCESS', 1], ['network', 'PENDING_RETRY', 1]]);
-  assert.equal(await prisma.cloudflareNetworkLog.count(), 1);
-  assert.match((await prisma.notification.findFirst())?.message ?? '', /Network window .* IST will retry on the next scheduled run/);
-  requests.length = 0;
-  await service.runCloudflare24HrLogs(firstCutoff);
-  assert.deepEqual(requests, [], 'a second invocation of the same scheduled minute cannot consume the retry');
-
-  retry = true;
-  initialize();
-  t.mock.timers.tick(dayMs);
-  const restarted = openDatabase();
-  try {
-    const cron = new CronService(new ConfigService(), new CloudflareService(restarted), restarted, new NotificationsService(restarted));
-    await cron.runCloudflare24HrLogs();
-    assert.deepEqual(requests, [
-      { category: 'dns', from: firstEnd, to: firstEnd + daySeconds },
-      { category: 'l4', from: firstEnd - daySeconds, to: firstEnd },
-      { category: 'l4', from: firstEnd, to: firstEnd + daySeconds },
-      { category: 'http', from: firstEnd, to: firstEnd + daySeconds },
-    ]);
-    assert.equal(await restarted.cloudflareNetworkLog.count(), 2);
-    assert.equal(await restarted.gatewayLogImportWindow.count({ where: { category: 'network', attempts: 2, status: 'SUCCESS' } }), 1);
-    const history = await restarted.logImportHistory.findFirst({ orderBy: { started_at: 'desc' } });
-    assert.equal(history?.status, 'SUCCESS');
-    assert.match(history?.message ?? '', /Saved 0 DNS, 1 Network, 0 HTTP logs. Skipped 1 duplicates./);
-  } finally {
-    await restarted.$disconnect();
-  }
-});
-
-test('a second failure skips the exact window, preserves the last success, and advances the category', async t => {
-  const { prisma, service } = await fixture(t);
-  t.mock.timers.enable({ apis: ['Date'], now: firstCutoff });
-  const previous = new Date(firstCutoff.getTime() - dayMs);
-  await saveGatewayLogCheckpoint(prisma, accountId, 'dns', previous, previous);
-  const requests = mockLogPages(t, (category, _page, _from, to) =>
-    category === 'dns' && to <= firstEnd + daySeconds ? { success: false } : logPage());
-  await service.runCloudflare24HrLogs();
-  requests.length = 0;
-  t.mock.timers.tick(dayMs);
-  await service.runCloudflare24HrLogs();
-  assert.deepEqual(requests, [
-    { category: 'dns', from: firstEnd - daySeconds, to: firstEnd },
-    { category: 'dns', from: firstEnd, to: firstEnd + daySeconds },
-    { category: 'l4', from: firstEnd, to: firstEnd + daySeconds },
-    { category: 'http', from: firstEnd, to: firstEnd + daySeconds },
-  ]);
-  const dnsWindows = await prisma.gatewayLogImportWindow.findMany({ where: { category: 'dns' }, orderBy: { windowStart: 'asc' } });
-  assert.deepEqual(dnsWindows.map(window => [window.status, window.attempts]), [['SKIPPED', 2], ['PENDING_RETRY', 1]]);
-  const checkpoint = await prisma.gatewayLogCheckpoint.findUnique({ where: { accountId_category: { accountId, category: 'dns' } } });
-  assert.equal(checkpoint?.lastSuccessfulFetchAt.toISOString(), previous.toISOString());
-  const notification = await prisma.notification.findFirst({ orderBy: { createdAt: 'desc' } });
-  assert.match(notification?.message ?? '', /DNS window from .* IST to .* IST was skipped after its retry failed/);
-  assert.deepEqual((notification?.metadata as { windows: unknown[] }).windows[0], {
-    category: 'dns', from: previous.toISOString(), to: firstCutoff.toISOString(), attempts: 2, status: 'SKIPPED',
-  });
-  const timeline = await new LogsService(new CloudflareService(prisma), prisma).getImportHistory();
-  assert.equal(timeline.runs[0].trigger, 'scheduled');
-  assert.deepEqual(timeline.runs.map(run => run.windows.filter(window => window.category === 'dns').map(window =>
-    [window.from, window.to, window.attempts, window.status])), [
-    [[previous.toISOString(), firstCutoff.toISOString(), 2, 'skipped'],
-      [firstCutoff.toISOString(), new Date(firstCutoff.getTime() + dayMs).toISOString(), 1, 'pendingRetry']],
-    [[previous.toISOString(), firstCutoff.toISOString(), 1, 'pendingRetry']],
-  ]);
-  assert.match(timeline.runs[0].windows.find(window => window.status === 'skipped')?.reason ?? '', /incomplete log page/);
-
-  requests.length = 0;
-  t.mock.timers.tick(dayMs);
-  await service.runCloudflare24HrLogs();
-  assert.equal(requests.filter(({ category }) => category === 'dns').some(({ to }) => to === firstEnd), false);
-  assert.equal(await prisma.gatewayLogImportWindow.count({ where: { category: 'dns', status: 'SKIPPED' } }), 2);
-  assert.equal((await prisma.gatewayLogCheckpoint.findUnique({
-    where: { accountId_category: { accountId, category: 'dns' } },
-  }))?.windowEnd.getTime(), firstCutoff.getTime() + 2 * dayMs);
-});
-
-test('catch-up walks each category boundary in contiguous windows with bounded work per scheduled run', async t => {
-  const { prisma, service } = await fixture(t);
-  t.mock.timers.enable({ apis: ['Date'], now: firstCutoff });
-  const oldDnsEnd = new Date(firstCutoff.getTime() - 10 * dayMs);
-  const oldNetworkEnd = new Date(firstCutoff.getTime() - dayMs / 2);
-  await saveGatewayLogCheckpoint(prisma, accountId, 'dns', oldDnsEnd, oldDnsEnd);
-  await saveGatewayLogCheckpoint(prisma, accountId, 'network', oldNetworkEnd, oldNetworkEnd);
-  const requests = mockLogPages(t, () => logPage());
-  await service.runCloudflare24HrLogs();
-  const dns = requests.filter(request => request.category === 'dns');
-  assert.equal(dns.length, 7);
-  dns.forEach(({ from, to }, index) => {
-    assert.equal(from, (oldDnsEnd.getTime() + index * dayMs) / 1000);
-    assert.equal(to - from, daySeconds);
-  });
-  assert.deepEqual(requests.filter(request => request.category !== 'dns'), [
-    { category: 'l4', from: oldNetworkEnd.getTime() / 1000, to: firstEnd },
-    { category: 'http', from: firstEnd - daySeconds, to: firstEnd },
-  ]);
-  assert.match((await prisma.logImportHistory.findFirst())?.message ?? '', /DNS catch-up will continue on the next scheduled run/);
-});
-
-test('an interrupted window cannot be claimed concurrently and consumes at most one retry', async t => {
-  const { prisma, openDatabase } = await fixture(t);
-  t.mock.timers.enable({ apis: ['Date'], now: firstCutoff });
-  const second = openDatabase();
-  try {
-    const overlapping = await Promise.all([
-      claimGatewayLogWindow(prisma, accountId, 'network', firstCutoff, 'overlap-one'),
-      claimGatewayLogWindow(second, accountId, 'network', new Date(firstCutoff.getTime() + 1000), 'overlap-two'),
-    ]);
-    assert.equal(overlapping.filter(claim => claim?.status === 'claimed').length, 1);
-    assert.equal(await prisma.gatewayLogImportWindow.count({ where: { category: 'network' } }), 1);
-    const initial = await claimGatewayLogWindow(prisma, accountId, 'http', firstCutoff, 'run-one');
-    assert.ok(initial?.status === 'claimed');
-    const laterCutoff = new Date(firstCutoff.getTime() + 1000);
-    assert.equal(await claimGatewayLogWindow(second, accountId, 'http', laterCutoff, 'run-two'), null);
-    t.mock.timers.tick(4 * 60 * 1000);
-    const retry = await claimGatewayLogWindow(second, accountId, 'http', new Date(), 'run-two');
-    assert.ok(retry?.status === 'claimed' && retry.window.attempts === 2);
-    assert.equal(retry.window.windowEnd.toISOString(), initial.window.windowEnd.toISOString());
-    await assert.rejects(renewGatewayLogWindow(prisma, initial.window), /window changed/);
-    await assert.rejects(completeGatewayLogWindow(prisma, initial.window), /window changed/);
-    t.mock.timers.tick(4 * 60 * 1000);
-    const expired = await claimGatewayLogWindow(prisma, accountId, 'http', new Date(), 'run-three');
-    assert.equal(expired?.status, 'skipped');
-    assert.equal(await prisma.gatewayLogImportWindow.count({ where: { category: 'http', status: 'SKIPPED', attempts: 2 } }), 1);
-    assert.equal(await prisma.gatewayLogCheckpoint.count(), 0);
-  } finally {
-    await second.$disconnect();
-  }
-});
-
-test('failed log pages preserve earlier rows and other categories while the run reports a failure', async t => {
-  const { prisma, service } = await fixture(t);
-  const previousWindow = new Date('2026-05-01T00:00:00.000Z');
-  const previousFetch = new Date('2026-05-01T00:02:00.000Z');
-  await saveGatewayLogCheckpoint(prisma, accountId, 'dns', previousWindow, previousFetch);
-  await saveGatewayLogCheckpoint(prisma, accountId, 'network', previousWindow, previousFetch);
-  const dns = await exampleLog(prisma, 'dns', 'query-a');
-  const http = await exampleLog(prisma, 'http', 'request-a');
-  const original = axios.defaults.adapter;
-  t.after(() => { axios.defaults.adapter = original; });
-  axios.defaults.adapter = async config => {
-    const suffix = config.url?.split('/gateway-analytics/activities').at(1);
-    const page = Number((config.params as URLSearchParams).get('page'));
-    const logs = suffix === '' ? [dns] : suffix === '/http' && page === 1 ? [http] : [];
-    const response = suffix === '/l4' ? { success: false, errors: [{ message: 'sensitive diagnostic' }] } : { success: true, result: { logs } };
-    return { config, status: 200, statusText: 'OK', headers: {}, data: response };
-  };
-  await service.runCloudflare24HrLogs();
-  assert.equal(await prisma.cloudflareDNSLog.count(), 1);
-  assert.equal(await prisma.cloudflareHTTPLog.count(), 1);
-  const history = await prisma.logImportHistory.findFirst();
-  assert.equal(history?.status, 'FAILED');
-  assert.ok(history?.completed_at);
-  assert.match(history?.message ?? '', /DNS logs, page 2.*repeated.*Network logs, page 1.*incomplete/);
-  assert.equal((await prisma.notification.findFirst())?.message, history?.message);
-  assert.doesNotMatch(history?.message ?? '', /sensitive diagnostic/);
-  const getCheckpoint = (category: string) => prisma.gatewayLogCheckpoint.findUnique({
-    where: { accountId_category: { accountId, category } },
-  });
-  assert.deepEqual((await getCheckpoint('dns'))?.windowEnd, previousWindow);
-  assert.deepEqual((await getCheckpoint('network'))?.lastSuccessfulFetchAt, previousFetch);
-  const httpCheckpoint = await getCheckpoint('http');
-  assert.ok(httpCheckpoint && httpCheckpoint.windowEnd > previousWindow && httpCheckpoint.lastSuccessfulFetchAt >= httpCheckpoint.windowEnd);
-});
-
-test('empty successful fetches persist separate account checkpoints through restart and older windows cannot overwrite them', async t => {
-  const { prisma, service, initialize, openDatabase } = await fixture(t);
-  const otherAccount = 'b'.repeat(32);
-  const old = new Date('2026-05-01T00:00:00.000Z');
-  await saveGatewayLogCheckpoint(prisma, otherAccount, 'dns', old, old);
-  const logs = new LogsService(new CloudflareService(prisma), prisma);
-  assert.deepEqual((await logs.getImportStatus()).map(status => status.lastSuccessfulFetchAt), [null, null, null]);
-  const original = axios.defaults.adapter;
-  t.after(() => { axios.defaults.adapter = original; });
-  axios.defaults.adapter = async config => ({
-    config, status: 200, statusText: 'OK', headers: {}, data: { success: true, result: { logs: [] } },
-  });
-  await service.runCloudflare24HrLogs();
-  const beforeRestart = await logs.getImportStatus();
-  assert.deepEqual(beforeRestart.map(status => status.category), ['dns', 'network', 'http']);
-  assert.ok(beforeRestart.every(status => status.windowEnd && status.lastSuccessfulFetchAt));
-  assert.equal(new Set(beforeRestart.map(status => status.windowEnd)).size, 1);
-
-  await saveGatewayLogCheckpoint(prisma, accountId, 'dns', old, new Date('2099-06-01T00:00:00.000Z'));
-  initialize();
-  const restarted = openDatabase();
-  try {
-    const reloaded = new LogsService(new CloudflareService(restarted), restarted);
-    assert.deepEqual(await reloaded.getImportStatus(), beforeRestart);
-    assert.equal(await restarted.gatewayLogCheckpoint.count(), 4);
-  } finally {
-    await restarted.$disconnect();
-  }
-});
-
 test('a database failure rolls back every SQL batch of its log page and concurrent duplicate writes remain safe', async t => {
   const { prisma } = await fixture(t);
   const http = await exampleLog(prisma, 'http', 'request');
@@ -511,10 +267,12 @@ test('retention runs at midnight IST even when the import schedule is invalid', 
   const config = new ConfigService();
   t.mock.method(config, 'get', () => 'invalid');
   const prisma = { $executeRaw: async () => 0, $queryRaw: async () => [], configuration: { findFirst: async () => null },
+    gatewayLogExplorerWindow: { deleteMany: async () => ({ count: 0 }) },
     $transaction: <T>(run: (tx: { $queryRaw: () => Promise<never[]> }) => Promise<T>): Promise<T> => run(prisma) };
   const remove = t.mock.method(prisma, '$executeRaw');
   const removeDns = t.mock.method(prisma, '$queryRaw');
-  const cron = new CronService(config, {} as CloudflareService, prisma as unknown as PrismaService, {} as NotificationsService);
+  const cron = new CronService(config, { getConfiguredAccountId: async () => '' } as CloudflareService,
+    prisma as unknown as PrismaService, {} as NotificationsService);
   t.after(() => cron.onModuleDestroy());
   await cron.onModuleInit();
   t.mock.timers.tick(9);
@@ -522,35 +280,20 @@ test('retention runs at midnight IST even when the import schedule is invalid', 
   t.mock.timers.tick(1);
   await new Promise<void>(resolve => setImmediate(resolve));
   assert.equal(removeDns.mock.callCount(), 1);
-  assert.equal(remove.mock.callCount(), 2);
+  assert.equal(remove.mock.callCount(), 3);
 });
 
-test('manual fetch starts immediately, shares the running import, and leaves pending retries for the scheduler', async t => {
+test('manual fetch starts in the background and subsequent clicks share the active import', async t => {
   const { prisma, service } = await fixture(t);
   t.mock.timers.enable({ apis: ['Date'], now: firstCutoff });
-  const attempt = await claimGatewayLogWindow(prisma, accountId, 'dns', new Date(firstCutoff.getTime() - dayMs), 'previous');
-  assert.ok(attempt?.status === 'claimed');
-  await prisma.gatewayLogImportWindow.updateMany({ where: { runId: 'previous' }, data: { status: 'PENDING_RETRY', leaseUntil: null } });
-  const providerCalls: string[] = [];
-  const current = axios.defaults.adapter;
-  t.after(() => { axios.defaults.adapter = current; });
-  axios.defaults.adapter = async config => {
-    providerCalls.push(config.url ?? '');
-    return { config, status: 200, statusText: 'OK', headers: {}, data: { success: true, result: { logs: [] } } };
-  };
   const first = service.startManualImport();
   assert.ok(first.started && first.run?.status === 'running');
   assert.deepEqual(service.startManualImport(), { started: false, run: first.run });
-  for (let attemptIndex = 0; service.getRunStatus()?.status === 'running' && attemptIndex < 100; attemptIndex += 1) {
+  for (let attempt = 0; service.getRunStatus()?.status === 'running' && attempt < 100; attempt += 1) {
     await new Promise(resolve => setTimeout(resolve, 10));
   }
-  const result = service.getRunStatus();
-  assert.ok(result?.status === 'success');
-  assert.match(result.message, /DNS has an unfinished window/);
-  assert.equal(providerCalls.length, 2);
-  assert.deepEqual(await prisma.gatewayLogImportWindow.findFirst({ where: { category: 'dns' }, select: { status: true, attempts: true } }),
-    { status: 'PENDING_RETRY', attempts: 1 });
-  assert.equal(await prisma.gatewayLogCheckpoint.count(), 2);
+  assert.equal(service.getRunStatus()?.status, 'success');
+  assert.equal(await prisma.gatewayLogCheckpoint.count(), 4);
   assert.equal(await prisma.logImportHistory.count(), 1);
   const history = await new LogsService(new CloudflareService(prisma), prisma).getImportHistory();
   assert.equal(history.runs[0].id, first.run.id);
@@ -574,7 +317,7 @@ test('saving the schedule replaces the active timer, survives restart, and rejec
   t.mock.timers.tick(60_000);
   assert.equal(run.mock.callCount(), 1);
   const rebooted = new CronService(new ConfigService({ CRON_CLOUDFLARE_24HR_LOGS: '15 12 * * *' }),
-    {} as CloudflareService, prisma, {} as NotificationsService);
+    { getConfiguredAccountId: async () => '' } as CloudflareService, prisma, {} as NotificationsService);
   t.after(() => rebooted.onModuleDestroy());
   await rebooted.onModuleInit();
   assert.deepEqual(rebooted.getSchedule(), { ...saved, nextRunAt: '2026-12-07T11:07:00.000Z' });
@@ -597,9 +340,9 @@ test('retention keeps the exact 365-day boundary, rejects expired imports, and p
   await saveDnsPage(prisma, [{ ...dns, query_id: 'legacy-unknown-date' }], accountId);
   const past = cutoffMs - 1n;
   await prisma.cloudflareDNSLog.updateMany({ where: { query_id: { startsWith: 'expired-dns-' } }, data: { eventTimeMs: past, sourceAccountId: null } });
-  await prisma.cloudflareDNSLog.update({ where: { query_id: 'legacy-unknown-date' }, data: { eventTimeMs: null, sourceAccountId: null } });
-  await prisma.cloudflareHTTPLog.update({ where: { request_id: 'expired-http' }, data: { eventTimeMs: past } });
-  await prisma.cloudflareNetworkLog.update({ where: { session_id: 'expired-network' }, data: { eventTimeMs: past } });
+  await prisma.cloudflareDNSLog.updateMany({ where: { query_id: 'legacy-unknown-date' }, data: { eventTimeMs: null, sourceAccountId: null } });
+  await prisma.cloudflareHTTPLog.updateMany({ where: { request_id: 'expired-http' }, data: { eventTimeMs: past } });
+  await prisma.cloudflareNetworkLog.updateMany({ where: { session_id: 'expired-network' }, data: { eventTimeMs: past } });
 
   const logs = new LogsService(new CloudflareService(prisma), prisma);
   assert.equal((await logs.getEvents('dns')).events.length, 1);
@@ -635,7 +378,7 @@ test('activity reads distinct pages across tied timestamps and returns only appr
   await saveDnsPage(prisma, Array.from({ length: 53 }, (_, index) => ({ ...dns, query_id: `dns-${index}` })), accountId);
   await saveDnsPage(prisma, [{ ...dns, query_id: 'other-dns', query: 'other-account.test' }], 'b'.repeat(32));
   await saveDnsPage(prisma, [{ ...dns, query_id: 'legacy-dns', query: 'legacy.test' }], accountId);
-  await prisma.cloudflareDNSLog.update({ where: { query_id: 'legacy-dns' }, data: { sourceAccountId: null } });
+  await prisma.cloudflareDNSLog.updateMany({ where: { query_id: 'legacy-dns' }, data: { sourceAccountId: null } });
   await saveNetworkPage(prisma, [network], accountId);
   await saveHttpPage(prisma, [http, { ...http, request_id: 'invalid-host', http_host: http.url as string }], accountId);
 
@@ -776,7 +519,7 @@ test('traffic filters agree with analytics and hostname and domain groups drill 
     ...await exampleLog(prisma, 'http', 'http-google'), datetime: firstEnd - 60,
     http_host: 'spot-pa.googleapis.com', action_name: 'allow',
   } as unknown as CloudflareHTTPLog], accountId);
-  const { id: networkId } = await prisma.cloudflareNetworkLog.findUniqueOrThrow({ where: { session_id: 'net-group' } });
+  const { id: networkId } = await prisma.cloudflareNetworkLog.findFirstOrThrow({ where: { session_id: 'net-group' } });
 
   const logs = new LogsService(new CloudflareService(prisma), prisma);
   const query = { days: '1', until: String(firstCutoff.getTime()), actions: 'Block', email: 'user@example.test' };
@@ -1173,24 +916,20 @@ test('service monitoring excludes unsupported origins, embedded credentials, and
   assert.equal(monitoredOrigin('http://[::1]:3000/')?.hostname, '[::1]');
 });
 
-test('the Gateway import email uses the actual event range across categories and pages, including duplicates', async t => {
+test('the Gateway import email uses the actual event range across datasets and slices', async t => {
   const { prisma, cloudflare, delivery, sendEmail } = await notificationFixture(t);
   t.mock.timers.enable({ apis: ['Date'], now: firstCutoff });
-  const first = { ...await exampleLog(prisma, 'dns', 'first'), datetime: firstEnd - daySeconds + 60 };
-  const dns = { ...await exampleLog(prisma, 'dns', 'dns'), datetime: firstEnd - 120 };
-  const network = { ...await exampleLog(prisma, 'l4', 'network'), datetime: firstEnd - 3_000 };
-  const http = { ...await exampleLog(prisma, 'http', 'http'), datetime: firstEnd - 240 };
-  const last = { ...await exampleLog(prisma, 'http', 'last'), datetime: firstEnd - 60 };
-  await saveDnsPage(prisma, [first as unknown as CloudflareDNSLog], accountId);
-  mockLogPages(t, (category, page) => {
-    if (category === 'dns' && page === 1) return logPage([dns, first]);
-    if (category === 'l4' && page === 1) return logPage([network]);
-    if (category === 'http' && page === 1) return logPage([http]);
-    if (category === 'http' && page === 2) {
-      t.mock.timers.tick(42_000);
-      return logPage([last]);
-    }
-    return logPage();
+  const eventDate = (seconds: number) => new Date(seconds * 1000).toISOString();
+  stubExplorer(t, cloudflare, {
+    dns: [
+      { datetime: eventDate(firstEnd - daySeconds + 60), queryid: 'first', queryname: 'early.test', resolverdecision: 'allowedRule' },
+      { datetime: eventDate(firstEnd - 120), queryid: 'dns', queryname: 'another.test', resolverdecision: 'allowedRule' },
+    ],
+    network: [{ datetime: eventDate(firstEnd - 3_000), sessionid: 'network', action: 'allow' }],
+    http: [{ datetime: eventDate(firstEnd - 240), requestid: 'http', action: 'allow' },
+      { datetime: eventDate(firstEnd - 60), requestid: 'last', action: 'allow' }],
+  }, undefined, rows => {
+    if (rows.some(row => row.requestid === 'last')) t.mock.timers.tick(42_000);
   });
   const cron = new CronService(new ConfigService(), cloudflare, prisma, new NotificationsService(prisma), delivery);
   assert.equal((await cron.runCloudflare24HrLogs(firstCutoff, false)).status, 'success');
@@ -1202,7 +941,7 @@ test('the Gateway import email uses the actual event range across categories and
   assert.doesNotMatch(body, /Started |Finished /);
   const details = JSON.parse(json!);
   assert.deepEqual(details.eventRange, { from: '2026-12-05T11:07:00.000Z', to: '2026-12-06T11:05:00.000Z' });
-  assert.deepEqual(details.counts, { dns: 1, network: 1, http: 2, duplicates: 1 });
+  assert.deepEqual(details.counts, { dns: 2, network: 1, http: 2, sessions: 0, duplicates: 0 });
 });
 
 test('Gateway imports queue one outcome per configured channel and history reports transport failure independently', async t => {
@@ -1211,10 +950,12 @@ test('Gateway imports queue one outcome per configured channel and history repor
   await telegram.save({ chatId: '-100123', token: fakeBotToken });
   const cron = new CronService(new ConfigService(), cloudflare, prisma, new NotificationsService(prisma), delivery);
   let failDns = false;
-  const partial = { ...await exampleLog(prisma, 'dns', 'partial'), datetime: firstEnd + 60 };
-  mockLogPages(t, (category, page) => {
-    if (!failDns || category !== 'dns') return logPage();
-    return page === 1 ? logPage([partial]) : { success: false };
+  stubExplorer(t, cloudflare, { dns: [
+    { datetime: new Date((firstEnd + 60) * 1000).toISOString(), queryid: 'partial', queryname: 'partial.test', resolverdecision: 'allowedRule' },
+  ] }, (category, interval) => {
+    if (failDns && category === 'dns' && interval.from >= BigInt(firstCutoff.getTime() + 3_600_000) * 1_000_000n) {
+      throw new ExplorerError('Simulated Cloudflare failure.', 'transient');
+    }
   });
 
   await cron.runCloudflare24HrLogs(firstCutoff, false);
@@ -1224,11 +965,11 @@ test('Gateway imports queue one outcome per configured channel and history repor
   const original = new LogsService(cloudflare, prisma);
   const queued = (await original.getImportHistory()).runs;
   assert.deepEqual(queued.map(run => [run.trigger, run.status, run.deliveries.map(entry => entry.status)]), [
-    ['scheduled', 'failed', ['PENDING', 'PENDING']], ['manual', 'success', ['PENDING', 'PENDING']],
+    ['scheduled', 'partial', ['PENDING', 'PENDING']], ['manual', 'success', ['PENDING', 'PENDING']],
   ]);
   await delivery.completeImport({ accountId, runId: queued[0].id, trigger: 'scheduled',
     startedAt: new Date(queued[0].startedAt), completed_at: new Date(queued[0].finishedAt!),
-    status: 'FAILED', message: queued[0].message! });
+    status: 'PARTIAL', message: queued[0].message! });
   assert.equal(await prisma.gatewayNotificationDelivery.count(), 4);
 
   initialize();
@@ -1236,24 +977,24 @@ test('Gateway imports queue one outcome per configured channel and history repor
   try {
     const worker = create(restarted);
     worker.sendEmail.mock.mockImplementation(async (_recipient, subject) => {
-      if (subject.endsWith('failed')) throw new SmtpDeliveryError('The SMTP server rejected authentication.');
+      if (subject.endsWith('partially completed')) throw new SmtpDeliveryError('The SMTP server rejected authentication.');
     });
     await worker.delivery.drain();
     await worker.delivery.drain();
     assert.equal(worker.sendEmail.mock.callCount(), 2);
     assert.equal(worker.sendTelegram.mock.callCount(), 2);
     assert.ok(worker.sendEmail.mock.calls.every(call => call.arguments[0] === 'admin@example.test'));
-    const failedEmail = worker.sendEmail.mock.calls.find(call => call.arguments[1].endsWith('failed'))!;
+    const failedEmail = worker.sendEmail.mock.calls.find(call => call.arguments[1].endsWith('partially completed'))!;
     assert.match(failedEmail.arguments[2], /Logs fetched\n6 Dec 2026,? 16:37:00 IST to 6 Dec 2026,? 16:37:00 IST/);
-    assert.match(failedEmail.arguments[2], /retry on the next scheduled run/);
+    assert.match(failedEmail.arguments[2], /Incomplete range/);
     const emptyEmail = worker.sendEmail.mock.calls.find(call => call.arguments[1].endsWith('completed'))!;
     assert.match(emptyEmail.arguments[2], /No log events returned/);
     assert.ok(worker.sendTelegram.mock.calls.some(call => call.arguments[0] === '-100123'
-      && /Started .*\nFinished .*\n[\s\S]+retry on the next scheduled run/.test(call.arguments[2])));
+      && /Started .*\nFinished .*\n[\s\S]+Incomplete range/.test(call.arguments[2])));
     assert.equal(await restarted.gatewayNotificationDelivery.count({ where: { body: { not: null } } }), 0);
     const timelines = (await new LogsService(worker.cloudflare, restarted).getImportHistory()).runs;
     assert.deepEqual(timelines.map(run => [run.status, run.deliveries.map(entry => entry.status)]),
-      [['failed', ['FAILED', 'SENT']], ['success', ['SENT', 'SENT']]]);
+      [['partial', ['FAILED', 'SENT']], ['success', ['SENT', 'SENT']]]);
     assert.match(timelines[0].deliveries[0].failure ?? '', /authentication/);
   } finally {
     await restarted.$disconnect();
@@ -1313,7 +1054,7 @@ test('weekly insights cover the previous IST week, disclose gaps, and enqueue on
   const body = entries[0].body ?? '';
   assert.match(body, /30 Nov 2026, 00:00 IST through 7 Dec 2026, 00:00 IST/);
   assert.match(body, /DNS queries: 1 total, 1 blocked\.\nTop destinations: example\.test \(1\)/);
-  assert.match(body, /Network sessions: 1 total, 0 blocked\.\nIncomplete import coverage \(0 of 7 days/);
+  assert.match(body, /Network events: 1 total, 0 blocked\.\nIncomplete import coverage \(0 of 7 days/);
   assert.match(body, /HTTP requests: 1 total, 0 blocked/);
   assert.doesNotMatch(body, /key=private|user@example\.test/);
   await delivery.drain();

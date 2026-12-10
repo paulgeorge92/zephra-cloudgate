@@ -74,15 +74,15 @@ Dashboard weather uses a single row with `id` and `name` set to `weather_locatio
 
 ### `CloudflareDNSLog`
 
-Persists Gateway DNS activity. `query_id` is the remote unique key. Core dimensions include query/type, policy/location, source/destination, protocol/time, decision/block state, user/device, geographic/colo data, DNS response/resolver fields, categories, resolved IPs/countries/continents, CNAMEs, application IDs, tunnel type, and response time. Collection-shaped fields use Prisma `Json` but importer code currently passes JSON strings.
+Persists Gateway DNS activity and retains the source `query_id`. Explorer rows store selected identity, policy, decision, DNS response, classification, and resolved address fields. Historical columns retain their existing values. Collections use SQLite JSON.
 
 ### `CloudflareNetworkLog`
 
-Persists L4/network sessions. `session_id` is unique. It includes account/user/device/network/rule IDs, action, source/destination/override addresses and ports, transport/SNI, authentication time, geography, proxy/protocol, Access audiences, colo/metal, application/category IDs, redirect URI, and registration ID.
+Persists Gateway Network events. `session_id` correlates Network activity with session records. Distinct events in the same session have independent local IDs.
 
 ### `CloudflareHTTPLog`
 
-Persists HTTP Gateway activity. `request_id` is unique; `session_id` is not. It includes identity/rule/action data, host/method/version/status/URL, source/destination, uploads/downloads and DLP matches, file/block metadata, headers, AV/quarantine state, geography, Access app, application/category IDs, certificate/isolation/forensic fields, redirect/registration, generative-AI fields, app control/status, and DLP data classes/tags/sensitivity levels.
+Persists HTTP Gateway activity and includes `request_id` and `session_id`. New Explorer records store the selected HTTP, identity, classification, policy, and routing fields with sanitized URLs. Historical HTTP columns retain their existing values.
 
 Each traffic table has nullable `sourceAccountId` and `eventTimeMs` columns. Imports fill them from the account-bound reader and the provider event timestamp. Legacy Network and HTTP events use a valid recorded account ID. Legacy DNS ownership stays unset. A normalized integer timestamp allows reliable comparison across legacy SQLite date formats. The indexes on `(sourceAccountId, eventTimeMs, id)` and `(eventTimeMs, id)` support scoped reads and bounded pruning.
 
@@ -93,18 +93,24 @@ Each traffic table has nullable `sourceAccountId` and `eventTimeMs` columns. Imp
 | `id` | UUID primary key |
 | `job_name` | Scheduled/manual job identifier |
 | `started_at`, `completed_at` | Lifecycle timestamps |
-| `status` | `STARTED`, `SUCCESS`, or `FAILED` by convention |
+| `status` | `STARTED`, `SUCCESS`, `PARTIAL`, or `FAILED` |
 | `message` | Human-readable outcome |
 | `accountId`, `trigger` | Configured account and manual or scheduled origin. Older values can be unknown |
 | `leaseUntil` | Expected liveness for an in-progress run. Expired leases allow the timeline to identify interrupted runs |
 
 ### `GatewayLogCheckpoint`
 
-The composite primary key is `accountId` and `category`. The category is DNS, Network, or HTTP. `windowEnd` records the end of the last completed window and `lastSuccessfulFetchAt` records its completion time. Both are stored in UTC. The first fully successful fetch creates a checkpoint for that category, including when Cloudflare returns an empty window.
+The composite primary key is `accountId` and `category`. The category is DNS, Network, HTTP, or Network sessions. `windowEnd` and `lastSuccessfulFetchAt` record the last verified scheduled window and its completion time. Explorer progress also records incomplete ranges separately.
 
 ### `GatewayLogImportWindow`
 
-The composite key is `accountId`, `category`, and `windowStart`. It stores the exact UTC start and end, attempts, retry state, scheduled occurrence, owning run, lease expiration, and last error. A successful or skipped window advances the collection boundary. A successful window updates `GatewayLogCheckpoint` in the same transaction.
+Legacy Gateway Analytics windows keyed by `accountId`, `category`, and `windowStart` are retained for historical coverage and import history.
+
+### Log Explorer models
+
+`CloudflareNetworkSession` stores the account and session IDs, extraction time, exact session start/end, integer bytes, identity, origin, routing, and measured diagnostics. Session byte totals use one verified fact per native session ID and disclose ambiguous records.
+
+`GatewayLogExplorerState` stores the account cutover instant and the account lease. `GatewayLogExplorerWindow` records the dataset, import purpose, exact UTC bounds, available coverage, next unread cursor, counts, and outcome.
 
 ### `GatewayLogImportAttempt`
 
@@ -177,7 +183,7 @@ WARP application records store the configured origin and tunnel and can optional
 
 ### Scheduled log import
 
-The scheduled importer creates a history record and works from each category's latest completed or skipped boundary to the scheduled cutoff. It reads windows of up to 24 hours, with up to seven per category per run. Each page is transactional. Inserts skip conflicts on `query_id`, `session_id`, or `request_id`. A failed first attempt is retried on a later scheduled run for the same UTC range. A second failure marks the window skipped and leaves the previous successful checkpoint in place. Earlier saved pages remain available.
+The scheduled importer processes up to seven windows per dataset per run. It verifies the count for each bounded source slice and writes new rows with the resumed cursor in one transaction. Conflicts use versioned, account-scoped local event IDs. A failure preserves the unfinished window and any earlier accepted slices. [Cutover and recovery design](../docs/Log-Explorer-Upgrade.md)
 
 Traffic retention uses event time. The importer and scoped read APIs exclude events older than 365 days. A midnight IST job deletes expired rows in batches of 1,000. Rows with an unparseable legacy timestamp stay outside time-based reads and deletion. Date-filtered tables and analytics query the account and event time index. Analytics uses completed import windows to mark coverage. Table payloads project category-specific fields and strip HTTP query strings. The admin details endpoint reads a single retained account event when opened.
 
@@ -197,6 +203,8 @@ Committed migrations currently contain:
 `20261206040000_track_gateway_import_history` adds run ownership, trigger, lease, and a timeline index, then creates the attempt table. It backfills older run ownership when retained windows identify exactly one account. Historical trigger and account information with insufficient evidence stays unset.
 
 `20261206050000_queue_gateway_notifications` adds the delivery queue and its account, event, and channel uniqueness constraint.
+
+`20261211000000_ingest_log_explorer` relaxes legacy required-column and uniqueness constraints in place, adds Explorer provenance and selected fields, and creates the Network session and import progress models.
 
 Validate each schema change against a disposable empty SQLite file and an existing database. Check both the startup initializer and the Prisma migration schema.
 

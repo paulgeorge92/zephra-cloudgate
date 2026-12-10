@@ -648,3 +648,10 @@ This is an append-only operational record for meaningful repository work. It com
 - Moved Windows adapter discovery to a bounded asynchronous route lookup with a 30-second metadata cache. System telemetry returns while the route lookup and counter sampler initialize.
 - Extended the sampler startup, stall, and idle timeouts. The last measured rate keeps its timestamp for up to 12 seconds at the default interval. A reset or adapter change invalidates that rate and sets a fresh baseline.
 - Verified all 235 tests and the production build. In an isolated local Windows HTTP smoke test with the compiled controller, the cold response took 126 ms while rates warmed up. The response after a 7.2-second gap took 9.5 ms with fresh rates and the same sampler process. Production hardware and load have yet to be verified.
+
+## 2026-12-11 — Migrate Gateway ingestion to Log Explorer (LOG-16)
+
+- Replaced the legacy Gateway Analytics import and proxy call sites with account-bound Log Explorer queries. Added all four dataset projections, fenced slice checkpoints, startup catch-up, replay, a source cutover boundary, and session analytics.
+- Reconciled timestamp-only and date-partitioned Cloudflare counts for 922 live rows across four datasets. Stored and replayed the rows on disposable SQLite with zero duplicate inserts. Verified the session primary timestamp and cross-dataset session linkage from the same real window.
+- Rehearsed the migration on a local database copy and 17 million synthetic historical DNS rows. The scaled case kept the historical row count and samples and imported 62,100 new records in 6.01 seconds with simulated Cloudflare responses. Fresh schema comparison reported no differences. [Upgrade, fields, and verification](Log-Explorer-Upgrade.md)
+- All 237 tests and the production build passed. Lint reported 13 existing warnings. Tests covered dense-second cursor safety, startup and partial recovery, account ownership, late replay, exact bytes, cross-dataset attribution, migration and account-scoped APIs.

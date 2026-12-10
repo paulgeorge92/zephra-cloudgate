@@ -9,6 +9,14 @@ const indiaCalendar = new Intl.DateTimeFormat('en-IN', {
 });
 
 export function nextLogImportAt(expression: string, now = new Date()) {
+  return findLogImportAt(expression, now, 1);
+}
+
+export function latestLogImportAt(expression: string, now = new Date()) {
+  return findLogImportAt(expression, now, -1);
+}
+
+function findLogImportAt(expression: string, now: Date, direction: 1 | -1) {
   const fields = expression.trim().split(/\s+/);
   if (fields.length !== 5 || !Number.isFinite(now.getTime())) return null;
   const minutes = parseField(fields[0], 0, 59);
@@ -19,15 +27,17 @@ export function nextLogImportAt(expression: string, now = new Date()) {
   if (!minutes || !hours || !days || !months || !weekdays) return null;
 
   const times = [...hours].flatMap(hour => [...minutes].map(minute => hour * 60 + minute));
-  const earliest = indianWallTime(now.getTime()) + minuteMs;
-  const startOfDay = Math.floor(earliest / dayMs) * dayMs;
+  const boundary = indianWallTime(now.getTime()) + (direction === 1 ? minuteMs : 0);
+  const startOfDay = Math.floor(boundary / dayMs) * dayMs;
   // Gregorian dates and weekdays repeat every 400 years, including leap-day schedules.
   for (let offset = 0; offset <= daysInCalendarCycle; offset += 1) {
-    const day = startOfDay + offset * dayMs;
+    const day = startOfDay + direction * offset * dayMs;
     const calendarDate = new Date(day);
     if (!months.has(calendarDate.getUTCMonth() + 1) || !days.has(calendarDate.getUTCDate()) ||
         !weekdays.has(calendarDate.getUTCDay())) continue;
-    const minute = times.find(time => day + time * minuteMs >= earliest);
+    const minute = direction === 1
+      ? times.find(time => day + time * minuteMs >= boundary)
+      : times.findLast(time => day + time * minuteMs <= boundary);
     if (minute === undefined) continue;
     const wallTime = day + minute * minuteMs;
     const indiaOffset = indianWallTime(wallTime) - wallTime;

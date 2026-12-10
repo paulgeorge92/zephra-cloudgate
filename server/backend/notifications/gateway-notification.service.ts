@@ -25,7 +25,7 @@ type Message = {
 };
 type FinalImport = {
   accountId: string; runId: string; trigger: 'manual' | 'scheduled'; startedAt: Date;
-  completed_at: Date; status: 'SUCCESS' | 'FAILED'; message: string;
+  completed_at: Date; status: 'SUCCESS' | 'PARTIAL' | 'FAILED'; message: string;
   emailSummary?: ImportEmailSummary;
 };
 
@@ -61,12 +61,13 @@ export class GatewayNotificationService implements OnModuleInit, OnModuleDestroy
       return [];
     });
     const emailDetails: ImportEmailDetails | undefined = run.emailSummary && {
-      kind: 'import', ...run.emailSummary, trigger: run.trigger, failed: status === 'FAILED',
+      kind: 'import', ...run.emailSummary, trigger: run.trigger, failed: status !== 'SUCCESS', partial: status === 'PARTIAL',
       durationMs: Math.max(0, completed_at.getTime() - run.startedAt.getTime()),
     };
     const delivery: Message = {
       accountId, eventKey: `import:${runId}`, runId,
-      subject: status === 'SUCCESS' ? 'CloudGate Gateway import completed' : 'CloudGate Gateway import failed',
+      subject: status === 'SUCCESS' ? 'CloudGate Gateway import completed' :
+        status === 'PARTIAL' ? 'CloudGate Gateway import partially completed' : 'CloudGate Gateway import failed',
       body: [
         `${run.trigger === 'manual' ? 'Manual' : 'Scheduled'} import`,
         `Started ${formatGatewayLogTime(run.startedAt.toISOString(), true)}`,

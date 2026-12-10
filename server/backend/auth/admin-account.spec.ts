@@ -540,6 +540,7 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
     assert.equal((await request('GET', '/logs/events/example-id?category=http')).status, 401);
     assert.equal((await request('GET', '/logs/analytics?view=overview')).status, 401);
     assert.equal((await request('GET', '/logs/totals')).status, 401);
+    assert.equal((await request('GET', '/logs/session-usage')).status, 401);
     assert.equal((await request('GET', '/logs/groups?category=dns&grouping=hostname')).status, 401);
     assert.equal((await request('GET', '/logs/import-history')).status, 401);
     assert.equal((await request('GET', '/logs/labels')).status, 401);
@@ -560,7 +561,12 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
       { category: 'dns', windowEnd: windowEnd.toISOString(), lastSuccessfulFetchAt: lastSuccessfulFetchAt.toISOString() },
       { category: 'network', windowEnd: null, lastSuccessfulFetchAt: null },
       { category: 'http', windowEnd: null, lastSuccessfulFetchAt: null },
+      { category: 'sessions', windowEnd: null, lastSuccessfulFetchAt: null },
     ]);
+    const sessions = await fetch(base + '/logs/session-usage?days=1', { headers: { Authorization: 'Bearer ' + token } });
+    assert.equal(sessions.status, 200);
+    assert.equal(sessions.headers.get('cache-control'), 'no-store');
+    assert.equal((await sessions.json()).result.coverage, 'unknown');
     const events = await fetch(base + '/logs/events?category=dns', { headers: { Authorization: 'Bearer ' + token } });
     assert.equal(events.status, 200);
     assert.equal(events.headers.get('cache-control'), 'no-store');

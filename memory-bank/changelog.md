@@ -4,6 +4,8 @@ This is the durable feature/change ledger requested for the memory bank. Dates r
 
 ## Unreleased working tree — snapshot 2026-12-07
 
+- Migrate Gateway ingestion to Cloudflare Log Explorer, recover missed scheduled slots, and store bandwidth from completed Network sessions (LOG-16).
+
 - Keep Windows dashboard responses available while adapter details and counters warm up. Preserve recently measured rates during brief collector stalls and retry the collector when needed (`DASH-03`).
 - Gate branch and tag builds on a tracked-file check, a secret scan, and native Windows and Linux x64 tests and installer smoke tests (`OPS-05`).
 - Publish tagged Windows ZIP and Linux tar.gz releases with SHA-256 checksums and fresh-install scripts (`OPS-06`, `OPS-07`).

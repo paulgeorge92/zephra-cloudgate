@@ -4,13 +4,13 @@ import { gatewayLogTimeZone } from '../shared/types';
 import { compactNotice, escapeHtml, noticePanel, withLogo, type MailBrand } from './compact-notice';
 
 export type ImportEmailSummary = {
-  counts: { dns: number; network: number; http: number; duplicates: number };
+  counts: { dns: number; network: number; http: number; sessions?: number; duplicates: number };
   eventRange: { from: string; to: string } | 'unavailable' | null;
   problems: string[];
   notes: string[];
 };
 
-type ImportEmailContext = { kind: 'import'; trigger: 'manual' | 'scheduled'; failed: boolean };
+type ImportEmailContext = { kind: 'import'; trigger: 'manual' | 'scheduled'; failed: boolean; partial?: boolean };
 export type ImportEmailDetails = ImportEmailContext & ImportEmailSummary & { durationMs: number };
 type LegacyImportEmailDetails = ImportEmailContext & Omit<ImportEmailSummary, 'eventRange'> & { startedAt: string; finishedAt: string };
 
@@ -70,20 +70,22 @@ export function importEmailTiming(details: ImportEmailDetails | LegacyImportEmai
 
 function importNotice(details: ImportEmailDetails | LegacyImportEmailDetails): Notice {
   const { failed, counts } = details;
-  const partial = counts.dns + counts.network + counts.http > 0;
+  const topics = [['DNS', counts.dns], ['Network', counts.network], ['HTTP', counts.http]] as [string, number][];
+  if (counts.sessions !== undefined) topics.push(['Sessions', counts.sessions]);
+  const partial = details.partial || topics.some(([, count]) => count > 0);
   const timing = importEmailTiming(details).map(escapeHtml).join('<br>');
   const totals = noticePanel(`<p style="${label}margin:0 0 9px;">EVENTS SAVED</p>
     <table width="100%" cellspacing="0" cellpadding="0" border="0" style="width:100%;text-align:left;">
-      <thead><tr>${['DNS', 'Network', 'HTTP'].map(name => `<th scope="col" style="padding:0 8px 2px 0;font-size:12px;line-height:17px;text-align:left;color:#535f71;">${name}</th>`).join('')}</tr></thead>
-      <tbody><tr>${[counts.dns, counts.network, counts.http].map(value => `<td style="padding:0 8px 0 0;font-size:17px;line-height:24px;font-weight:700;color:#1e2735;">${number.format(value)}</td>`).join('')}</tr></tbody>
+      <thead><tr>${topics.map(([name]) => `<th scope="col" style="padding:0 8px 2px 0;font-size:12px;line-height:17px;text-align:left;color:#535f71;">${name}</th>`).join('')}</tr></thead>
+      <tbody><tr>${topics.map(([, value]) => `<td style="padding:0 8px 0 0;font-size:17px;line-height:24px;font-weight:700;color:#1e2735;">${number.format(value)}</td>`).join('')}</tr></tbody>
     </table><p style="${paragraph}margin-top:8px;">${number.format(counts.duplicates)} duplicates skipped</p>`);
   const problems = details.problems.map(problem => `<p style="${paragraph}margin-bottom:9px;">${escapeHtml(problem)}</p>`).join('');
   const notes = details.notes.map(note => `<p style="${paragraph}margin-top:9px;">${escapeHtml(note)}</p>`).join('');
   return {
-    title: failed ? 'Gateway import failed' : 'Gateway import completed', channel: 'Gateway logs',
+    title: details.partial ? 'Gateway import partially completed' : failed ? 'Gateway import failed' : 'Gateway import completed', channel: 'Gateway logs',
     status: { text: failed ? (partial ? 'PARTIAL RESULTS SAVED' : 'IMPORT FAILED') : 'IMPORT COMPLETE', tone: failed ? 'error' : 'success' },
     description: [failed ? (partial ? 'Some logs could not be imported. Events already received were saved.' : 'CloudGate did not save any new events in this run.')
-      : 'DNS, Network, and HTTP logs are ready to review.'],
+      : counts.sessions === undefined ? 'DNS, Network, and HTTP logs are ready to review.' : 'The imported Gateway logs and Network sessions are ready to review.'],
     body: () => `<p style="${paragraph}margin-bottom:14px;">${timing}</p>${totals}${problems ? `<div style="margin-top:16px;"><h2 style="margin:0 0 9px;font-size:16px;line-height:22px;color:#1e2735;">Issues needing attention</h2>${problems}</div>` : ''}${notes}`,
     footer: 'In CloudGate, open Logs → Import history to review this run.',
   };

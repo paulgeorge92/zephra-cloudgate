@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { CloudflareService } from '../cloudflare/cloudflare.service';
 import { PrismaService } from '../prisma.service';
-import { gatewayLogCategories, type GatewayLogCategory, type GatewayLogImportStatus, type GatewayLogLabels } from '../shared/types';
+import { gatewayImportCategories, gatewayLogCategories, type GatewayLogCategory, type GatewayLogImportStatus, type GatewayLogLabels } from '../shared/types';
 import { readGatewayEventDetail, readGatewayEvents, readGatewayExportEvents, readGatewayInsights } from './gateway-log-activity';
 import { readGatewayAnalytics, readGatewayTotals } from './gateway-log-analytics';
 import { readGatewayLogLabels } from './gateway-log-labels';
@@ -12,6 +12,8 @@ import { readGatewayHistory } from './gateway-log-history';
 import { gatewayEventsCsv, gatewayExportColumns } from './gateway-log-export';
 import { gatewayLogExportLimits } from '../shared/gateway-log-columns';
 import { logServerError } from '../shared/server-logging';
+import { readSessionAnalytics, readSessionUsage } from './log-explorer-sessions';
+import { readGatewayEventMetrics } from './log-explorer-event-metrics';
 
 export interface GatewayLogQuery extends GatewayLogFilterQuery {
   cursor?: string;
@@ -123,17 +125,39 @@ export class LogsService {
   }
 
   async getImportStatus(): Promise<GatewayLogImportStatus[]> {
-    const accountId = (await this.cloudflareService.getConfiguredAccountId()).toLowerCase();
-    const checkpoints = await this.prisma.gatewayLogCheckpoint.findMany({ where: { accountId } });
+    const accountId = (await this.cloudflareService.getConfiguredAccountId()).trim().toLowerCase();
+    const [checkpoints, state, windows] = await Promise.all([
+      this.prisma.gatewayLogCheckpoint.findMany({ where: { accountId } }),
+      this.prisma.gatewayLogExplorerState.findUnique({ where: { accountId }, select: { cutoverMs: true } }),
+      Promise.all(gatewayImportCategories.map(category => this.prisma.gatewayLogExplorerWindow.findFirst({
+        where: { accountId, category, kind: { not: 'replay' }, status: 'SUCCESS' },
+        orderBy: [{ endMs: 'desc' }, { finishedAt: 'desc' }], select: { finishedAt: true, endMs: true },
+      }))),
+    ]);
     const byCategory = new Map(checkpoints.map(checkpoint => [checkpoint.category, checkpoint]));
-    return gatewayLogCategories.map(category => {
+    return gatewayImportCategories.map((category, index) => {
       const checkpoint = byCategory.get(category);
+      const window = windows[index];
+      const latest = window && (!checkpoint || window.endMs >= BigInt(checkpoint.windowEnd.getTime())) ? window : null;
       return {
         category,
-        lastSuccessfulFetchAt: checkpoint?.lastSuccessfulFetchAt.toISOString() ?? null,
-        windowEnd: checkpoint?.windowEnd.toISOString() ?? null,
+        lastSuccessfulFetchAt: latest?.finishedAt?.toISOString() ?? checkpoint?.lastSuccessfulFetchAt.toISOString() ?? null,
+        windowEnd: latest ? new Date(Number(latest.endMs)).toISOString() : checkpoint?.windowEnd.toISOString() ?? null,
+        ...(state && category !== 'sessions' ? { sourceChangedAt: new Date(Number(state.cutoverMs)).toISOString() } : {}),
       };
     });
+  }
+
+  async getSessionUsage(days?: string, until?: string, part?: string) {
+    if (part !== undefined && part !== 'details') throw new BadRequestException('Choose session summary or details.');
+    const accountId = await this.activityAccountId();
+    const range = gatewayLogRange(days, until);
+    return part === 'details' ? readSessionAnalytics(this.prisma, accountId, range) : readSessionUsage(this.prisma, accountId, range);
+  }
+
+  async getEventMetrics(category: string, query: GatewayLogQuery) {
+    return readGatewayEventMetrics(this.prisma, await this.activityAccountId(), this.activityCategory(category),
+      gatewayLogRange(query.days, query.until), gatewayLogFilters(query));
   }
 
   async getDNSLogs(query: string) {

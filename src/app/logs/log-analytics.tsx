@@ -11,7 +11,7 @@ import {
 } from '@shared/types';
 import { actionColors, countryName, drilldownKind, drilldownName, LogError, logCounts, logLabels, type LogDrilldown, type LogNames } from './log-ui';
 
-const trafficLabels = { dns: 'DNS queries', network: 'Network sessions', http: 'HTTP requests' };
+const trafficLabels = { dns: 'DNS queries', network: 'Network events', http: 'HTTP requests' };
 const seriesColors = { dns: '#fb923c', network: '#a78bfa', http: '#38bdf8' };
 const trafficIcons = { dns: Globe2, network: Network, http: Waypoints };
 const compact = new Intl.NumberFormat('en-IN', { notation: 'compact', maximumFractionDigits: 1 });

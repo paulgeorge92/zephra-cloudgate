@@ -4,6 +4,7 @@ import {
   gatewayLogCategories, type GatewayLogAction, type GatewayLogAnalytics, type GatewayLogAnalyticsBucket,
   type GatewayLogAnalyticsPart, type GatewayLogCategory, type GatewayLogFilters, type GatewayLogRanking, type GatewayLogTotals, type GatewayLogView,
 } from '../shared/types';
+import { logWindowCoverage, readExplorerCoverage } from './log-explorer-coverage';
 import { gatewayActionSql } from './gateway-log-actions';
 import { readHttpInsights } from './gateway-log-activity';
 import type { GatewayLogRange } from './gateway-log-range';
@@ -32,24 +33,6 @@ export async function readGatewayTotals(
   };
 }
 
-type ImportCoverage = { windowStart: Date; windowEnd: Date };
-
-function coverage(from: number, to: number, windows: ImportCoverage[]): GatewayLogAnalyticsBucket['coverage'] {
-  let through = from;
-  let overlaps = false;
-  for (const window of windows) {
-    const start = window.windowStart.getTime();
-    const end = window.windowEnd.getTime();
-    if (start >= to) break;
-    if (end <= through) continue;
-    overlaps = true;
-    if (start > through) return 'partial';
-    through = end;
-    if (through >= to) return 'complete';
-  }
-  return overlaps ? 'partial' : 'unknown';
-}
-
 async function trafficSeries(
   prisma: PrismaService, accountId: string, category: GatewayLogCategory, range: GatewayLogRange, filters?: GatewayLogFilters,
 ) {
@@ -62,18 +45,20 @@ async function trafficSeries(
     WHERE ${eventRange(accountId, range)} ${gatewayLogFilterSql(category, filters)}
     GROUP BY "bucket", "action"
   `;
-  const windows = await prisma.gatewayLogImportWindow.findMany({
+  const stored = await prisma.gatewayLogImportWindow.findMany({
     where: { accountId, category, status: 'SUCCESS', windowStart: { lt: new Date(end) }, windowEnd: { gt: new Date(start) } },
     orderBy: { windowStart: 'asc' },
     select: { windowStart: true, windowEnd: true },
   });
+  const windows = [...stored, ...await readExplorerCoverage(prisma, accountId, category, start, end)]
+    .sort((a, b) => a.windowStart.getTime() - b.windowStart.getTime());
   const buckets: GatewayLogAnalyticsBucket[] = [];
   for (let bucket = floor; bucket < end; bucket += step) {
     const from = Math.max(start, bucket);
     const to = Math.min(end, bucket + step);
     buckets.push({
       from: new Date(from).toISOString(), to: new Date(to).toISOString(),
-      coverage: coverage(from, to, windows), actions: {},
+      coverage: logWindowCoverage(from, to, windows), actions: {},
     });
   }
   let total = 0;

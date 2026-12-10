@@ -81,7 +81,9 @@ function seedTraffic(db, table, datetime, accountId) {
     VALUES (${columns.map(() => '?').join(', ')})`).run(...values);
 }
 
-function prismaDatabaseFixture(t) {
+const explorerMigration = '20261211000000_ingest_log_explorer';
+
+function prismaDatabaseFixture(t, omit = []) {
   const root = path.join(__dirname, '..');
   const fixture = mkdtempSync(path.join(tmpdir(), 'cloudgate-prisma-upgrade-'));
   t.after(() => rmSync(fixture, { recursive: true, force: true }));
@@ -91,7 +93,7 @@ function prismaDatabaseFixture(t) {
   const initializer = path.join(scripts, 'init-sqlite.js');
   copyFileSync(path.join(__dirname, 'init-sqlite.js'), initializer);
   const migrations = path.join(fixture, 'prisma', 'migrations');
-  cpSync(sourceMigrations, migrations, { recursive: true });
+  cpSync(sourceMigrations, migrations, { recursive: true, filter: entry => !omit.includes(path.basename(entry)) });
   const dbPath = path.join(fixture, 'prisma-managed.db');
   const env = { ...process.env, DATABASE_URL: 'file:' + dbPath, NODE_PATH: path.join(root, 'node_modules') };
   delete env.NODE_OPTIONS;
@@ -202,7 +204,21 @@ test('SQLite startup provisions traffic tables on fresh and legacy databases wit
 
   run(fresh);
   inspect(fresh, db => {
-    for (const table of tables) assert.equal(db.prepare('SELECT name FROM sqlite_master WHERE type = ? AND name = ?').get('table', table)?.name, table);
+    for (const table of [...tables, 'CloudflareNetworkSession', 'GatewayLogExplorerWindow', 'GatewayLogExplorerState']) {
+      assert.equal(db.prepare('SELECT name FROM sqlite_master WHERE type = ? AND name = ?').get('table', table)?.name, table);
+    }
+  });
+  const prior = path.join(fixture, 'before-explorer');
+  mkdirSync(path.join(prior, 'scripts'), { recursive: true });
+  const oldInitializer = path.join(prior, 'scripts', 'init-sqlite.js');
+  copyFileSync(initializer, oldInitializer);
+  cpSync(path.join(root, 'prisma', 'migrations'), path.join(prior, 'prisma', 'migrations'),
+    { recursive: true, filter: file => path.basename(file) !== explorerMigration });
+  const priorEnv = { ...process.env, DATABASE_URL: 'file:' + legacy, NODE_PATH: path.join(root, 'node_modules') };
+  delete priorEnv.NODE_OPTIONS;
+  const oldInit = spawnSync(process.execPath, [oldInitializer], { cwd: prior, env: priorEnv, encoding: 'utf8', timeout: 10000 });
+  assert.equal(oldInit.status, 0, oldInit.stderr);
+  inspect(legacy, db => {
     db.exec(`
       DROP TABLE "_prisma_migrations";
       DROP TABLE "GatewayDnsRankingHour";
@@ -230,7 +246,6 @@ test('SQLite startup provisions traffic tables on fresh and legacy databases wit
     `);
     seedTraffic(db, 'CloudflareDNSLog', '2026-12-06T09:00:00.123Z', 'b'.repeat(32));
   });
-  copyFileSync(fresh, legacy);
   run(legacy);
   run(legacy);
   inspect(legacy, db => {
@@ -248,7 +263,7 @@ test('SQLite startup provisions traffic tables on fresh and legacy databases wit
     assert.equal(db.prepare('SELECT count(*) AS count FROM "CloudflareHTTPLog"').get().count, 0);
     assert.equal(db.prepare('SELECT count(*) AS count FROM "GatewayDnsRankingHour"').get().count, 0);
     assert.equal(db.prepare('SELECT count(*) AS count FROM "GatewayDnsRankingRefresh"').get().count, 0);
-    assert.ok(db.pragma('index_list(CloudflareHTTPLog)').some(index => index.name === 'CloudflareHTTPLog_request_id_key' && index.unique));
+    assert.ok(db.pragma('index_list(CloudflareHTTPLog)').some(index => index.name === 'CloudflareHTTPLog_sourceAccountId_session_id_idx' && index.partial));
     assert.ok(db.pragma('index_list(CloudflareDNSLog)').some(index => index.name === 'CloudflareDNSLog_sourceAccountId_eventTimeMs_id_idx'));
     assert.deepEqual(db.prepare('SELECT datetime, eventTimeMs, sourceAccountId FROM "CloudflareDNSLog"').get(), {
       datetime: '2026-12-06T09:00:00.123Z', eventTimeMs: Date.parse('2026-12-06T09:00:00.123Z'), sourceAccountId: null,
@@ -257,7 +272,7 @@ test('SQLite startup provisions traffic tables on fresh and legacy databases wit
 });
 
 test('adopted portable databases apply future additive migrations once and preserve existing rows', t => {
-  const { inspect, run, cwd } = prismaDatabaseFixture(t);
+  const { inspect, run, cwd } = prismaDatabaseFixture(t, [explorerMigration]);
   assert.equal(run().status, 0);
   inspect(db => db.exec('DROP TABLE "_prisma_migrations"; DROP TABLE "GatewayDnsRankingHour"; DROP TABLE "GatewayDnsRankingRefresh";'));
   const name = '20261209000000_test_future_upgrade';
@@ -278,7 +293,7 @@ test('adopted portable databases apply future additive migrations once and prese
 });
 
 test('the DNS-ranking migration preserves managed data and leaves the pre-upgrade SQLite backup recoverable', async t => {
-  const { inspect, run, env, cwd } = prismaDatabaseFixture(t);
+  const { inspect, run, env, cwd } = prismaDatabaseFixture(t, [explorerMigration]);
   const name = '20261209000000_cache_dns_policy_rankings';
   const migration = path.join(cwd, 'prisma', 'migrations', name);
   const pending = path.join(cwd, name);
@@ -311,6 +326,34 @@ test('the DNS-ranking migration preserves managed data and leaves the pre-upgrad
     assert.equal(backup.prepare('SELECT COUNT(*) AS count FROM "_prisma_migrations" WHERE migration_name=?').get(name).count, 0);
     assert.equal(backup.pragma('quick_check', { simple: true }), 'ok');
   } finally { backup.close(); }
+});
+
+test('the Log Explorer migration preserves legacy values and permits distinct events in one session', async t => {
+  const { inspect, run, cwd, env } = prismaDatabaseFixture(t, [explorerMigration]);
+  const old = run();
+  assert.equal(old.status, 0, old.stderr);
+  const traffic = ['CloudflareDNSLog', 'CloudflareNetworkLog', 'CloudflareHTTPLog'];
+  const columns = inspect(db => traffic.map(table => db.pragma('table_info(' + table + ')').map(column => '"' + column.name + '"').join(', ')));
+  const rows = db => traffic.map((table, index) => db.prepare('SELECT ' + columns[index] + ' FROM "' + table + '" ORDER BY id').all());
+  const before = inspect(rows);
+  const backupPath = path.join(cwd, 'pre-log-explorer.db');
+  const source = new Database(env.DATABASE_URL.slice(5), { readonly: true, fileMustExist: true });
+  try { await source.backup(backupPath); } finally { source.close(); }
+  cpSync(path.join(__dirname, '..', 'prisma', 'migrations', explorerMigration), path.join(cwd, 'prisma', 'migrations', explorerMigration), { recursive: true });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const result = run();
+    assert.equal(result.status, 0, result.stderr);
+  }
+  inspect(db => {
+    assert.deepEqual(rows(db), before);
+    assert.equal(db.pragma('quick_check', { simple: true }), 'ok');
+    const insert = db.prepare('INSERT INTO "CloudflareNetworkLog" (id, datetime, session_id, logSource) VALUES (?, CURRENT_TIMESTAMP, ?, ?)');
+    insert.run('new-1', 'shared-session', 'log_explorer');
+    insert.run('new-2', 'shared-session', 'log_explorer');
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM "CloudflareNetworkLog" WHERE session_id=?').get('shared-session').count, 2);
+  });
+  const backup = new Database(backupPath, { readonly: true, fileMustExist: true });
+  try { assert.deepEqual(rows(backup), before); } finally { backup.close(); }
 });
 
 test('failed managed migrations roll back both schema changes and history', t => {

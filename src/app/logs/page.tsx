@@ -13,6 +13,7 @@ import LogAnalytics from './log-analytics';
 import LogActivity from './log-activity';
 import LogFilters, { noLogFilters } from './log-filters';
 import LogHistory from './log-history';
+import LogSessionUsage from './log-session-usage';
 import { logLabels, withDrilldown, type LogDrilldown, type LogNames } from './log-ui';
 
 const views = ['overview', ...gatewayLogCategories, 'history'] as const;
@@ -123,7 +124,10 @@ function LogsContent() {
             <LogTrafficPanel view={value} days={days} until={until} filters={filters} names={names} trafficKey={trafficKey}
               drilldown={drilldown?.category === value ? drilldown : undefined} onSelect={setView}
               onDrilldown={selectDrilldown} onClearDrilldown={() => setDrilldown(undefined)} />}
-          {value === 'overview' && <LogImportStatus {...importStatus} />}
+          {value === 'overview' && <>
+            <LogSessionUsage key={dataKey} days={days} until={until} />
+            <LogImportStatus {...importStatus} />
+          </>}
         </Tabs.Panel>)}
       </Tabs.Root>
     </>

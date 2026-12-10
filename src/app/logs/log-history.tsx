@@ -10,6 +10,8 @@ const statusStyle: Record<Status, { label: string; className: string }> = {
   running: { label: 'Running', className: 'bg-sky-400/10 text-sky-300' },
   success: { label: 'Successful', className: 'bg-emerald-400/10 text-emerald-300' },
   failed: { label: 'Failed', className: 'bg-rose-400/10 text-rose-300' },
+  partial: { label: 'Partially complete', className: 'bg-amber-400/10 text-amber-300' },
+  gap: { label: 'Coverage gap', className: 'bg-amber-400/10 text-amber-300' },
   interrupted: { label: 'Interrupted', className: 'bg-orange-400/10 text-orange-300' },
   pendingRetry: { label: 'Pending retry', className: 'bg-amber-400/10 text-amber-300' },
   skipped: { label: 'Skipped', className: 'bg-rose-400/10 text-rose-300' },
@@ -30,7 +32,7 @@ function IstTime({ value }: { value: string }) {
 function WindowDetails({ window }: { window: GatewayLogHistoryAttempt }) {
   return <li className="rounded-xl border border-white/8 bg-white/2 p-3">
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <span className="font-medium text-white">{logLabels[window.category]} <span className="ml-2 text-xs font-normal text-slate-400">Attempt {window.attempts}</span></span>
+      <span className="font-medium text-white">{window.category === 'sessions' ? 'Network sessions' : logLabels[window.category]} <span className="ml-2 text-xs font-normal text-slate-400">Attempt {window.attempts}</span></span>
       <HistoryBadge status={window.status} />
     </div>
     <p className="mt-1.5 text-xs leading-relaxed text-slate-400"><IstTime value={window.from} /> to <IstTime value={window.to} /></p>

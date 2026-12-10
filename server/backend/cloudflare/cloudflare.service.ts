@@ -6,7 +6,7 @@ import axios, { AxiosResponse } from 'axios';
 import type { Readable } from 'node:stream';
 import { R2_MAX_UPLOAD_BYTES } from '../shared/r2-objects';
 
-import { CloudflareTunnelConfig, CloudflareAccessApplication, CloudflareMember, CloudflareResponse, CloudflareNetworkRoute, CloudflareAccountRole, CloudflareZone, CloudflareTunnelWithToken, CloudflareTunnel, CloudflareDevice, CloudflareTunnelConnectionDetail, CloudflareDNSRecord, CloudflareAccessPolicy, CloudflareContentCategory, CloudflareDevicePostureRule, CloudflareGatewayRule, CloudflareTrafficLog, CloudflareHTTPLog, CloudflareDNSLog, CloudflareNetworkLog, CloudflareR2ObjectStorage, CloudflareR2BucketDomain, CloudflareR2Object } from './cloudflare.types';
+import { CloudflareTunnelConfig, CloudflareAccessApplication, CloudflareMember, CloudflareResponse, CloudflareNetworkRoute, CloudflareAccountRole, CloudflareZone, CloudflareTunnelWithToken, CloudflareTunnel, CloudflareDevice, CloudflareTunnelConnectionDetail, CloudflareDNSRecord, CloudflareAccessPolicy, CloudflareContentCategory, CloudflareDevicePostureRule, CloudflareGatewayRule, CloudflareHTTPLog, CloudflareDNSLog, CloudflareNetworkLog, CloudflareR2ObjectStorage, CloudflareR2BucketDomain, CloudflareR2Object } from './cloudflare.types';
 import { ApplicationExposureTypeEnum, FirewallAppType, ReusableList, ReusableListEntry, SetupVerificationResult } from '../shared/types';
 import { findPublishedTunnelHostnames, findTunnelRoutes, projectApplications, reconcileApplications } from './application-import';
 import type { CloudflareAccessApplicationWrite, CloudflareAccessGroup, CloudflareHostnameRoute, CloudflareR2Upload, CloudflareVirtualNetwork } from './cloudflare.types';
@@ -14,7 +14,8 @@ import type { CreateReusableList, ReferencedResourceKind, ReusableListChange, Re
 import type { CloudflareDeviceHistory, CloudflareDeviceRegistration, CloudflareDeviceTelemetry, CloudflareSyntheticTests } from './cloudflare.types';
 import type { CloudflareDeviceDeploymentGroup, CloudflareDeviceDexTest, CloudflareDeviceSettingsProfile } from './cloudflare.types';
 import type { DeviceProfileFallbackDomain, DeviceProfileType } from '../shared/types';
-import { collectGatewayLogs, gatewayLogPages } from './gateway-log-pagination';
+import { LogExplorerClient } from './log-explorer';
+import { readExplorerProxy } from './log-explorer-proxy';
 import { logServerError, protectError } from '../shared/server-logging';
 
 const CONFIG_KEYS = {
@@ -974,43 +975,22 @@ export class CloudflareService {
   //#endregion
 
   //#region Logs API Requests
-  async getDNSLogs(query: string): Promise<CloudflareResponse<CloudflareTrafficLog<CloudflareDNSLog>>> {
-    const { accountId } = await this.getClient();
-    return this.apiRequest<CloudflareTrafficLog<CloudflareDNSLog>>('GET', `/accounts/${accountId}/gateway-analytics/activities${query ? `?${query}` : ''}`);
+  async createLogExplorerClient(signal?: AbortSignal) {
+    const { accountId, headers } = await this.getClient();
+    return new LogExplorerClient(accountId.trim().toLowerCase(),
+      { 'X-Auth-Email': headers['X-Auth-Email'], 'X-Auth-Key': headers['X-Auth-Key'] }, signal);
   }
 
-  async getNetworkLogs(query: string): Promise<CloudflareResponse<CloudflareTrafficLog<CloudflareNetworkLog>>> {
-    const { accountId } = await this.getClient();
-    return this.apiRequest<CloudflareTrafficLog<CloudflareNetworkLog>>('GET', `/accounts/${accountId}/gateway-analytics/activities/l4${query ? `?${query}` : ''}`);
+  async getDNSLogs(query: string) {
+    return readExplorerProxy<CloudflareDNSLog>(await this.createLogExplorerClient(), 'dns', query);
   }
 
-  async getHTTPLogs(query: string): Promise<CloudflareResponse<CloudflareTrafficLog<CloudflareHTTPLog>>> {
-    const { accountId } = await this.getClient();
-    return await this.apiRequest<CloudflareTrafficLog<CloudflareHTTPLog>>('GET', `/accounts/${accountId}/gateway-analytics/activities/http${query ? `?${query}` : ''}`);
+  async getNetworkLogs(query: string) {
+    return readExplorerProxy<CloudflareNetworkLog>(await this.createLogExplorerClient(), 'network', query);
   }
 
-  private logPageReader(client: Awaited<ReturnType<CloudflareService['getClient']>>) {
-    const path = `/accounts/${client.accountId}/gateway-analytics/activities`;
-    const pages = <T>(category: string, suffix: string, query: string, id: (log: T) => string) =>
-      gatewayLogPages(category, query, id, params =>
-        this.apiRequest<CloudflareTrafficLog<T>>('GET', path + suffix, undefined, params, client));
-    return {
-      dns: (query: string) => pages<CloudflareDNSLog>('DNS', '', query, log => log.query_id),
-      l4: (query: string) => pages<CloudflareNetworkLog>('Network', '/l4', query, log => log.session_id),
-      http: (query: string) => pages<CloudflareHTTPLog>('HTTP', '/http', query, log => log.request_id),
-    };
-  }
-
-  async createGatewayLogReader() {
-    const client = await this.getClient();
-    const reader = this.logPageReader(client);
-    const query = (from: number, to: number) => `from=${from}&to=${to}`;
-    return {
-      accountId: client.accountId,
-      dns: (from: number, to: number) => reader.dns(query(from, to)),
-      l4: (from: number, to: number) => reader.l4(query(from, to)),
-      http: (from: number, to: number) => reader.http(query(from, to)),
-    };
+  async getHTTPLogs(query: string) {
+    return readExplorerProxy<CloudflareHTTPLog>(await this.createLogExplorerClient(), 'http', query);
   }
 
   async createGatewayLogLabelReader(accountId: string) {
@@ -1024,35 +1004,16 @@ export class CloudflareService {
     };
   }
 
-  async getTrafficLogs(dnsQuery: string, l4Query: string, httpQuery: string): Promise<CloudflareResponse<{ dns: CloudflareDNSLog[]; l4: CloudflareNetworkLog[]; http: CloudflareHTTPLog[] }>> {
-    try {
-      const reader = this.logPageReader(await this.getClient());
-      const [dns, l4, http] = await Promise.all([
-        collectGatewayLogs(reader.dns(dnsQuery)),
-        collectGatewayLogs(reader.l4(l4Query)),
-        collectGatewayLogs(reader.http(httpQuery)),
-      ]);
-      return {
-        success: true,
-        messages: [],
-        errors: [],
-        result: { dns, l4, http }
-      };
-    } catch (e: unknown) {
-      return {
-        success: false,
-        messages: [e instanceof Error ? e.message : 'An error occurred while fetching logs'],
-        errors: [{ code: 500, message: e instanceof Error ? e.message : 'An error occurred while fetching logs' }],
-        result: { dns: [], l4: [], http: [] }
-      };
-    }
-  }
-
   async get24HrLogs(): Promise<CloudflareResponse<{ dns: CloudflareDNSLog[]; l4: CloudflareNetworkLog[]; http: CloudflareHTTPLog[] }>> {
-    const to = parseInt((new Date().getTime() / 1000).toString());
-    const from = to - 24 * 60 * 60;
-    const query = `from=${from}&to=${to}`;
-    return await this.getTrafficLogs(query, query, query);
+    const client = await this.createLogExplorerClient();
+    const cutoff = Math.floor(Date.now() / 1000);
+    const query = 'from=' + (cutoff - 86400) + '&to=' + cutoff;
+    const [dns, l4, http] = await Promise.all([
+      readExplorerProxy<CloudflareDNSLog>(client, 'dns', query, true),
+      readExplorerProxy<CloudflareNetworkLog>(client, 'network', query, true),
+      readExplorerProxy<CloudflareHTTPLog>(client, 'http', query, true),
+    ]);
+    return { success: true, errors: [], messages: [], result: { dns: dns.result!.logs, l4: l4.result!.logs, http: http.result!.logs } };
   }
   //#endregion
 

@@ -10,7 +10,7 @@ import type { R2BucketDeletePreview, R2DownloadGrant, R2MultipartStart, R2Transf
 import type {
   GatewayLogAnalytics, GatewayLogAnalyticsPart, GatewayLogCategory, GatewayLogEventDetail, GatewayLogEventPage, GatewayLogFilters, GatewayLogGroupMode,
   GatewayLogGroupPage, GatewayLogHistoryPage, GatewayLogImportStatus, GatewayLogInsights, GatewayLogLabels, GatewayLogRangeDays,
-  GatewayLogRun, GatewayLogSchedule, GatewayLogTotals, GatewayLogView,
+  GatewayLogRun, GatewayLogSchedule, GatewayLogTotals, GatewayLogView, GatewaySessionUsage,
 } from '@shared/types';
 import type { ConfirmReusableListChange, CreateReusableList, ReusableListChange, ReusableListChangePreview, ReusableListMetadata } from '@shared/types';
 import type { ApplicationDeletionPreview, ApplicationRecovery, ConfirmApplicationDeletion } from '@shared/types';
@@ -122,6 +122,8 @@ export const saveWeatherLocation = (id: number) => api.put<RequestResponse<Weath
 
 export const getGatewayLogImportStatus = (signal?: AbortSignal) =>
   api.get<RequestResponse<GatewayLogImportStatus[]>>('/api/v1/logs/import-status', { signal });
+export const getGatewaySessionUsage = (days: GatewayLogRangeDays, until: number, signal: AbortSignal) =>
+  api.get<RequestResponse<GatewaySessionUsage>>('/api/v1/logs/session-usage', { params: { days, until }, signal });
 const gatewayFilterParams = (filters: GatewayLogFilters) => ({
   actions: filters.actions.length ? filters.actions.join(',') : undefined, email: filters.email || undefined,
   deviceId: filters.deviceId, policyId: filters.policyId, target: filters.target,

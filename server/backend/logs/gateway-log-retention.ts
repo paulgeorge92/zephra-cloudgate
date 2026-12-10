@@ -11,6 +11,7 @@ export const gatewayLogTableNames = {
   network: 'CloudflareNetworkLog',
   http: 'CloudflareHTTPLog',
 } as const;
+export const networkSessionTable = 'CloudflareNetworkSession';
 
 export function gatewayLogRetentionCutoff(now = new Date()) {
   return BigInt(now.getTime() - retentionDays * dayMs);
@@ -19,7 +20,7 @@ export function gatewayLogRetentionCutoff(now = new Date()) {
 export async function pruneGatewayLogs(prisma: PrismaService, now = new Date()) {
   const cutoff = gatewayLogRetentionCutoff(now);
   let total = 0;
-  for (const tableName of Object.values(gatewayLogTableNames)) {
+  for (const tableName of [...Object.values(gatewayLogTableNames), networkSessionTable]) {
     const table = Prisma.raw(`"${tableName}"`);
     let deleted: number;
     do {
@@ -48,5 +49,8 @@ export async function pruneGatewayLogs(prisma: PrismaService, now = new Date()) 
       total += deleted;
     } while (deleted === pruneBatchSize);
   }
+  await prisma.gatewayLogExplorerWindow.deleteMany({
+    where: { endMs: { lt: cutoff }, status: { in: ['SUCCESS', 'GAP'] } },
+  });
   return total;
 }

@@ -36,7 +36,7 @@ function displayCell(column: Column, event: GatewayLogEvent, names: LogNames, op
     }
     case 'action': return <LogAction action={event.decision} />;
     case 'policy':
-    case 'policyName': return <LogPolicy id={event.policyId} names={names} />;
+    case 'policyName': return <LogPolicy id={event.policyId} names={names} recordedName={event.policyName} />;
     case 'url': return event.category === 'http' && event.url ? <button type="button"
       className="max-w-72 truncate text-left text-orange-300 underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-orange-400"
       title={event.url} aria-label={`View URL details for ${event.url}`} onClick={click => { click.stopPropagation(); open(); }}>

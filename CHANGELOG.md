@@ -17,6 +17,8 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Changed
 
+- Import daily DNS, Network, HTTP, and Network session logs through Cloudflare Log Explorer. Verify response counts, resume unfinished or missed windows, and show session bandwidth and import coverage in Logs.
+- Preserve historical Gateway logs during cutover. New HTTP events store scheme, host, and path with URL credentials, query strings, and fragments removed.
 - Refresh Top blocking DNS policies at 01:00 and 13:00 IST independently of log imports. Reuse exact counts for four preset windows and preserve on-demand filtering.
 - Show Gateway policy names and amber Bypass actions in Logs. Add searchable identity and policy filters, ranking drill-downs, and the latest successful import window end to each traffic tab.
 - Show the first and last fetched event times in IST and the elapsed import time in Gateway log fetch emails.
