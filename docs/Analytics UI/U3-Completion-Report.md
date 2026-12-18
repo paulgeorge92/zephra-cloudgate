@@ -47,7 +47,20 @@ The harness was adjusted only to select the active Settings tab panel when hidde
 
 ## Production-class performance validation
 
-Intel N150 validation remains pending because that production-class host was not available in this environment. Existing U1.6 disposable measurements are not presented as N150 evidence. Before running on that host, reserve approximately 15–25 GB free disk (database growth, WAL, temporary rebuild and backup), at least 4–8 GB memory headroom, and expect an initial full-year run to occupy tens of minutes depending on cardinality. Stop other heavy jobs, back up the disposable target, monitor CPU/RAM/disk/WAL, and remove the disposable database and WAL/SHM files after the run. I will not execute this benchmark until you explicitly approve the resource estimate and precautions.
+Intel N150 validation is waived for this release at the user's direction and is recorded as a known limitation. Existing U1.6 disposable measurements are not presented as N150 evidence.
+
+## Development migration and populated-data verification
+
+A timestamped backup (`data/data.db.u3-backup-20261218-221309`) was created before running `npm run db:init`. The additive migration completed without deleting records. The existing worker then processed dirty partitions; the selected seven-day window (11–17 December) is published with complete four-dataset coverage. Direct authenticated calls to the development API returned published revisions and populated results for Overview, Internet, rankings, member/device/service entities, Security and Diagnostics. The six views were opened against those actual APIs and populated screenshots were captured:
+
+- `U3-Screenshots/analytics-populated-overview-1440x900.png`
+- `U3-Screenshots/analytics-populated-internet-activity-1440x900.png`
+- `U3-Screenshots/analytics-populated-services-1440x900.png`
+- `U3-Screenshots/analytics-populated-family-1440x900.png`
+- `U3-Screenshots/analytics-populated-security-1440x900.png`
+- `U3-Screenshots/analytics-populated-network-diagnostics-1440x900.png`
+
+The scheduled worker continues to process dirty partitions in bounded batches. Log ingestion marks affected partitions dirty and wakes the analytics worker; subsequent processing publishes a new revision without requiring a dashboard-triggered rebuild. Production deployment remains unexecuted.
 
 ## Controlled production deployment plan (not executed)
 
