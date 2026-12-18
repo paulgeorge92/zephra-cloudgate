@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -118,7 +118,7 @@ async function mockApi(page, mode) {
     if (endpoint === '/analytics/internet') result = { scope: fixtures['/analytics/overview'].scope, bandwidth: { uploadBytes: '1000', downloadBytes: '2000' }, series: fixtures['/analytics/overview'].series.entries, rankings: [] };
     if (endpoint === '/analytics/security') result = { scope: fixtures['/analytics/overview'].scope, totals: [], affectedDevices: 1, protection: [], rankings: [] };
     if (endpoint === '/analytics/diagnostics') result = { scope: fixtures['/analytics/overview'].scope, measurements: [], rankings: [] };
-    if (endpoint === '/analytics/overview') result = { ...fixtures['/analytics/overview'], rankings: [
+    if (endpoint === '/analytics/overview') result = { ...fixtures['/analytics/overview'], scope: process.env.CLOUDGATE_ANALYTICS_UNAVAILABLE ? { ...fixtures['/analytics/overview'].scope, status: 'unavailable', publishedDays: 0 } : fixtures['/analytics/overview'].scope, rankings: [
       { dimension: 'user', dataset: 'sessions', metric: 'bytes', entries: [{ key: 'cf-user:' + resourceId, label: user.email, events: '1', blocked: '0', uploadBytes: '1000', downloadBytes: '2000', uploadKnown: '1000', downloadKnown: '2000', activeUsers: 1, activeDevices: 1, lastObservedAt: now }], totalRows: 1, denominator: {}, nextCursor: null },
       { dimension: 'device', dataset: 'sessions', metric: 'bytes', entries: [{ key: 'cf-device:' + resourceId, label: device.name, events: '1', blocked: '0', uploadBytes: '1000', downloadBytes: '2000', uploadKnown: '1000', downloadKnown: '2000', activeUsers: 1, activeDevices: 1, lastObservedAt: now }], totalRows: 1, denominator: {}, nextCursor: null },
       { dimension: 'internetApplication', dataset: 'sessions', metric: 'bytes', entries: [], totalRows: 0, denominator: {}, nextCursor: null },
@@ -182,6 +182,10 @@ async function checkRoutes(browser, base, failures, viewport) {
         await title.first().waitFor({ timeout: 7000 });
         assert.equal(new URL(page.url()).pathname, route);
         await page.waitForLoadState('networkidle', { timeout: 15000 });
+        if (route === '/analytics' && process.env.CLOUDGATE_SCREENSHOTS_DIR) {
+          await mkdir(process.env.CLOUDGATE_SCREENSHOTS_DIR, { recursive: true });
+          await page.screenshot({ path: path.join(process.env.CLOUDGATE_SCREENSHOTS_DIR, `analytics-${viewport.width}x${viewport.height}.png`), fullPage: true });
+        }
         await reportOverflow(page, `${viewport.width} ${route}`, failures);
         assert.equal(await page.getByRole('button', { name: 'Open navigation' }).isVisible(), viewport.width < 768);
         assert.equal(await page.getByRole('navigation', { name: 'Main navigation' }).isVisible(), viewport.width >= 768);
@@ -269,7 +273,7 @@ async function checkActions(browser, base, failures) {
     assert.equal(await menu.count(), 0, 'Choosing a destination closes the menu');
     for (const tab of ['Cloudflare', 'Notifications', 'Updates', 'General']) {
       await page.getByRole('tab', { name: tab, exact: true }).tap();
-      await checkReady(page, page.getByRole('tabpanel'));
+      await checkReady(page, page.locator('[role="tabpanel"]:not([inert])'));
       await reportOverflow(page, `320 Settings / ${tab}`, failures);
     }
     await trigger.tap();

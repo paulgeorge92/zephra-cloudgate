@@ -147,11 +147,11 @@
   }
 
   .analytics-shell {
-    @apply mx-auto w-full max-w-[1920px] space-y-4 pb-8;
+    @apply mx-auto min-w-0 w-full max-w-[1920px] space-y-4 overflow-x-hidden pb-8;
   }
 
   .analytics-card {
-    @apply rounded-[14px] border border-white/12 bg-white/[0.04] p-4 shadow-[0_4px_24px_-1px_rgba(0,0,0,0.25)] sm:p-5;
+    @apply min-w-0 max-w-full rounded-[14px] border border-white/12 bg-white/[0.04] p-4 shadow-[0_4px_24px_-1px_rgba(0,0,0,0.25)] sm:p-5;
   }
 
   .analytics-kpi {
@@ -227,6 +227,12 @@
 
   .analytics-drawer {
     @apply h-full w-full max-w-xl overflow-y-auto border-l border-white/12 bg-[#111316] p-5 shadow-2xl sm:p-6;
+  }
+
+  @media (max-width: 639px) {
+    .analytics-shell .analytics-card { width: 100%; }
+    .analytics-shell .analytics-filters label { min-width: 0; width: 100%; max-width: none; flex: 1 1 100%; }
+    .analytics-shell .analytics-range { width: 100%; margin-left: 0; }
   }
 }
 
