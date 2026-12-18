@@ -201,9 +201,28 @@ export class AnalyticsService implements OnModuleInit, OnModuleDestroy {
     return { counts: Object.fromEntries(counts.map(row => [row.status, row._count])), lastRun,
       pausedAt: state?.pausedAt?.toISOString() ?? null,
       backfillInitializedAt: state?.backfillInitializedAt?.toISOString() ?? null,
+      running: lastRun?.status === 'running',
       lastPublished: lastPublished ? { reportDate: lastPublished.reportDate,
         publishedRevision: lastPublished.publishedRevision.toString(),
         publishedAt: lastPublished.publishedAt?.toISOString() ?? null } : null };
+  }
+
+  async runIncremental() {
+    const accountId = await this.accountId();
+    if (!accountId) throw new BadRequestException('Configure a Cloudflare account first.');
+    const now = BigInt(Date.now());
+    const state = await this.prisma.analyticsState.findUnique({ where: { accountId }, select: { pausedAt: true, leaseUntilMs: true } });
+    if (state?.pausedAt) return { queued: 0, accepted: false, reason: 'paused' as const };
+    if (state?.leaseUntilMs && state.leaseUntilMs > now) return { queued: 0, accepted: false, reason: 'running' as const };
+    const eligible = await this.prisma.analyticsPartition.count({ where: { accountId, OR: [
+      { status: 'dirty', OR: [{ nextRetryAt: null }, { nextRetryAt: { lte: new Date() } }] },
+      { status: 'failed', attempts: { lt: 5 }, OR: [{ nextRetryAt: null }, { nextRetryAt: { lte: new Date() } }] },
+    ] } });
+    if (eligible) await this.prisma.analyticsPartition.updateMany({ where: { accountId, status: 'failed', attempts: { lt: 5 }, OR: [
+      { nextRetryAt: null }, { nextRetryAt: { lte: new Date() } },
+    ] }, data: { status: 'dirty', nextRetryAt: null } });
+    this.wake();
+    return { queued: eligible, accepted: true, reason: 'queued' as const };
   }
 
   async observations() {

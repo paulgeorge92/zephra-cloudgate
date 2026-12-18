@@ -5,8 +5,9 @@ import Link from 'next/link';
 import { Activity, AlertTriangle, BarChart3, CheckCircle2, ChevronRight, Clock3, Database, ExternalLink, Filter, Globe2, Layers3, Loader2, Network, RefreshCw, ShieldCheck, Users, XCircle } from 'lucide-react';
 import AppLayout from '@/components/layout/AppLayout';
 import LoadingScreen from '@/components/common/LoadingScreen';
-import { getAnalyticsDetail, getAnalyticsDiagnostics, getAnalyticsEntities, getAnalyticsInternet, getAnalyticsOverview, getAnalyticsSecurity } from '@/lib/api';
-import type { AnalyticsAggregateValue, AnalyticsOverviewResult, AnalyticsRankingResult, AnalyticsReadinessQuery } from '@shared/types';
+import { getAnalyticsDetail, getAnalyticsDiagnostics, getAnalyticsEntities, getAnalyticsInternet, getAnalyticsOverview, getAnalyticsSecurity, getBackgroundAnalyticsStatus, queueBackgroundAnalyticsRebuild, runBackgroundAnalytics, setBackgroundAnalyticsPaused } from '@/lib/api';
+import { requireActionSuccess, toast } from '@/lib/toast';
+import type { AnalyticsAggregateValue, AnalyticsOverviewResult, AnalyticsRankingResult, AnalyticsReadinessQuery, BackgroundAnalyticsStatus } from '@shared/types';
 
 type View = 'overview' | 'internet' | 'services' | 'family' | 'security' | 'diagnostics';
 type Entity = { key?: string; id?: string; name?: string; email?: string; displayName?: string; label?: string; observed?: boolean; logoUrl?: string | null; publicUrl?: string | null; destinationUrl?: string | null };
@@ -119,6 +120,8 @@ export default function AnalyticsPage() {
   const [error, setError] = useState('');
   const [detail, setDetail] = useState<GenericResult | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [processing, setProcessing] = useState<BackgroundAnalyticsStatus | null>(null);
+  const [processingAction, setProcessingAction] = useState<'run' | 'rebuild' | 'pause' | null>(null);
 
   const query = useMemo<AnalyticsReadinessQuery>(() => ({ preset: period, ...(userKey ? { userKey } : {}), ...(deviceKey ? { deviceKey } : {}) }), [period, userKey, deviceKey]);
 
@@ -146,7 +149,13 @@ export default function AnalyticsPage() {
     } finally { if (!signal.aborted) setLoading(false); }
   }, [loadReference, query]);
 
+  const loadProcessingStatus = useCallback(async (signal?: AbortSignal) => {
+    try { const response = await getBackgroundAnalyticsStatus(signal); setProcessing(response.data.result ?? null); }
+    catch (cause) { if (!signal?.aborted) toast.failure(cause, 'Could not load analytics processing status.'); }
+  }, []);
+
   useEffect(() => { const controller = new AbortController(); void load(controller.signal); return () => controller.abort(); }, [load]);
+  useEffect(() => { const controller = new AbortController(); void loadProcessingStatus(controller.signal); const timer = window.setInterval(() => void loadProcessingStatus(controller.signal), 10_000); return () => { controller.abort(); window.clearInterval(timer); }; }, [loadProcessingStatus]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -162,6 +171,27 @@ export default function AnalyticsPage() {
     catch (cause) { setDetail({ kind, label: entry.label, error: cause instanceof Error ? cause.message : 'Details could not be loaded.' }); }
     finally { setDetailLoading(false); }
   };
+
+  async function runAnalytics() {
+    setProcessingAction('run');
+    try { const response = await runBackgroundAnalytics(); requireActionSuccess(response.data, 'Could not queue analytics processing.');
+      const result = response.data.result; if (!result) throw new Error('The analytics worker did not return a queue status.'); toast.success(result.accepted ? `Queued ${result.queued} analytics partition${result.queued === 1 ? '' : 's'}.` : result.reason === 'paused' ? 'Analytics is paused.' : 'Analytics is already running.'); await loadProcessingStatus();
+    } catch (cause) { toast.failure(cause, 'Could not queue analytics processing.'); } finally { setProcessingAction(null); }
+  }
+
+  async function rebuildAnalytics() {
+    const dates = overview?.scope.periodCoverage.map(row => row.date) ?? [];
+    if (!dates.length || !window.confirm(`Rebuild published analytics for ${dates[0]} through ${dates.at(-1)}? This queues an atomic replacement of those dates.`)) return;
+    setProcessingAction('rebuild');
+    try { const response = await queueBackgroundAnalyticsRebuild(dates[0], dates.at(-1)!); requireActionSuccess(response.data, 'Could not queue analytics rebuild.'); toast.success(`Queued ${response.data.result?.queued ?? 0} dates for rebuild.`); await loadProcessingStatus(); }
+    catch (cause) { toast.failure(cause, 'Could not queue analytics rebuild.'); } finally { setProcessingAction(null); }
+  }
+
+  async function togglePause() {
+    setProcessingAction('pause');
+    try { const paused = !processing?.pausedAt; const response = await setBackgroundAnalyticsPaused(Boolean(paused)); requireActionSuccess(response.data, 'Could not update analytics processing.'); toast.success(paused ? 'Analytics paused after the current partition.' : 'Analytics resumed.'); await loadProcessingStatus(); }
+    catch (cause) { toast.failure(cause, 'Could not update analytics processing.'); } finally { setProcessingAction(null); }
+  }
 
   if (loading && !overview) return <LoadingScreen />;
   if (error && !overview) return <AppLayout><div className="analytics-shell"><div className="analytics-alert analytics-alert-danger" role="alert"><XCircle aria-hidden className="h-5 w-5" /><div><p className="font-medium">Unable to load analytics</p><p className="mt-1 text-sm">{error}</p><button type="button" onClick={() => void load()} className="mt-3 analytics-button analytics-button-secondary"><RefreshCw aria-hidden className="h-4 w-4" /> Retry</button></div></div></div></AppLayout>;
@@ -189,10 +219,10 @@ export default function AnalyticsPage() {
 
   const content = view === 'overview' ? renderOverview() : view === 'internet' ? renderInternet() : view === 'services' ? renderServices() : view === 'family' ? renderFamily() : view === 'security' ? renderSecurity() : renderDiagnostics();
   return <AppLayout><div className="analytics-shell">
-    <header className="mb-5 flex flex-wrap items-start justify-between gap-4"><div><p className="mb-2 flex items-center gap-2 text-xs font-medium text-[#f6a55c]"><BarChart3 aria-hidden className="h-4 w-4" /> Analytics</p><h1 className="text-3xl font-semibold tracking-tight text-white">Network intelligence</h1><p className="mt-2 max-w-3xl text-sm text-slate-400">Published Cloudflare Log Explorer analytics with explicit coverage and attribution state.</p></div><button type="button" className="analytics-button analytics-button-secondary" onClick={() => void load()} disabled={loading}><RefreshCw aria-hidden className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /> Refresh</button></header>
+    <header className="mb-5 flex flex-wrap items-start justify-between gap-4"><div><p className="mb-2 flex items-center gap-2 text-xs font-medium text-[#f6a55c]"><BarChart3 aria-hidden className="h-4 w-4" /> Analytics</p><h1 className="text-3xl font-semibold tracking-tight text-white">Network intelligence</h1><p className="mt-2 max-w-3xl text-sm text-slate-400">Published Cloudflare Log Explorer analytics with explicit coverage and attribution state.</p></div><div className="flex flex-wrap gap-2"><button type="button" className="analytics-button analytics-button-primary" onClick={() => void runAnalytics()} disabled={processingAction !== null || processing?.pausedAt !== null}><Activity aria-hidden className="h-4 w-4" />{processingAction === 'run' ? 'Queueing…' : 'Run analytics'}</button><button type="button" className="analytics-button analytics-button-secondary" onClick={() => void rebuildAnalytics()} disabled={processingAction !== null || !overview}><Database aria-hidden className="h-4 w-4" />{processingAction === 'rebuild' ? 'Queueing…' : 'Rebuild range'}</button><button type="button" className="analytics-button analytics-button-secondary" onClick={() => void load()} disabled={loading}><RefreshCw aria-hidden className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /> Refresh</button></div></header>
     <div className="analytics-tabs" role="tablist" aria-label="Analytics views">{views.map(({ id, label, icon: Icon }) => <button key={id} type="button" role="tab" aria-selected={view === id} className={view === id ? 'is-active' : ''} onClick={() => setView(id)}><Icon aria-hidden className="h-4 w-4" />{label}</button>)}</div>
     <section className="analytics-filters" aria-label="Analytics filters"><div className="flex items-center gap-2 text-xs font-semibold text-slate-400"><Filter aria-hidden className="h-4 w-4" /> Filters</div><label><span>Reporting period</span><select value={period} onChange={event => setPeriod(event.target.value)}>{periods.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label><label><span>Member</span><select value={userKey} onChange={event => { setUserKey(event.target.value); setDeviceKey(''); }}><option value="">All members</option>{users.map(user => <option key={user.key ?? user.id ?? user.email} value={user.key ?? user.id ?? ''}>{user.displayName ?? user.name ?? user.email ?? user.label ?? user.key}</option>)}</select></label><label><span>Device</span><select value={deviceKey} onChange={event => setDeviceKey(event.target.value)}><option value="">All devices</option>{devices.filter(device => !userKey || !device.key || device.observed !== false).map(device => <option key={device.key ?? device.id} value={device.key ?? ''}>{device.name ?? device.label ?? device.id ?? device.key}</option>)}</select></label><span className="analytics-range"><Clock3 aria-hidden className="h-4 w-4" />{overview ? `${new Date(overview.scope.from).toLocaleDateString()} – ${new Date(new Date(overview.scope.to).getTime() - 1).toLocaleDateString()}` : 'Loading range'}</span></section>
-    {overview && <Coverage scope={overview.scope} />}{error && overview && <div className="analytics-alert analytics-alert-danger" role="alert"><XCircle aria-hidden className="h-4 w-4" /><span>{error}</span></div>}{tabLoading ? <div className="analytics-loading"><Loader2 aria-hidden className="h-5 w-5 animate-spin" /> Loading published analytics…</div> : <div className="space-y-4">{content}</div>}
+    {processing && <section className="analytics-note flex flex-wrap items-center justify-between gap-3" aria-label="Analytics processing status"><div><p className="text-sm font-medium text-slate-200">{processing.running ? 'Analytics processing is running' : processing.pausedAt ? 'Analytics processing is paused' : 'Analytics worker ready'}</p><p className="mt-1 text-xs text-slate-400">{processing.counts.dirty ?? 0} pending · {processing.counts.failed ?? 0} failed · {processing.counts.published ?? 0} published{processing.lastPublished?.publishedAt ? ` · Last publication ${new Date(processing.lastPublished.publishedAt).toLocaleString()}` : ''}</p>{processing.lastRun?.status === 'failed' && <p className="mt-1 text-xs text-red-300">Last run failed for {processing.lastRun.reportDate ?? 'a partition'}.</p>}</div><button type="button" className="analytics-button analytics-button-secondary" onClick={() => void togglePause()} disabled={processingAction !== null}>{processingAction === 'pause' ? 'Updating…' : processing.pausedAt ? 'Resume analytics' : 'Pause analytics'}</button></section>}{overview && <Coverage scope={overview.scope} />}{error && overview && <div className="analytics-alert analytics-alert-danger" role="alert"><XCircle aria-hidden className="h-4 w-4" /><span>{error}</span></div>}{tabLoading ? <div className="analytics-loading"><Loader2 aria-hidden className="h-5 w-5 animate-spin" /> Loading published analytics…</div> : <div className="space-y-4">{content}</div>}
     {detail && <div className="analytics-drawer-backdrop" role="presentation" onClick={() => setDetail(null)}><aside className="analytics-drawer" role="dialog" aria-modal="true" aria-labelledby="analytics-detail-title" onClick={event => event.stopPropagation()}><div className="flex items-start justify-between gap-3 border-b border-white/10 pb-4"><div><p className="text-xs text-slate-500">Analytics detail</p><h2 id="analytics-detail-title" className="mt-1 text-xl font-semibold text-white">{detail.label ?? detail.kind}</h2></div><button type="button" className="analytics-icon-button" aria-label="Close detail" onClick={() => setDetail(null)}><XCircle aria-hidden className="h-5 w-5" /></button></div>{detailLoading ? <div className="analytics-loading"><Loader2 aria-hidden className="h-5 w-5 animate-spin" /> Loading detail…</div> : detail.error ? <div className="analytics-alert analytics-alert-danger" role="alert">{detail.error}</div> : <div className="space-y-4 pt-4"><div className="grid grid-cols-2 gap-3">{(detail.totals ?? []).slice(0, 6).map((row: any) => <div key={`${row.dataset}-${row.action}`} className="analytics-note"><p className="text-xs text-slate-500">{row.dataset} · {actionLabel(row.action)}</p><p className="mt-1 text-lg tabular-nums text-white">{count(row.events)} events</p><p className="mt-1 text-xs text-slate-400">{count(row.blocked)} blocked</p></div>)}</div><p className="text-sm text-slate-400">Scope: {detail.scope?.from ? `${new Date(detail.scope.from).toLocaleDateString()} – ${new Date(new Date(detail.scope.to).getTime() - 1).toLocaleDateString()}` : 'Published analytics'}</p>{detail.managementPath && <Link className="analytics-button analytics-button-secondary" href={detail.managementPath}>Open resource <ExternalLink aria-hidden className="h-4 w-4" /></Link>}{detail.logDrilldown && <Link className="analytics-button analytics-button-primary" href="/logs">Open matching Logs <ExternalLink aria-hidden className="h-4 w-4" /></Link>}<p className="text-xs text-slate-500">Unknown, ambiguous and unverified historical attribution remains explicitly labelled by the analytics engine.</p></div>}</aside></div>}
   </div></AppLayout>;
 }

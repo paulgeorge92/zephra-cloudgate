@@ -137,8 +137,9 @@ export const getExactBackgroundAnalytics = (query: { startAt: string; endAt: str
   userId?: string; email?: string; deviceId?: string; action?: string; limit?: number }, signal?: AbortSignal) =>
   api.get<RequestResponse<BackgroundAnalytics>>('/api/v1/logs/background-analytics/exact', { params: query, signal });
 export const getBackgroundAnalyticsStatus = (signal?: AbortSignal) =>
-  api.get<RequestResponse<{ counts: Record<string, number>; lastPublished: unknown; lastRun: unknown;
-    pausedAt: string | null; backfillInitializedAt: string | null }>>('/api/v1/logs/analytics-status', { signal });
+  api.get<RequestResponse<import('@shared/types').BackgroundAnalyticsStatus>>('/api/v1/logs/analytics-status', { signal });
+export const runBackgroundAnalytics = () =>
+  api.post<RequestResponse<{ queued: number; accepted: boolean; reason: 'queued' | 'running' | 'paused' }>>('/api/v1/logs/analytics-run');
 export const queueBackgroundAnalyticsRebuild = (start: string, end: string) =>
   api.post<RequestResponse<{ queued: number }>>('/api/v1/logs/analytics-rebuild', { start, end });
 export const setBackgroundAnalyticsPaused = (paused: boolean) =>

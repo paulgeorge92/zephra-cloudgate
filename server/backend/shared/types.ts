@@ -277,6 +277,15 @@ export interface AnalyticsOverviewResult {
   protection: { dataset: string; blocked: string; knownOutcomes: string; unknownOutcomes: string; threatCategoryBlocks: string; unknownThreatEvidence: string }[];
 }
 
+export interface BackgroundAnalyticsStatus {
+  counts: Record<string, number>;
+  lastPublished: { reportDate: string; publishedRevision: string; publishedAt: string | null } | null;
+  lastRun: { id: string; trigger: string; status: string; reportDate: string | null; startedAt: string; finishedAt: string | null; coreRows: number; dimensionRows: number; error: string | null } | null;
+  pausedAt: string | null;
+  backfillInitializedAt: string | null;
+  running: boolean;
+}
+
 export interface GatewaySessionAnalytics extends GatewaySessionUsage {
   activeUsers: number;
   activeDevices: number;

@@ -45,6 +45,12 @@ export class LogsController {
     return { success: true, result: await this.analytics.enqueue(start, end) };
   }
 
+  @Post('analytics-run')
+  @HttpCode(HttpStatus.ACCEPTED)
+  async analyticsRun() {
+    return { success: true, result: await this.analytics.runIncremental() };
+  }
+
   @Post('analytics-pause')
   async analyticsPause() { return { success: true, result: await this.analytics.setPaused(true) }; }
 

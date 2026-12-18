@@ -709,3 +709,7 @@ This is an append-only operational record for meaningful repository work. It com
 - Diagnosed unavailable development Analytics as failed publication caused by the missing additive `AnalyticsApplicationMapping` migration; verified migration and worker recovery only on a disposable database. Corrected unavailable KPI rendering and status communication, improved mobile Analytics sizing, validated the production bundle with Playwright/Chrome at five viewport sizes, captured U3 screenshots, and recorded Network Briefing/percentiles as deferred. No production migration, backfill, mapping confirmation or deployment was performed. See [U3 completion report](Analytics%20UI/U3-Completion-Report.md).
 - With Gate U3 approval, backed up the development SQLite database, applied the additive migration, allowed the existing worker to process dirty partitions, and verified populated seven-day Analytics responses and six actual-data views. Intel N150 benchmarking was waived for this release and recorded as a known limitation; production remains untouched.
 
+## 2026-12-18 — ANA-05 incremental analytics controls
+
+- Added an authenticated, non-blocking Run Analytics endpoint that queues dirty and retryable failed partitions through the existing worker lease; exposed running/queued/failed/published status and last publication in the Analytics UI. Added explicit Rebuild Range confirmation, published-only Refresh, and Pause/Resume controls. No competing worker or schema change was introduced. Verified lint, production build and all 251 tests.
+
