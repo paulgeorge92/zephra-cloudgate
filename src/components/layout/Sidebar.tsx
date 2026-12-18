@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { Dialog } from '@base-ui/react/dialog';
-import { LayoutDashboard, Grid, Network, Users, Shield, Activity, Settings, LogOut, HardDrive, Flame, List, Database, Menu, X } from 'lucide-react';
+import { LayoutDashboard, Grid, Network, Users, Shield, Activity, Settings, LogOut, HardDrive, Flame, List, Database, Menu, X, BarChart3 } from 'lucide-react';
 import ServerLogo from '@/components/branding/ServerLogo';
 import { toast } from '@/lib/toast';
 
@@ -19,6 +19,7 @@ const navItems = [
   { href: '/lists', icon: List, label: 'Reusable Lists' },
   { href: '/buckets', icon: Database, label: 'R2 Storage' },
   { href: '/logs', icon: Activity, label: 'Logs' },
+  { href: '/analytics', icon: BarChart3, label: 'Analytics' },
   { href: '/settings', icon: Settings, label: 'Settings' },
 ];
 

@@ -1,6 +1,7 @@
 import axios, { isAxiosError } from 'axios';
 import { R2_BINARY_CONTENT_TYPE, R2_OBJECT_CONTENT_TYPE_HEADER } from '@shared/r2-objects';
 import type { GatewayLogColumn } from '@shared/gateway-log-columns';
+import type { AnalyticsReadinessQuery, AnalyticsOverviewResult, AnalyticsRankingResult } from '@shared/types';
 import type { BackgroundAnalytics } from '@shared/types';
 import type { AccessGrantEmailHistory } from '@shared/types';
 import type { AppUpdateJob, AppUpdateStatus } from '@shared/types';
@@ -111,6 +112,23 @@ export const completeSetup = () => api.post<RequestResponse<SetupVerificationRes
 
 //#region Dashboard API requests
 export const getDashboard = () => api.get<RequestResponse<DashboardSummary>>('/api/v1/dashboard');
+
+//#region Analytics API requests
+export const getAnalyticsOverview = (query: AnalyticsReadinessQuery, signal?: AbortSignal) =>
+  api.get<RequestResponse<AnalyticsOverviewResult>>('/api/v1/analytics/overview', { params: query, signal });
+export const getAnalyticsInternet = (query: AnalyticsReadinessQuery, signal?: AbortSignal) =>
+  api.get<RequestResponse<Record<string, unknown>>>('/api/v1/analytics/internet', { params: query, signal });
+export const getAnalyticsRanking = (query: AnalyticsReadinessQuery, signal?: AbortSignal) =>
+  api.get<RequestResponse<AnalyticsRankingResult>>('/api/v1/analytics/rankings', { params: query, signal });
+export const getAnalyticsEntities = (query: AnalyticsReadinessQuery, signal?: AbortSignal) =>
+  api.get<RequestResponse<Record<string, unknown>>>('/api/v1/analytics/entities', { params: query, signal });
+export const getAnalyticsDiagnostics = (query: AnalyticsReadinessQuery, signal?: AbortSignal) =>
+  api.get<RequestResponse<Record<string, unknown>>>('/api/v1/analytics/diagnostics', { params: query, signal });
+export const getAnalyticsSecurity = (query: AnalyticsReadinessQuery, signal?: AbortSignal) =>
+  api.get<RequestResponse<Record<string, unknown>>>('/api/v1/analytics/security', { params: query, signal });
+export const getAnalyticsDetail = (kind: string, key: string, query: AnalyticsReadinessQuery, signal?: AbortSignal) =>
+  api.get<RequestResponse<Record<string, unknown>>>(`/api/v1/analytics/details/${encodeURIComponent(kind)}/${encodeURIComponent(key)}`, { params: query, signal });
+//#endregion
 
 export const getBackgroundAnalytics = (query: { start: string; end: string; kind?: string; dataset?: string;
   userId?: string; email?: string; deviceId?: string; action?: string; limit?: number }, signal?: AbortSignal) =>

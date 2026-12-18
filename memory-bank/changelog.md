@@ -197,3 +197,4 @@ This is the durable feature/change ledger requested for the memory bank. Dates r
 
 
 - Gate U1.5 (ANA-02): add historical service mapping and owner confirmation, reconcile canonical sessions once, publish exact compatible import-window aggregates, expose revision-bound Analytics read contracts, and refine the isolated Graphite Ember prototype. Production UI development remains pending Gate U2.
+- Gate U2 (ANA-03): add the production `/analytics` workspace with six dark-only views backed by published Analytics APIs, explicit partial/stale/unavailable states, reporting/member/device filters, ranking drill-downs, and navigation to Logs or managed resources. No production deployment, migration, or backfill was performed.

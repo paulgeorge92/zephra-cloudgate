@@ -145,6 +145,89 @@
   .btn-secondary {
     @apply px-6 py-2.5 transition-all duration-200 cursor-pointer;
   }
+
+  .analytics-shell {
+    @apply mx-auto w-full max-w-[1920px] space-y-4 pb-8;
+  }
+
+  .analytics-card {
+    @apply rounded-[14px] border border-white/12 bg-white/[0.04] p-4 shadow-[0_4px_24px_-1px_rgba(0,0,0,0.25)] sm:p-5;
+  }
+
+  .analytics-kpi {
+    @apply rounded-[14px] border border-white/12 bg-white/[0.04] p-4 shadow-[0_4px_24px_-1px_rgba(0,0,0,0.2)];
+  }
+
+  .analytics-tabs {
+    @apply flex max-w-full gap-1 overflow-x-auto rounded-xl border border-white/12 bg-[#111316] p-1;
+  }
+
+  .analytics-tabs button {
+    @apply flex min-h-10 shrink-0 items-center gap-2 rounded-lg px-3 text-sm text-slate-400 transition-colors hover:bg-white/8 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f6a55c];
+  }
+
+  .analytics-tabs button.is-active {
+    @apply bg-[#f38020]/15 text-[#f6b06b];
+  }
+
+  .analytics-filters {
+    @apply flex flex-wrap items-end gap-3 rounded-[14px] border border-white/12 bg-[#111316] p-3;
+  }
+
+  .analytics-filters label {
+    @apply flex min-w-40 flex-1 flex-col gap-1 text-xs font-medium text-slate-400 sm:max-w-56;
+  }
+
+  .analytics-filters select {
+    @apply h-10 rounded-[10px] border border-white/15 bg-[#17191d] px-3 text-sm text-white outline-none focus:border-[#f6a55c] focus:ring-2 focus:ring-[#f6a55c]/30;
+  }
+
+  .analytics-range {
+    @apply flex min-h-10 items-center gap-2 text-xs text-slate-400 sm:ml-auto;
+  }
+
+  .analytics-alert {
+    @apply flex items-start gap-3 rounded-[10px] border p-3 text-sm;
+  }
+
+  .analytics-alert-success { @apply border-emerald-400/30 bg-emerald-400/8 text-emerald-200; }
+  .analytics-alert-warning { @apply border-amber-400/30 bg-amber-400/8 text-amber-100; }
+  .analytics-alert-danger { @apply border-red-400/30 bg-red-400/8 text-red-100; }
+
+  .analytics-button {
+    @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-[10px] px-4 text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f6a55c] disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .analytics-button-primary { @apply bg-[#f38020] text-[#111216] hover:bg-[#f6a55c]; }
+  .analytics-button-secondary { @apply border border-white/15 bg-white/[0.04] text-slate-200 hover:bg-white/10; }
+
+  .analytics-icon-button {
+    @apply flex h-10 w-10 items-center justify-center rounded-lg text-slate-400 hover:bg-white/8 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f6a55c];
+  }
+
+  .analytics-empty {
+    @apply rounded-lg border border-dashed border-white/12 bg-[#0c0e12] px-4 py-8 text-center text-sm;
+  }
+
+  .analytics-note {
+    @apply rounded-lg border border-white/10 bg-[#0c0e12] p-3;
+  }
+
+  .analytics-entity {
+    @apply flex min-h-16 items-center justify-between gap-3 rounded-[10px] border border-white/10 bg-white/[0.03] p-4 text-left transition-colors hover:border-[#f6a55c]/50 hover:bg-white/[0.06] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f6a55c];
+  }
+
+  .analytics-loading {
+    @apply flex min-h-32 items-center justify-center gap-2 rounded-[14px] border border-white/10 bg-[#111316] text-sm text-slate-400;
+  }
+
+  .analytics-drawer-backdrop {
+    @apply fixed inset-0 z-50 flex justify-end bg-black/65;
+  }
+
+  .analytics-drawer {
+    @apply h-full w-full max-w-xl overflow-y-auto border-l border-white/12 bg-[#111316] p-5 shadow-2xl sm:p-6;
+  }
 }
 
 /* Fix for browser autofill background colors in dark mode */

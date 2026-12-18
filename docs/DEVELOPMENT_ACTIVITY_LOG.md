@@ -692,6 +692,12 @@ This is an append-only operational record for meaningful repository work. It com
 - Ran disposable post-optimization benchmarks: a 1.5M four-dataset corpus with exact raw/derived parity and a 5M DNS scaling corpus with exact parity. Both temporary databases were migrated, checked, and removed; no production database, schema, API, or background job was changed.
 - Recorded development-host storage, publication, query, memory, concurrency, and correctness evidence in `docs/Analytics UI/U1.6-Performance-Storage-Validation.md` and machine-readable `U1.6-benchmark-evidence.json`. N150 validation remains a Gate U2 prerequisite; no performance claim was made for production hardware.
 
+## 2026-12-18 â€” Gate U2 production Analytics UI (ANA-03)
+
+- Added the authenticated dark-only `/analytics` workspace with Overview, Internet Activity, Services, Family, Security, and Network Diagnostics views. The page consumes published analytics contracts, preserves explicit coverage and attribution states, supports member/device/reporting-period filters, ranking detail drawers, and Logs/resource navigation.
+- Added typed browser API adapters, Analytics navigation, scoped Graphite Ember responsive materials, and synthetic fixtures for the existing responsive harness. No analytics backend, schema, ingestion logic, migration, backfill, mapping confirmation, or production deployment changed.
+- `npm test` passed 251/251, lint passed with 13 existing warnings, and `npm run build` passed. Browser screenshots/keyboard verification remain not verified because `playwright-core` is unavailable in the checkout.
+
 ## 2026-12-18 â€” Gate U1.5 Analytics Engine readiness (ANA-02)
 
 - Preserved the active ANA-01/Log Explorer checkout, existing raw tables, worker lease and publication infrastructure. Added additive historical application mapping with provider evidence, explicit owner interval preview/confirmation, duplicate-safe session accounting and five exclusive service buckets. Added version-2 date publications, precomputed recent compatible 24-hour slots, identity labels, revision-bound ranked reads, consolidated Overview, Internet, entities/details, diagnostics and security endpoints. Existing Logs events support exact range and native user filtering. No production database was migrated, backfilled or deployed.

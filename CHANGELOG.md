@@ -21,6 +21,7 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Changed
 
+- Gate U2: add the production dark-only Analytics workspace with Overview, Internet Activity, Services, Family, Security, and Network Diagnostics views. The workspace consumes published Analytics APIs, preserves attribution and coverage states, supports reporting-period/member/device filters, ranking drill-downs, and links to investigations and managed resources.
 - Gate U1.5: add verified historical application mapping and explicit owner review, canonical session reconciliation, exact published 24-hour aggregates, coherent Overview and contextual Analytics APIs, identity labels and revision-bound ranking pagination. Existing UI remains unchanged. Refine the isolated dark Analytics prototype.
 - Import daily DNS, Network, HTTP, and Network session logs through Cloudflare Log Explorer. Verify response counts, resume unfinished or missed windows, and show session bandwidth and import coverage in Logs.
 - Preserve historical Gateway logs during cutover. New HTTP events store scheme, host, and path with URL credentials, query strings, and fragments removed.

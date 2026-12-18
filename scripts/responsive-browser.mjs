@@ -96,6 +96,7 @@ const fixtures = {
     { category: 'dns', kind: 'blockedUser', entries: [{ value: user.email, count: 5 }] },
     { category: 'dns', kind: 'policy', entries: [{ value: logsPolicy.id, count: 4 }] },
   ] },
+  '/analytics/overview': { scope: { from: new Date(Date.now() - 7 * 86400000).toISOString(), to: now, timeZone: 'Asia/Kolkata', revision: 'fixture', status: 'published', sourceCoverage: { dns: 'complete', network: 'complete', http: 'complete', sessions: 'complete' }, periodCoverage: [], publishedDays: 7, requestedDays: 7, latestPublishedAt: now, lastImportAt: now, excludedSessionRows: '0', retentionTruncated: false, filters: { userKey: null, deviceKey: null } }, totals: categories.map(dataset => ({ key: 'all', dataset, action: 'Allow', events: '12', blocked: '2', uploadBytes: '1000', downloadBytes: '2000', uploadKnown: '1000', downloadKnown: '2000', activeUsers: 1, activeDevices: 1, lastObservedAt: now })), activeUsers: 1, activeDevices: 1, composition: ['configured', 'other:internet', 'other:private', 'ambiguous:service', 'unknown:service'].map(key => ({ key, dataset: 'sessions', action: 'All', events: '1', blocked: '0', uploadBytes: '1000', downloadBytes: '2000', uploadKnown: '1000', downloadKnown: '2000', activeUsers: 1, activeDevices: 1, lastObservedAt: now })), series: { granularity: 'day', entries: [{ key: now, dataset: 'dns', action: 'All', events: '12', blocked: '2', uploadBytes: '0', downloadBytes: '0', uploadKnown: '0', downloadKnown: '0', activeUsers: 1, activeDevices: 1, lastObservedAt: now }] }, bandwidth: { eligibleSessions: '1', knownUpload: '1000', knownDownload: '2000' }, applicationRankingScope: 'exclusive-other-internet-sessions', protection: [] },
 };
 
 async function mockApi(page, mode) {
@@ -108,6 +109,22 @@ async function mockApi(page, mode) {
     if (endpoint === '/setup/status') result = { setupComplete: mode !== 'setup', adminExists: mode !== 'setup' };
     if (endpoint === '/logs/events') result = { events: [logEvent(category)], nextCursor: null };
     if (endpoint === '/logs/events/fixture-event') result = { event: logEvent(category), fields: { Query: host } };
+    if (endpoint === '/analytics/entities') {
+      const dimension = url.searchParams.get('dimension');
+      result = dimension === 'user' ? { scope: fixtures['/analytics/overview'].scope, entries: [{ key: 'cf-user:' + resourceId, label: user.email, email: user.email }], directory: [{ id: resourceId, name: user.name, email: user.email, displayName: user.name, observedIdentityKeys: ['cf-user:' + resourceId] }] }
+        : dimension === 'device' ? { scope: fixtures['/analytics/overview'].scope, entries: [{ key: 'cf-device:' + resourceId, label: device.name }], inventory: [{ id: resourceId, key: 'cf-device:' + resourceId, name: device.name, label: device.name, observed: true }] }
+          : { scope: fixtures['/analytics/overview'].scope, entries: [{ key: 'app:' + resourceId, label: app.name, applicationId: resourceId }], configured: [{ id: resourceId, name: app.name, publicUrl: host, destinationUrl: app.destinationUrl }] };
+    }
+    if (endpoint === '/analytics/internet') result = { scope: fixtures['/analytics/overview'].scope, bandwidth: { uploadBytes: '1000', downloadBytes: '2000' }, series: fixtures['/analytics/overview'].series.entries, rankings: [] };
+    if (endpoint === '/analytics/security') result = { scope: fixtures['/analytics/overview'].scope, totals: [], affectedDevices: 1, protection: [], rankings: [] };
+    if (endpoint === '/analytics/diagnostics') result = { scope: fixtures['/analytics/overview'].scope, measurements: [], rankings: [] };
+    if (endpoint === '/analytics/overview') result = { ...fixtures['/analytics/overview'], rankings: [
+      { dimension: 'user', dataset: 'sessions', metric: 'bytes', entries: [{ key: 'cf-user:' + resourceId, label: user.email, events: '1', blocked: '0', uploadBytes: '1000', downloadBytes: '2000', uploadKnown: '1000', downloadKnown: '2000', activeUsers: 1, activeDevices: 1, lastObservedAt: now }], totalRows: 1, denominator: {}, nextCursor: null },
+      { dimension: 'device', dataset: 'sessions', metric: 'bytes', entries: [{ key: 'cf-device:' + resourceId, label: device.name, events: '1', blocked: '0', uploadBytes: '1000', downloadBytes: '2000', uploadKnown: '1000', downloadKnown: '2000', activeUsers: 1, activeDevices: 1, lastObservedAt: now }], totalRows: 1, denominator: {}, nextCursor: null },
+      { dimension: 'internetApplication', dataset: 'sessions', metric: 'bytes', entries: [], totalRows: 0, denominator: {}, nextCursor: null },
+      { dimension: 'service', dataset: 'sessions', metric: 'bytes', entries: [{ key: 'app:' + resourceId, label: app.name, applicationId: resourceId, events: '1', blocked: '0', uploadBytes: '1000', downloadBytes: '2000', uploadKnown: '1000', downloadKnown: '2000', activeUsers: 1, activeDevices: 1, lastObservedAt: now }], totalRows: 1, denominator: {}, nextCursor: null },
+    ] };
+    if (endpoint.startsWith('/analytics/details/')) result = { scope: fixtures['/analytics/overview'].scope, kind: 'user', key: resourceId, label: user.name, totals: [], rankings: [], measurements: [], logDrilldown: null };
     if (endpoint === '/logs/export') return route.fulfill({ contentType: 'text/csv', body: 'Action\r\nBypass\r\n' });
     const result_info = endpoint === '/users' ? { page: 1, per_page: 10, total_count: 20, total_pages: 2, count: 1 } : undefined;
     return route.fulfill({ json: { success: true, result, result_info } });
@@ -144,7 +161,7 @@ const routes = [
   ['/firewall'], ['/firewall/create'], [`/firewall/${resourceId}`, name], [`/firewall/${resourceId}/edit`, 'Edit'],
   [`/firewall/${resourceId}/clone`, 'Clone'], ['/lists'], ['/lists/create'], [`/lists/${resourceId}`, name],
   ['/policies'], ['/policies/create'], [`/policies/${resourceId}`, name], [`/policies/${resourceId}/edit`, 'Edit Access Policy'],
-  ['/buckets'], ['/buckets/fixture-bucket', bucket.name], ['/logs'], ['/settings'],
+  ['/buckets'], ['/buckets/fixture-bucket', bucket.name], ['/logs'], ['/analytics', 'Network intelligence'], ['/settings'],
 ];
 
 async function checkRoutes(browser, base, failures, viewport) {

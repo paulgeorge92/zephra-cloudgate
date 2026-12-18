@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-require-imports -- Standalone read-only SQLite inventory. */
 /* Read-only storage inventory for Gate U1.6. Never opens the production DB writable. */
 const fs = require('node:fs');
 const path = require('node:path');
