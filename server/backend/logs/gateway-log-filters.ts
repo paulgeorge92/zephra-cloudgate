@@ -16,7 +16,7 @@ function filterValue(value: string | undefined, valid: RegExp, name: string) {
 const resourceId = /^[a-z0-9_-]{1,255}$/i;
 const trafficTarget = /^[a-z0-9._:\[\]-]{1,255}$/i;
 
-export function gatewayLogFilters({ actions, email, deviceId, policyId, target }: GatewayLogFilterQuery): GatewayLogFilters {
+export function gatewayLogFilters({ actions, email, deviceId, policyId, target, userId }: GatewayLogFilterQuery): GatewayLogFilters {
   if (actions !== undefined && (typeof actions !== 'string' || actions.length > 128)) {
     throw new BadRequestException('Choose valid Gateway actions.');
   }
@@ -31,6 +31,7 @@ export function gatewayLogFilters({ actions, email, deviceId, policyId, target }
     deviceId: filterValue(deviceId, resourceId, 'device'),
     policyId: policy && gatewayLogPolicyId(policy),
     target: filterValue(target, trafficTarget, 'traffic target'),
+    ...(userId ? { userId: filterValue(userId, resourceId, 'user') } : {}),
   };
 }
 
@@ -60,5 +61,6 @@ export function gatewayLogFilterSql(category: GatewayLogCategory, filters?: Gate
   const device = filters?.deviceId ? Prisma.sql`AND lower(trim("device_id")) = ${filters.deviceId}` : Prisma.empty;
   const policy = filters?.policyId ? Prisma.sql`AND ${gatewayLogPolicySql(category)} = ${filters.policyId}` : Prisma.empty;
   const target = filters?.target ? Prisma.sql`AND ${gatewayLogTargetSql(category)} = ${filters.target}` : Prisma.empty;
-  return Prisma.sql`${actions} ${email} ${device} ${policy} ${target}`;
+  const user = filters?.userId ? Prisma.sql`AND lower(trim("user_id")) = ${filters.userId}` : Prisma.empty;
+  return Prisma.sql`${actions} ${email} ${device} ${policy} ${target} ${user}`;
 }

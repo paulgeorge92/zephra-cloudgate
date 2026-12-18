@@ -77,7 +77,8 @@ export default function LogFetchControl({ onFinished }: { onFinished: () => void
         {starting ? 'Starting import…' : running ? 'Fetching logs…' : 'Fetch now'}
       </button>
       {running && <p role="status" className="text-xs text-slate-400">
-        {statusUnavailable ? 'Checking import status again shortly.' : `${run.trigger === 'manual' ? 'Manual' : 'Scheduled'} import in progress`}
+        {statusUnavailable ? 'Checking import status again shortly.' :
+          `${run.trigger === 'manual' ? 'Manual' : 'Scheduled'} import in progress. Fetch now will be available when it finishes.`}
       </p>}
     </div>
   );

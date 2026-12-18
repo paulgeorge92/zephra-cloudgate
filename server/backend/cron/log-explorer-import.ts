@@ -9,13 +9,14 @@ import type { GatewayNotificationService } from '../notifications/gateway-notifi
 import type { NotificationsService } from '../notifications/notifications.service';
 import type { PrismaService } from '../prisma.service';
 import { logServerError } from '../shared/server-logging';
-import { gatewayImportCategories, type GatewayImportCategory } from '../shared/types';
+import { gatewayImportCategories, type GatewayImportCategory, type GatewayLogRun } from '../shared/types';
 import { cronJobDefinitions } from './cron.jobs';
 import { saveGatewayLogCheckpoint } from './gateway-log-storage';
 import { latestLogImportAt, nextLogImportAt } from './log-import-schedule';
 import { mapExplorerRecords } from '../cloudflare/log-explorer-records';
 import { acquireExplorerLease, dayMs, explorerWindowKey, hourMs, renewExplorerLease, saveExplorerSlice } from './log-explorer-storage';
 import { Prisma } from '@prisma/client';
+import { dirtyAnalyticsDates } from '../analytics/analytics-dirty';
 
 const maxDailyWindows = 7;
 const maxQueriesPerWindow = 2500;
@@ -49,6 +50,36 @@ export class GatewayExplorerImport {
     private readonly notifications: NotificationsService,
     private readonly email?: GatewayNotificationService,
   ) {}
+
+  async activeRun(): Promise<GatewayLogRun | null> {
+    const accountId = await this.account();
+    if (!accountId) return null;
+    const state = await this.prisma.gatewayLogExplorerState.findUnique({ where: { accountId },
+      select: { leaseToken: true, leaseUntilMs: true } });
+    if (!state?.leaseToken || !state.leaseUntilMs || state.leaseUntilMs <= BigInt(Date.now())) return null;
+    const history = await this.prisma.logImportHistory.findUnique({ where: { id: state.leaseToken },
+      select: { status: true, trigger: true, started_at: true } });
+    if (history?.status !== 'STARTED' || !['manual', 'scheduled'].includes(history.trigger ?? '')) return null;
+    return { id: state.leaseToken, trigger: history.trigger as GatewayLogRun['trigger'],
+      startedAt: history.started_at.toISOString(), status: 'running' };
+  }
+
+  async latestRun(): Promise<GatewayLogRun | null> {
+    const active = await this.activeRun();
+    if (active) return active;
+    const accountId = await this.account();
+    if (!accountId) return null;
+    const history = await this.prisma.logImportHistory.findFirst({
+      where: { accountId, job_name: job, status: { in: ['SUCCESS', 'PARTIAL', 'FAILED'] },
+        started_at: { gte: new Date(Date.now() - 7 * 86_400_000) } },
+      orderBy: { started_at: 'desc' },
+      select: { id: true, trigger: true, started_at: true, status: true, message: true },
+    });
+    if (!history || !['manual', 'scheduled'].includes(history.trigger ?? '')) return null;
+    return { id: history.id, trigger: history.trigger as GatewayLogRun['trigger'],
+      startedAt: history.started_at.toISOString(), status: history.status.toLowerCase() as 'success' | 'partial' | 'failed',
+      message: history.message ?? 'The Log Explorer import finished.' };
+  }
 
   async recoveryDue(schedule: string, now = new Date()) {
     const slot = latestLogImportAt(schedule, now);
@@ -290,6 +321,12 @@ export class GatewayExplorerImport {
       await renewExplorerLease(tx, window.accountId, window.runId);
       const finishedAt = new Date();
       await tx.gatewayLogExplorerWindow.update({ where: explorerWindowKey(window), data: { status, lastError: reason, finishedAt } });
+      if (status === 'SUCCESS' || status === 'GAP') {
+        const times: bigint[] = [];
+        for (let at = window.startMs; at < window.endMs; at += dayMs) times.push(at);
+        if (window.endMs > window.startMs) times.push(window.endMs - 1n);
+        await dirtyAnalyticsDates(tx, window.accountId, times);
+      }
       if (window.kind === 'replay') return;
       await this.recordAttempt(tx, window, status, reason, finishedAt);
       if (status === 'SUCCESS' && window.kind === 'scheduled') {

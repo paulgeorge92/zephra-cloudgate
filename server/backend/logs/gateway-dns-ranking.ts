@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 import { logServerError } from '../shared/server-logging';
 import { Prisma } from '@prisma/client';
 import type { PrismaService } from '../prisma.service';
@@ -31,7 +30,7 @@ const hourStart = (time: number) => Math.floor(time / dnsRankingHourMs) * dnsRan
 
 export function usesDnsPolicySummary({ days }: GatewayLogRange, filters?: GatewayLogFilters) {
   return dnsRankingEnabled() && rankingDays.includes(days) &&
-    !filters?.actions.length && !filters?.email && !filters?.deviceId && !filters?.policyId && !filters?.target;
+    !filters?.actions.length && !filters?.email && !filters?.deviceId && !filters?.policyId && !filters?.target && !filters?.userId;
 }
 
 function rawPolicyCounts(accountId: string, { start, end }: Bounds, byHour = false) {
@@ -208,7 +207,10 @@ export async function refreshDnsPolicyRankings(
       });
       if (!rebuilt) return 'busy';
       start = through;
-      await yieldToEventLoop();
+      // Next.js patches timers/promises.setImmediate in the shared server process.
+      // Its development patch can recurse after module reloads, so yield through
+      // the ordinary timer queue while continuing the bounded ranking rebuild.
+      await new Promise<void>(resolve => setTimeout(resolve, 0));
     }
 
     if (shouldStop()) return 'stopped';

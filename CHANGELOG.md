@@ -6,6 +6,10 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Fixed
 
+- Recognize Log Explorer Network blocked-by-rule decisions in both the SQL and TypeScript action normalizers.
+- Show Log Explorer Network allow actions as Allow instead of Other in log events, filters, and summaries.
+- Show the active account-level Log Explorer import in Logs and follow its saved outcome when Fetch now overlaps scheduled recovery, instead of reporting the lease conflict as a failed manual fetch.
+- Keep DNS ranking startup recovery from overflowing Next.js' patched promise timer, and launch the analytics worker by its explicit TypeScript or compiled JavaScript path in the shared development server.
 - Keep Windows dashboard telemetry responsive during network adapter discovery and preserve recent measured rates through brief collector stalls.
 - Roll up Gateway logs from hosted subdomains to their registered parent domain when grouping by Domain.
 - Resolve Gateway policy names when stored events use UUIDs without hyphens. Combine both formats in rankings and policy filters.
@@ -17,6 +21,7 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Changed
 
+- Gate U1.5: add verified historical application mapping and explicit owner review, canonical session reconciliation, exact published 24-hour aggregates, coherent Overview and contextual Analytics APIs, identity labels and revision-bound ranking pagination. Existing UI remains unchanged. Refine the isolated dark Analytics prototype.
 - Import daily DNS, Network, HTTP, and Network session logs through Cloudflare Log Explorer. Verify response counts, resume unfinished or missed windows, and show session bandwidth and import coverage in Logs.
 - Preserve historical Gateway logs during cutover. New HTTP events store scheme, host, and path with URL credentials, query strings, and fragments removed.
 - Refresh Top blocking DNS policies at 01:00 and 13:00 IST independently of log imports. Reuse exact counts for four preset windows and preserve on-demand filtering.
@@ -29,6 +34,8 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 - Stream Windows network counters from one hidden PowerShell process and stop it after 30 seconds without a dashboard request at the default sampling interval.
 
 ### Added
+
+- Build durable daily and hourly Gateway analytics from the four locally imported Log Explorer datasets. Rebuild affected days in a leased worker, retain source coverage and measured byte counts, rank filtered aggregates on demand, and show the published summary in Dashboard and Logs. Add bounded rebuild, pause and resume controls, three coverage-gated observations, and exact timestamp rankings that combine published interior days with raw boundary intervals. Logs can show the exact last 24 hours.
 
 - Record server errors in PM2-compatible structured logs with request or job IDs, the failing action, original stacks and causes, and credential redaction.
 - Choose the dashboard weather city from a searchable location picker in Settings. CloudGate saves the selected city and shows a timestamped last reading when Open-Meteo rate-limits a refresh.

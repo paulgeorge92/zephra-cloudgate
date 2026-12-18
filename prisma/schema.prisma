@@ -474,3 +474,157 @@ model GatewayLogExplorerWindow {
   @@index([endMs])
   @@index([runId])
 }
+
+model AnalyticsState {
+  accountId             String @id
+  leaseToken            String?
+  leaseUntilMs          BigInt?
+  backfillInitializedAt DateTime?
+  mappingHash           String?
+  pausedAt              DateTime?
+}
+
+model AnalyticsApplicationMapping {
+  id                String @id
+  accountId         String
+  applicationId     String
+  kind              String
+  normalizedKey     String
+  validFromMs       BigInt
+  verifiedThroughMs BigInt
+  retiredAtMs       BigInt?
+  provenance        String
+  historicalName    String?
+
+  @@index([accountId, kind, normalizedKey, validFromMs])
+  @@index([accountId, applicationId, retiredAtMs])
+}
+
+model AnalyticsPartition {
+  accountId          String
+  reportDate         String
+  sourceRevision     BigInt @default(0)
+  publishedRevision  BigInt @default(0)
+  definitionVersion  Int @default(1)
+  status             String @default("dirty")
+  attempts           Int @default(0)
+  nextRetryAt        DateTime?
+  excludedSessionRows BigInt @default(0)
+  publishedAt        DateTime?
+  lastError          String?
+
+  @@id([accountId, reportDate])
+  @@index([accountId, status, reportDate])
+}
+
+model AnalyticsRun {
+  id           String @id
+  accountId    String
+  trigger      String
+  status       String
+  reportDate   String?
+  startedAt    DateTime @default(now())
+  finishedAt   DateTime?
+  coreRows     Int @default(0)
+  dimensionRows Int @default(0)
+  error        String?
+
+  @@index([accountId, startedAt])
+}
+
+model AnalyticsDailyCore {
+  accountId      String
+  reportDate     String
+  dataset        String
+  userKey        String
+  deviceKey      String
+  emailKey       String
+  action         String
+  eventCount     BigInt @default(0)
+  blockedCount   BigInt @default(0)
+  uploadBytes    BigInt @default(0)
+  downloadBytes  BigInt @default(0)
+  uploadKnown    BigInt @default(0)
+  downloadKnown  BigInt @default(0)
+  lastObservedMs BigInt?
+
+  @@id([accountId, reportDate, dataset, userKey, deviceKey, emailKey, action])
+  @@index([accountId, userKey, reportDate])
+  @@index([accountId, deviceKey, reportDate])
+}
+
+model AnalyticsHourlyCore {
+  accountId      String
+  reportDate     String
+  hourStartMs    BigInt
+  dataset        String
+  userKey        String
+  deviceKey      String
+  emailKey       String
+  action         String
+  eventCount     BigInt @default(0)
+  blockedCount   BigInt @default(0)
+  uploadBytes    BigInt @default(0)
+  downloadBytes  BigInt @default(0)
+  uploadKnown    BigInt @default(0)
+  downloadKnown  BigInt @default(0)
+
+  @@id([accountId, reportDate, hourStartMs, dataset, userKey, deviceKey, emailKey, action])
+  @@index([accountId, userKey, hourStartMs])
+  @@index([accountId, deviceKey, hourStartMs])
+}
+
+model AnalyticsDailyDimension {
+  accountId      String
+  reportDate     String
+  dataset        String
+  kind           String
+  dimensionKey   String
+  userKey        String
+  deviceKey      String
+  emailKey       String
+  action         String
+  eventCount     BigInt @default(0)
+  blockedCount   BigInt @default(0)
+  uploadBytes    BigInt @default(0)
+  downloadBytes  BigInt @default(0)
+  uploadKnown    BigInt @default(0)
+  downloadKnown  BigInt @default(0)
+  lastObservedMs BigInt?
+
+  @@id([accountId, reportDate, dataset, kind, dimensionKey, userKey, deviceKey, emailKey, action])
+  @@index([accountId, kind, reportDate, dimensionKey])
+  @@index([accountId, kind, userKey, reportDate])
+  @@index([accountId, kind, deviceKey, reportDate])
+}
+
+model AnalyticsDailyMeasurement {
+  accountId   String
+  reportDate  String
+  dataset     String
+  measure     String
+  userKey     String
+  deviceKey   String
+  emailKey    String
+  sampleCount BigInt @default(0)
+  sampleSum   BigInt @default(0)
+  sampleMin   BigInt?
+  sampleMax   BigInt?
+
+  @@id([accountId, reportDate, dataset, measure, userKey, deviceKey, emailKey])
+  @@index([accountId, measure, reportDate])
+}
+
+model AnalyticsObservation {
+  accountId   String
+  ruleId      String
+  endDate     String
+  severity    String
+  title       String
+  detail      String
+  evidence    String
+  computedAt  DateTime @default(now())
+
+  @@id([accountId, ruleId, endDate])
+  @@index([accountId, endDate])
+}

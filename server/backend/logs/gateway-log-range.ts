@@ -6,7 +6,7 @@ const hourMs = 3_600_000;
 const dayMs = 24 * hourMs;
 const indiaOffsetMs = 330 * 60_000;
 
-export function gatewayLogRange(daysInput?: string, untilInput?: string) {
+export function gatewayLogRange(daysInput?: string, untilInput?: string, fromInput?: string) {
   const days = daysInput === undefined ? 30 : Number(daysInput);
   if ((daysInput !== undefined && (typeof daysInput !== 'string' || !/^\d+$/.test(daysInput))) ||
     !gatewayLogRangeDays.includes(days as GatewayLogRangeDays)) throw new BadRequestException('Invalid Gateway log date range.');
@@ -17,7 +17,11 @@ export function gatewayLogRange(daysInput?: string, untilInput?: string) {
     throw new BadRequestException('Invalid Gateway log end time.');
   }
   const end = Math.min(until, now.getTime());
-  const start = Math.max(end - days * dayMs, Number(gatewayLogRetentionCutoff(now)));
+  const explicitFrom = fromInput === undefined ? undefined : Number(fromInput);
+  if(explicitFrom !== undefined && (typeof fromInput !== 'string' || !/^\d{1,13}$/.test(fromInput) || explicitFrom >= end || end-explicitFrom > 365*dayMs)) {
+    throw new BadRequestException('Invalid Gateway log start time.');
+  }
+  const start = Math.max(explicitFrom ?? end - days * dayMs, Number(gatewayLogRetentionCutoff(now)));
   const step = days === 1 ? hourMs : days === 365 ? 7 * dayMs : dayMs;
   // The weekly grid starts on Monday at 00:00 IST.
   const offset = days === 365 ? indiaOffsetMs - 4 * dayMs : indiaOffsetMs;

@@ -44,6 +44,7 @@ export interface GatewayLogFilters {
   deviceId?: string;
   policyId?: string;
   target?: string;
+  userId?: string;
 }
 
 export type GatewayLogGroupMode = 'hostname' | 'domain';
@@ -168,6 +169,112 @@ export interface GatewaySessionUsage {
   totalBytes: string | null;
   measuredUploadSessions: number;
   measuredDownloadSessions: number;
+}
+
+export interface BackgroundAnalytics {
+  exactRange?: boolean;
+  sourceChangedDuringQuery?: boolean;
+  from: string;
+  to: string;
+  timeZone: 'Asia/Kolkata';
+  status: 'published' | 'partial' | 'unavailable';
+  publishedDays: number;
+  requestedDays: number;
+  sourceCoverage: Record<string, 'complete' | 'partial' | 'unknown'>;
+  retentionTruncated: boolean;
+  excludedSessionRows: string;
+  latestPublishedAt: string | null;
+  activeUsers: number;
+  activeDevices: number;
+  totals: { dataset: string; action: string; events: string; blocked: string; uploadBytes: string;
+    downloadBytes: string; uploadKnown: string; downloadKnown: string; lastObservedAt: string | null }[];
+  series: { granularity: 'hour' | 'day'; entries: { bucket: string; dataset: string; events: string;
+    blocked: string; uploadBytes: string; downloadBytes: string }[] };
+  measurements: { dataset: string; measure: string; sampleCount: string; sampleSum: string;
+    sampleMin: string | null; sampleMax: string | null }[];
+  ranking: { kind: string; entries: { dimensionKey: string; dataset: string; action: string; events: string;
+    blocked: string; uploadBytes: string; downloadBytes: string; uploadKnown: string; downloadKnown: string;
+    lastObservedAt: string | null }[] };
+  filters: { userId: string | null; email: string | null; deviceId: string | null; dataset: string | null; action: string | null };
+}
+
+/** Published Analytics reads use decimal integer strings for counters and bytes. */
+export interface AnalyticsReadinessQuery {
+  preset?: string;
+  start?: string;
+  end?: string;
+  userKey?: string;
+  deviceKey?: string;
+  dimension?: string;
+  dataset?: string;
+  metric?: string;
+  sort?: string;
+  action?: string;
+  limit?: string;
+  cursor?: string;
+  context?: string;
+  contextKey?: string;
+  revision?: string;
+  configuredOnly?: string;
+}
+
+export interface AnalyticsReadScope {
+  from: string;
+  to: string;
+  timeZone: string;
+  revision: string;
+  status: 'published' | 'partial' | 'stale' | 'unavailable';
+  sourceCoverage: Record<string, 'complete' | 'partial' | 'unknown'>;
+  periodCoverage: { date: string; status: string; sources: Record<string, 'complete' | 'partial' | 'unknown'> }[];
+  publishedDays: number;
+  requestedDays: number;
+  latestPublishedAt: string | null;
+  lastImportAt: string | null;
+  excludedSessionRows: string;
+  retentionTruncated: boolean;
+  filters: { userKey: string | null; deviceKey: string | null };
+}
+
+export interface AnalyticsAggregateValue {
+  key: string;
+  dataset: string;
+  action: string;
+  events: string;
+  blocked: string;
+  uploadBytes: string;
+  downloadBytes: string;
+  uploadKnown: string;
+  downloadKnown: string;
+  activeUsers: number;
+  activeDevices: number;
+  lastObservedAt: string | null;
+}
+
+export interface AnalyticsRankingResult {
+  dimension: string;
+  dataset: string;
+  metric: string;
+  sort: string;
+  sortMeaning: string;
+  context?: string;
+  contextKey?: string;
+  totalRows: number;
+  denominator: AnalyticsAggregateValue;
+  entries: (AnalyticsAggregateValue & { label: string; email?: string; logoUrl?: string | null; applicationId?: string; historical?: boolean; recordedLabel?: string })[];
+  nextCursor: string | null;
+}
+
+export interface AnalyticsOverviewResult {
+  scope: AnalyticsReadScope;
+  totals: AnalyticsAggregateValue[];
+  activeUsers: number | null;
+  activeDevices: number | null;
+  composition: AnalyticsAggregateValue[];
+  series: { granularity: string; entries: AnalyticsAggregateValue[] };
+  rankings: AnalyticsRankingResult[];
+  applicationRankingScope: string;
+  bandwidth: { eligibleSessions: string; knownUpload: string; knownDownload: string };
+  protection: { dataset: string; blocked: string; knownOutcomes: string; unknownOutcomes: string; threatCategoryBlocks: string; unknownThreatEvidence: string }[];
 }
 
 export interface GatewaySessionAnalytics extends GatewaySessionUsage {

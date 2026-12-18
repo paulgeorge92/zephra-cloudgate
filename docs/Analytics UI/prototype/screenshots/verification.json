@@ -1,0 +1,258 @@
+{
+  "layouts": [
+    {
+      "theme": "dark",
+      "width": 1425,
+      "view": "overview",
+      "scroll": 1425,
+      "heading": "Network activity"
+    },
+    {
+      "theme": "dark",
+      "width": 1425,
+      "view": "internet",
+      "scroll": 1425,
+      "heading": "Internet activity"
+    },
+    {
+      "theme": "dark",
+      "width": 1425,
+      "view": "family",
+      "scroll": 1425,
+      "heading": "Member consumption"
+    },
+    {
+      "theme": "dark",
+      "width": 1425,
+      "view": "services",
+      "scroll": 1425,
+      "heading": "Service activity"
+    },
+    {
+      "theme": "dark",
+      "width": 1425,
+      "view": "security",
+      "scroll": 1425,
+      "heading": "Block trend"
+    },
+    {
+      "theme": "dark",
+      "width": 1425,
+      "view": "diagnostics",
+      "scroll": 1425,
+      "heading": "DNS response measurements"
+    },
+    {
+      "theme": "dark",
+      "width": 753,
+      "view": "overview",
+      "scroll": 753,
+      "heading": "Network activity"
+    },
+    {
+      "theme": "dark",
+      "width": 753,
+      "view": "internet",
+      "scroll": 753,
+      "heading": "Internet activity"
+    },
+    {
+      "theme": "dark",
+      "width": 753,
+      "view": "family",
+      "scroll": 753,
+      "heading": "Member consumption"
+    },
+    {
+      "theme": "dark",
+      "width": 753,
+      "view": "services",
+      "scroll": 753,
+      "heading": "Service activity"
+    },
+    {
+      "theme": "dark",
+      "width": 753,
+      "view": "security",
+      "scroll": 753,
+      "heading": "Block trend"
+    },
+    {
+      "theme": "dark",
+      "width": 753,
+      "view": "diagnostics",
+      "scroll": 753,
+      "heading": "DNS response measurements"
+    },
+    {
+      "theme": "dark",
+      "width": 375,
+      "view": "overview",
+      "scroll": 375,
+      "heading": "Network activity"
+    },
+    {
+      "theme": "dark",
+      "width": 375,
+      "view": "internet",
+      "scroll": 375,
+      "heading": "Internet activity"
+    },
+    {
+      "theme": "dark",
+      "width": 375,
+      "view": "family",
+      "scroll": 375,
+      "heading": "Member consumption"
+    },
+    {
+      "theme": "dark",
+      "width": 375,
+      "view": "services",
+      "scroll": 375,
+      "heading": "Service activity"
+    },
+    {
+      "theme": "dark",
+      "width": 375,
+      "view": "security",
+      "scroll": 375,
+      "heading": "Block trend"
+    },
+    {
+      "theme": "dark",
+      "width": 375,
+      "view": "diagnostics",
+      "scroll": 375,
+      "heading": "DNS response measurements"
+    },
+    {
+      "theme": "light",
+      "width": 1425,
+      "view": "overview",
+      "scroll": 1425,
+      "heading": "Network activity"
+    },
+    {
+      "theme": "light",
+      "width": 1425,
+      "view": "internet",
+      "scroll": 1425,
+      "heading": "Internet activity"
+    },
+    {
+      "theme": "light",
+      "width": 1425,
+      "view": "family",
+      "scroll": 1425,
+      "heading": "Member consumption"
+    },
+    {
+      "theme": "light",
+      "width": 1425,
+      "view": "services",
+      "scroll": 1425,
+      "heading": "Service activity"
+    },
+    {
+      "theme": "light",
+      "width": 1425,
+      "view": "security",
+      "scroll": 1425,
+      "heading": "Block trend"
+    },
+    {
+      "theme": "light",
+      "width": 1425,
+      "view": "diagnostics",
+      "scroll": 1425,
+      "heading": "DNS response measurements"
+    },
+    {
+      "theme": "light",
+      "width": 753,
+      "view": "overview",
+      "scroll": 753,
+      "heading": "Network activity"
+    },
+    {
+      "theme": "light",
+      "width": 753,
+      "view": "internet",
+      "scroll": 753,
+      "heading": "Internet activity"
+    },
+    {
+      "theme": "light",
+      "width": 753,
+      "view": "family",
+      "scroll": 753,
+      "heading": "Member consumption"
+    },
+    {
+      "theme": "light",
+      "width": 753,
+      "view": "services",
+      "scroll": 753,
+      "heading": "Service activity"
+    },
+    {
+      "theme": "light",
+      "width": 753,
+      "view": "security",
+      "scroll": 753,
+      "heading": "Block trend"
+    },
+    {
+      "theme": "light",
+      "width": 753,
+      "view": "diagnostics",
+      "scroll": 753,
+      "heading": "DNS response measurements"
+    },
+    {
+      "theme": "light",
+      "width": 375,
+      "view": "overview",
+      "scroll": 375,
+      "heading": "Network activity"
+    },
+    {
+      "theme": "light",
+      "width": 375,
+      "view": "internet",
+      "scroll": 375,
+      "heading": "Internet activity"
+    },
+    {
+      "theme": "light",
+      "width": 375,
+      "view": "family",
+      "scroll": 375,
+      "heading": "Member consumption"
+    },
+    {
+      "theme": "light",
+      "width": 375,
+      "view": "services",
+      "scroll": 375,
+      "heading": "Service activity"
+    },
+    {
+      "theme": "light",
+      "width": 375,
+      "view": "security",
+      "scroll": 375,
+      "heading": "Block trend"
+    },
+    {
+      "theme": "light",
+      "width": 375,
+      "view": "diagnostics",
+      "scroll": 375,
+      "heading": "DNS response measurements"
+    }
+  ],
+  "interactions": "Member filter, ranking metric, pagination, sorting, detail, Logs drill-down, Escape, byte reconciliation, unique session facts",
+  "errors": []
+}

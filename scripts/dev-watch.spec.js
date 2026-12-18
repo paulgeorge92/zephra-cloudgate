@@ -82,6 +82,7 @@ function seedTraffic(db, table, datetime, accountId) {
 }
 
 const explorerMigration = '20261211000000_ingest_log_explorer';
+const analyticsMigrations = ['20261211010000_background_analytics', '20261211020000_background_analytics_observations', '20261217010000_analytics_mapping_readiness'];
 
 function prismaDatabaseFixture(t, omit = []) {
   const root = path.join(__dirname, '..');
@@ -93,7 +94,7 @@ function prismaDatabaseFixture(t, omit = []) {
   const initializer = path.join(scripts, 'init-sqlite.js');
   copyFileSync(path.join(__dirname, 'init-sqlite.js'), initializer);
   const migrations = path.join(fixture, 'prisma', 'migrations');
-  cpSync(sourceMigrations, migrations, { recursive: true, filter: entry => !omit.includes(path.basename(entry)) });
+  cpSync(sourceMigrations, migrations, { recursive: true, filter: entry => ![...analyticsMigrations, ...omit].includes(path.basename(entry)) });
   const dbPath = path.join(fixture, 'prisma-managed.db');
   const env = { ...process.env, DATABASE_URL: 'file:' + dbPath, NODE_PATH: path.join(root, 'node_modules') };
   delete env.NODE_OPTIONS;
@@ -213,7 +214,7 @@ test('SQLite startup provisions traffic tables on fresh and legacy databases wit
   const oldInitializer = path.join(prior, 'scripts', 'init-sqlite.js');
   copyFileSync(initializer, oldInitializer);
   cpSync(path.join(root, 'prisma', 'migrations'), path.join(prior, 'prisma', 'migrations'),
-    { recursive: true, filter: file => path.basename(file) !== explorerMigration });
+    { recursive: true, filter: file => ![explorerMigration, ...analyticsMigrations].includes(path.basename(file)) });
   const priorEnv = { ...process.env, DATABASE_URL: 'file:' + legacy, NODE_PATH: path.join(root, 'node_modules') };
   delete priorEnv.NODE_OPTIONS;
   const oldInit = spawnSync(process.execPath, [oldInitializer], { cwd: prior, env: priorEnv, encoding: 'utf8', timeout: 10000 });
@@ -368,6 +369,37 @@ test('failed managed migrations roll back both schema changes and history', t =>
     assert.ok(!columns.includes('managedResources') && !columns.includes('deletionProgress'));
     assert.equal(db.prepare('SELECT count(*) AS count FROM "_prisma_migrations" WHERE migration_name = ?').get(upgrade).count, 0);
   });
+});
+
+test('analytics readiness upgrade preserves raw records and old publication, queues verified rebuild', async t => {
+  const { inspect, run, cwd, env } = prismaDatabaseFixture(t);
+  const source = path.join(__dirname, '..', 'prisma', 'migrations');
+  for (const name of analyticsMigrations.slice(0, 2)) cpSync(path.join(source, name), path.join(cwd, 'prisma', 'migrations', name), { recursive: true });
+  const before = run();
+  assert.equal(before.status, 0, before.stderr);
+  inspect(db => {
+    db.prepare(`INSERT INTO "AnalyticsPartition"(accountId,reportDate,sourceRevision,publishedRevision,status)
+      VALUES ('fixture','2026-12-10',3,3,'published')`).run();
+    db.prepare(`INSERT INTO "CloudflareNetworkSession"(id,sourceAccountId,eventTimeMs,sourceDatetime,importedAt,sessionId,sessionEndMs,bytesSent,bytesReceived)
+      VALUES ('session-fixture','fixture',1,'2026-12-10',CURRENT_TIMESTAMP,'native',1,12,34)`).run();
+    db.prepare(`INSERT INTO "AnalyticsDailyCore"(accountId,reportDate,dataset,userKey,deviceKey,emailKey,action,eventCount,uploadBytes,downloadBytes)
+      VALUES ('fixture','2026-12-10','sessions','unknown:user','unknown:device','unknown:email','Completed',1,12,34)`).run();
+  });
+  const backupPath = path.join(cwd, 'pre-readiness.db');
+  const live = new Database(env.DATABASE_URL.slice(5), { readonly: true, fileMustExist: true });
+  try { await live.backup(backupPath); } finally { live.close(); }
+  const name = analyticsMigrations[2];
+  cpSync(path.join(source, name), path.join(cwd, 'prisma', 'migrations', name), { recursive: true });
+  for (let i=0;i<2;i++) { const result=run(); assert.equal(result.status,0,result.stderr); }
+  inspect(db => {
+    assert.deepEqual(db.prepare('SELECT bytesSent,bytesReceived FROM CloudflareNetworkSession WHERE id=?').get('session-fixture'), { bytesSent:12,bytesReceived:34 });
+    assert.deepEqual(db.prepare('SELECT sourceRevision,publishedRevision,status FROM AnalyticsPartition WHERE accountId=?').get('fixture'), { sourceRevision:4,publishedRevision:3,status:'dirty' });
+    assert.deepEqual(db.prepare('SELECT uploadBytes,downloadBytes FROM AnalyticsDailyCore WHERE accountId=?').get('fixture'), { uploadBytes:12,downloadBytes:34 });
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM AnalyticsApplicationMapping').get().n,0);
+    assert.equal(db.pragma('quick_check',{simple:true}),'ok');
+  });
+  const backup=new Database(backupPath,{readonly:true,fileMustExist:true});
+  try{assert.equal(backup.prepare('SELECT sourceRevision FROM AnalyticsPartition WHERE accountId=?').get('fixture').sourceRevision,3);assert.equal(backup.pragma('quick_check',{simple:true}),'ok');}finally{backup.close();}
 });
 
 test('an unresolved Prisma migration stops startup without changing existing records', t => {

@@ -5,6 +5,7 @@ import { Calendar, Grid, Network, Smartphone, Cloud, HardDrive, Usb, Server, Wif
 import AppLayout from '@/components/layout/AppLayout';
 import { DonutChart, MiniCalendar, NetworkSparkline, StorageBar } from '@/components/dashboard/Charts';
 import WeatherWidget from '@/components/dashboard/WeatherWidget';
+import DashboardActivitySummary from '@/components/dashboard/DashboardActivitySummary';
 import { getDashboard, getSystemStats, getMe, getStorageStats, getUnreadNotifications, markNotificationRead } from '@/lib/api';
 import LoadingScreen from '@/components/common/LoadingScreen';
 import { DashboardSummary, SystemStats, User as AppUser, DiskStats, SYSTEM_STATS_INTERVAL_MS } from '@shared/types';
@@ -173,7 +174,7 @@ export default function DashboardPage() {
       {/* Header */}
       <header className="flex flex-wrap gap-6 justify-between items-start mb-8">
         <div className="min-w-0">
-          <h1 className="mb-1.5 text-3xl font-bold break-words text-white">{getGreeting()}, {user?.name || user?.email?.split('@')[0] || 'Admin'}</h1>
+          <h1 className="mb-1.5 text-3xl font-bold wrap-break-word text-white">{getGreeting()}, {user?.name || user?.email?.split('@')[0] || 'Admin'}</h1>
           <p className="flex flex-wrap items-center gap-2 text-sm text-slate-400">
             <Calendar className="w-4 h-4" /> {formatDate(now)}
             <span className="mx-1">•</span>
@@ -192,8 +193,8 @@ export default function DashboardPage() {
         ) : (
           <div className="divide-y divide-white/5">
             {notifications.slice(0, 5).map((n: any) => (
-              <button key={n.id} onClick={() => handleClickNotification(n.id)} className="flex w-full flex-wrap items-start justify-between gap-2 py-2 text-left hover:bg-white/[0.02]">
-                <div className="min-w-0 break-words">
+              <button key={n.id} onClick={() => handleClickNotification(n.id)} className="flex w-full flex-wrap items-start justify-between gap-2 py-2 text-left hover:bg-white/2">
+                <div className="min-w-0 wrap-break-word">
                   <div className="text-sm font-medium text-white">{n.title}</div>
                   <div className="text-xs text-slate-400">{n.message}</div>
                 </div>
@@ -221,6 +222,7 @@ export default function DashboardPage() {
       </section>
 
       {/* Main charts row */}
+      <DashboardActivitySummary />
       <section className="mb-6 grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-[minmax(11rem,2fr)_minmax(13rem,3fr)_minmax(0,3fr)_minmax(0,4fr)]">
         {/* Calendar */}
         <div className="glass-panel p-4 sm:p-5">
@@ -238,7 +240,7 @@ export default function DashboardPage() {
         </div>
 
         {/* Storage */}
-        <div className="glass-panel min-w-0 p-4 sm:p-5">
+        <div className="glass-panel min-w-0 p-4 sm:p-5 max-h-none sm:max-h-[253px] sm:overflow-y-auto">
           <h3 className="text-xs font-bold text-slate-500 tracking-widest uppercase mb-5 flex justify-between">
             Storage <span className="text-pink-400">💾</span>
           </h3>
@@ -268,7 +270,7 @@ export default function DashboardPage() {
         {/* Network */}
         <div className="glass-panel flex min-w-0 flex-col p-4 sm:p-5">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-xs font-bold tracking-widest break-words text-slate-500 uppercase">Network IP: {system?.network?.interfaceAddress.ipv4}</h3>
+            <h3 className="text-xs font-bold tracking-widest wrap-break-word text-slate-500 uppercase">Network IP: {system?.network?.interfaceAddress.ipv4}</h3>
             <span className="flex min-w-0 items-center gap-1 rounded-full border border-[#f38020]/30 bg-[#f38020]/20 px-3 py-1 text-[10px] font-bold tracking-wider break-all text-orange-300 uppercase">
               {
                 system?.network?.interfaceName == "Wi-Fi" ? <Wifi className="w-4 h-4" /> : <EthernetPort className="w-4 h-4" />
@@ -304,7 +306,7 @@ export default function DashboardPage() {
             { name: 'Firewall', icon: '🛡️', href: '/firewall' },
           ].map(app => (
             <a key={app.name} href={app.href}
-              className="group w-24 h-24 rounded-2xl bg-white/[0.02] border border-white/[0.08] flex flex-col items-center justify-center gap-2 transition-all duration-300 hover:border-[#f38020]/50 hover:bg-white/[0.05] hover:shadow-[0_0_20px_rgba(243,128,32,0.15)] hover:-translate-y-1">
+              className="group w-24 h-24 rounded-2xl bg-white/2 border border-white/8 flex flex-col items-center justify-center gap-2 transition-all duration-300 hover:border-[#f38020]/50 hover:bg-white/5 hover:shadow-[0_0_20px_rgba(243,128,32,0.15)] hover:-translate-y-1">
               <div className="text-2xl">{app.icon}</div>
               <span className="text-[11px] font-medium text-slate-300 group-hover:text-white transition-colors">{app.name}</span>
             </a>

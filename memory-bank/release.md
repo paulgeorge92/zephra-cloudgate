@@ -131,6 +131,18 @@ node 'C:\Apps\.cloudgate-update-<installation-id>\<job-id>\worker.cjs' 'C:\Apps\
 
 Use the prior release and its database backup together for manual recovery. Keep the retained files until you have checked the deployed version and verified your backup. A recovery run requires the update worker to have stopped.
 
+## Background analytics upgrade
+
+The analytics engine adds two SQLite migrations. The first creates durable work state and aggregate tables; the second creates observations. Both are additive and retain existing Gateway logs. The release updater applies them to its SQLite backup copy before switching versions. For a manual deployment, stop the app, take a SQLite-consistent backup, deploy the new release, run `npm run db:init` with the production `DATABASE_URL`, then restart the single PM2 process. Do not edit either migration after it has been applied.
+
+The first startup scans retained raw dates and queues background builds. This can take time and needs free disk space for derived tables and the backup. Logs Overview shows published, queued and failed dates. Use **Pause analytics** to stop new builds while keeping raw log ingestion and the existing log views available. Resume or rebuild a bounded date range there after resolving an error. See [engine behavior and limits](../docs/Background-Analytics-Engine.md).
+
 ## Docker
 
 The separate Dockerfile uses Node 22 on Debian. Compose builds the image locally, loads `.env`, maps the configured port, and persists `./data` at `/app/data`. The container initializes SQLite before starting the custom server. Production Compose update and amd64 verification are tracked under OPS-09.
+
+### Gate U1.5 analytics upgrade
+
+The additional migration `20261217010000_analytics_mapping_readiness` creates derived historical application mapping metadata and marks old definition-1 partitions dirty. The previous raw logs and publications remain stored. New analytics reads wait for definition-2 publication. Back up the production SQLite database using the existing updater or SQLite backup API and verify free disk space before an approved upgrade. First startup uses the existing worker to rebuild retained date partitions in the background. Historical service attribution remains unknown until verified evidence exists. The mapping review endpoint provides a read-only candidate review and a separate explicit preview/confirmation operation; use confirmation only for an owner-verified historical interval. Do not execute this process automatically.
+
+Rollback must include a compatible migration set. Older installers reject unknown migration history, so use a rollback package with the current migration files and compatible prior application code, or the documented pre-upgrade backup recovery when the owner accepts the recovery point. Preserve post-upgrade raw records and arrange replay/reconciliation before restoring an older backup. No table drop is required for an application rollback. Refer to [U1.5 completion report](../docs/Analytics%20UI/U1.5-Completion-Report.md) for the validation and storage measurements.

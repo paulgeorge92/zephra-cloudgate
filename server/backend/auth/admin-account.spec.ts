@@ -23,6 +23,7 @@ import { FirewallModule } from '../firewall/firewall.module';
 import { DevicesModule } from '../devices/devices.module';
 import { DeviceProfilesModule } from '../device-profiles/device-profiles.module';
 import { LogsModule } from '../logs/logs.module';
+import { AnalyticsReferenceLabels } from '../analytics/analytics-readiness.controller';
 import { DashboardModule } from '../dashboard/dashboard.module';
 import { R2Module } from '../r2/r2.module';
 import { R2MultipartService } from '../r2/r2-multipart.service';
@@ -221,6 +222,7 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
     assert.equal((await request('GET', '/users', undefined, token)).status, 403);
     assert.equal((await request('GET', '/logs/events?category=dns', undefined, token)).status, 403);
     assert.equal((await request('GET', '/logs/insights', undefined, token)).status, 403);
+    assert.equal((await request('GET', '/analytics/overview', undefined, token)).status, 403);
     verified = true;
     assert.equal((await request('POST', '/setup/verify', undefined, token)).data.success, true);
     assert.equal((await request('GET', '/users', undefined, token)).status, 403);
@@ -549,6 +551,17 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
     assert.equal((await request('PATCH', '/logs/schedule', { expression: '0 12 * * *' })).status, 401);
     assert.equal((await request('GET', '/logs/import-run')).status, 401);
     assert.equal((await request('POST', '/logs/import-run')).status, 401);
+    for(const path of ['overview','internet','rankings','entities','details/user/cf-user:fixture','diagnostics','security','mapping-review']) {
+      assert.equal((await request('GET', '/analytics/'+path)).status,401);
+    }
+    assert.equal((await request('POST','/analytics/mapping-review/verify',{})).status,401);
+    const labelCache=t.mock.method(app.get(AnalyticsReferenceLabels),'get',()=>({}));
+    try {
+      const overview=await fetch(base+'/analytics/overview',{headers:{Authorization:'Bearer '+token}});
+      assert.equal(overview.status,200);assert.equal(overview.headers.get('cache-control'),'no-store');
+      assert.equal((await overview.json()).result.scope.status,'unavailable');
+      assert.equal((await request('GET','/analytics/rankings?dimension=unsafe',undefined,token)).status,400);
+    } finally { labelCache.mock.restore(); }
     const logsDatabase = app.get(PrismaService);
     const windowEnd = new Date('2026-12-06T18:30:00.000Z');
     const lastSuccessfulFetchAt = new Date('2026-12-06T18:32:10.000Z');

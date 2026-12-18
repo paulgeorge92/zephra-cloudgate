@@ -19,6 +19,7 @@ export interface GatewayLogQuery extends GatewayLogFilterQuery {
   cursor?: string;
   days?: string;
   until?: string;
+  from?: string;
   grouping?: string;
   group?: string;
   columns?: string;
@@ -40,7 +41,7 @@ export class LogsService {
 
   async getEvents(category: string, cursor?: string, days?: string, until?: string, query: GatewayLogQuery = {}) {
     const selected = this.activityCategory(category);
-    const range = days === undefined && until === undefined ? undefined : gatewayLogRange(days, until);
+    const range = days === undefined && until === undefined && query.from === undefined ? undefined : gatewayLogRange(days, until, query.from);
     const group = query.grouping === undefined && query.group === undefined ? undefined :
       { mode: logGroupMode(query.grouping), key: logGroupKey(query.group) };
     return readGatewayEvents(this.prisma, await this.activityAccountId(), selected, cursor, range,
@@ -50,15 +51,15 @@ export class LogsService {
   async getGroups(category: string, query: GatewayLogQuery) {
     const selected = this.activityCategory(category);
     const mode = logGroupMode(query.grouping);
-    const range = gatewayLogRange(query.days, query.until);
+    const range = gatewayLogRange(query.days, query.until, query.from);
     const filters = gatewayLogFilters(query);
     return readGatewayGroups(this.prisma, await this.activityAccountId(), selected, mode, range, filters, query.cursor);
   }
 
   async exportEvents(category: string, query: GatewayLogQuery) {
     const selected = this.activityCategory(category);
-    const range = gatewayLogRange(query.days, query.until);
-    if (Number(query.days) > gatewayLogExportLimits.days) {
+    const range = gatewayLogRange(query.days, query.until, query.from);
+    if (range.end - range.start > gatewayLogExportLimits.days * 86_400_000) {
       throw new BadRequestException(`Choose a date range of ${gatewayLogExportLimits.days} days or less to export Gateway logs.`);
     }
     const columns = gatewayExportColumns(selected, query.columns);

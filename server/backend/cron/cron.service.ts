@@ -15,6 +15,7 @@ import { dnsRankingEnabled, dnsRankingHourMs } from '../logs/gateway-dns-ranking
 import { pm2Maintenance } from '../updates/update-worker';
 import { dnsRankingSchedule, GatewayDnsRankingJob } from './gateway-dns-ranking.job';
 import { logServerError, outsideLogScope, runWithJob } from '../shared/server-logging';
+import { AnalyticsService } from '../analytics/analytics.service';
 
 const maxTimerDelay = 2_147_483_647;
 const scheduleKey = 'gateway_log_import_schedule';
@@ -48,6 +49,7 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
     @Optional() private readonly gatewayNotifications?: GatewayNotificationService,
     @Optional() private readonly serviceMonitor?: ServiceMonitorService,
     @Optional() private readonly dnsRankings?: GatewayDnsRankingJob,
+    @Optional() private readonly analytics?: AnalyticsService,
   ) {
     this.explorerImport = new GatewayExplorerImport(prisma, cloudflareService, notificationsService, gatewayNotifications);
   }
@@ -55,6 +57,7 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
   async onModuleInit() {
     this.scheduleJob('Gateway log retention', '0 0 * * *', async () => {
       const removed = await pruneGatewayLogs(this.prisma);
+      if (removed) this.analytics?.wake();
       this.logger.log(`Pruned ${removed} expired Gateway log events.`);
     });
     if (this.gatewayNotifications) {
@@ -157,11 +160,16 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
     return this.getSchedule();
   }
 
-  getRunStatus() {
+  async getRunStatus() {
+    const persisted = await this.explorerImport.latestRun();
+    if (!this.runStatus) return persisted;
+    if (persisted && Date.parse(persisted.startedAt) >= Date.parse(this.runStatus.startedAt)) return persisted;
     return this.runStatus;
   }
 
-  startManualImport() {
+  async startManualImport() {
+    const active = await this.explorerImport.activeRun();
+    if (active) return { started: false, run: active };
     const started = Boolean(this.beginImport('manual', new Date()));
     return { started, run: this.runStatus };
   }
@@ -176,6 +184,7 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
       try {
         const outcome = await this.runCloudflare24HrLogs(cutoff, trigger === 'scheduled', run.id, controller.signal);
         this.runStatus = { ...run, ...outcome };
+        this.analytics?.wake();
       } catch (error) {
         this.runStatus = { ...run, status: 'failed', message: 'CloudGate could not complete the Gateway log import.' };
         logServerError('CronService.beginImport', error);

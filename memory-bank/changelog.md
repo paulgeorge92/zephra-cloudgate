@@ -195,3 +195,5 @@ This is the durable feature/change ledger requested for the memory bank. Dates r
 - Added the Next application-health route and application detail page.
 - Expanded application creation/detail behavior and related shared types.
 
+
+- Gate U1.5 (ANA-02): add historical service mapping and owner confirmation, reconcile canonical sessions once, publish exact compatible import-window aggregates, expose revision-bound Analytics read contracts, and refine the isolated Graphite Ember prototype. Production UI development remains pending Gate U2.

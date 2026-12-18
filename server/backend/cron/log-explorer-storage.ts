@@ -5,6 +5,7 @@ import { gatewayLogRetentionCutoff, gatewayLogTableNames, networkSessionTable } 
 import type { GatewayImportCategory } from '../shared/types';
 import { explorerIso } from '../cloudflare/log-explorer';
 import type { ExplorerRecord } from '../cloudflare/log-explorer-records';
+import { dirtyAnalyticsDates, relatedSessionEnds } from '../analytics/analytics-dirty';
 
 export const explorerLeaseMs = 180_000n;
 export const dayMs = 86_400_000n;
@@ -51,6 +52,8 @@ export async function saveExplorerSlice(
     await renewExplorerLease(tx, window.accountId, window.runId);
     let inserted = 0;
     const dnsTimes: bigint[] = [];
+    const changedTimes: bigint[] = [];
+    const changedSessions: string[] = [];
     if (keep.length) {
       const fields = Object.keys(keep[0]);
       const columns = Prisma.join(fields.map(identifier));
@@ -59,16 +62,22 @@ export async function saveExplorerSlice(
         const values = keep.slice(offset, offset + batchSize).map(row =>
           Prisma.sql`(${Prisma.join(fields.map(field => typeof row[field] === 'boolean' ? Number(row[field]) : row[field]))})`);
         const statement = Prisma.sql`INSERT INTO ${table} (${columns}) VALUES ${Prisma.join(values)} ON CONFLICT ("id") DO NOTHING`;
-        if (category === 'dns') {
-          const changed = await tx.$queryRaw<{ eventTimeMs: bigint }[]>`${statement} RETURNING "eventTimeMs"`;
-          inserted += changed.length;
-          for (const row of changed) dnsTimes.push(row.eventTimeMs);
-        } else {
-          inserted += await tx.$executeRaw(statement);
+        const changed = await tx.$queryRaw<{ eventTimeMs: bigint; sessionKey: string | null; sessionEndMs: bigint | null }[]>`
+          ${statement} RETURNING "eventTimeMs",
+            ${category === 'network' || category === 'http' ? Prisma.sql`"session_id"` : category === 'sessions' ? Prisma.sql`"sessionId"` : Prisma.sql`NULL`} AS "sessionKey",
+            ${category === 'sessions' ? Prisma.sql`"sessionEndMs"` : Prisma.sql`NULL`} AS "sessionEndMs"
+        `;
+        inserted += changed.length;
+        for (const row of changed) {
+          changedTimes.push(row.sessionEndMs ?? row.eventTimeMs);
+          if (category === 'dns') dnsTimes.push(row.eventTimeMs);
+          if (row.sessionKey && category !== 'dns') changedSessions.push(row.sessionKey);
         }
       }
     }
     await invalidateDnsRankingHours(tx, window.accountId, dnsTimes);
+    if (changedSessions.length) changedTimes.push(...await relatedSessionEnds(tx, window.accountId, changedSessions));
+    await dirtyAnalyticsDates(tx, window.accountId, changedTimes);
     const duplicates = keep.length - inserted;
     const ignored = rows.length - keep.length;
     await tx.gatewayLogExplorerWindow.update({

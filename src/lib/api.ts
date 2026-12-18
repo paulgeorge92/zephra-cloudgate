@@ -1,6 +1,7 @@
 import axios, { isAxiosError } from 'axios';
 import { R2_BINARY_CONTENT_TYPE, R2_OBJECT_CONTENT_TYPE_HEADER } from '@shared/r2-objects';
 import type { GatewayLogColumn } from '@shared/gateway-log-columns';
+import type { BackgroundAnalytics } from '@shared/types';
 import type { AccessGrantEmailHistory } from '@shared/types';
 import type { AppUpdateJob, AppUpdateStatus } from '@shared/types';
 import type { DashboardWeather, WeatherLocation } from '@shared/types';
@@ -110,6 +111,23 @@ export const completeSetup = () => api.post<RequestResponse<SetupVerificationRes
 
 //#region Dashboard API requests
 export const getDashboard = () => api.get<RequestResponse<DashboardSummary>>('/api/v1/dashboard');
+
+export const getBackgroundAnalytics = (query: { start: string; end: string; kind?: string; dataset?: string;
+  userId?: string; email?: string; deviceId?: string; action?: string; limit?: number }, signal?: AbortSignal) =>
+  api.get<RequestResponse<BackgroundAnalytics>>('/api/v1/logs/background-analytics', { params: query, signal });
+export const getExactBackgroundAnalytics = (query: { startAt: string; endAt: string; kind?: string; dataset?: string;
+  userId?: string; email?: string; deviceId?: string; action?: string; limit?: number }, signal?: AbortSignal) =>
+  api.get<RequestResponse<BackgroundAnalytics>>('/api/v1/logs/background-analytics/exact', { params: query, signal });
+export const getBackgroundAnalyticsStatus = (signal?: AbortSignal) =>
+  api.get<RequestResponse<{ counts: Record<string, number>; lastPublished: unknown; lastRun: unknown;
+    pausedAt: string | null; backfillInitializedAt: string | null }>>('/api/v1/logs/analytics-status', { signal });
+export const queueBackgroundAnalyticsRebuild = (start: string, end: string) =>
+  api.post<RequestResponse<{ queued: number }>>('/api/v1/logs/analytics-rebuild', { start, end });
+export const setBackgroundAnalyticsPaused = (paused: boolean) =>
+  api.post<RequestResponse<{ paused: boolean }>>(`/api/v1/logs/analytics-${paused ? 'pause' : 'resume'}`);
+export const getBackgroundAnalyticsObservations = (signal?: AbortSignal) =>
+  api.get<RequestResponse<{ ruleId: string; severity: string; title: string; detail: string; computedAt: string }[]>>(
+    '/api/v1/logs/analytics-observations', { signal });
 export const getSystemStats = (signal?: AbortSignal) =>
   api.get<RequestResponse<SystemStats>>('/api/v1/dashboard/system', { signal });
 export const getStorageStats = () => api.get<RequestResponse<DiskStats[]>>('/api/v1/dashboard/storage');

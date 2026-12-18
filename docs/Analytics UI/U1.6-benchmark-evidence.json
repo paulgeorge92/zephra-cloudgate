@@ -1,0 +1,7 @@
+{
+  "host": {"platform": "win32", "arch": "x64", "cpu": "Intel(R) Core(TM) Ultra 5 125H", "logicalProcessors": 18, "memoryBytes": 16766066688, "node": "v24.22.1", "sqlite": "3.53.2", "productionHardware": false},
+  "runs": [
+    {"name":"four-dataset-1.5m","raw":{"dns":1500000,"network":146000,"http":73000,"sessions":73000},"sourceBytes":742985728,"finalBytes":5321900032,"buildTotalMs":264081,"buildP95Ms":884,"peakRssBytes":579448832,"concurrentReadP95Ms":22.3,"parity":true,"quickCheck":"ok","annualScope":"partial"},
+    {"name":"dns-only-5m","raw":{"dns":5000000},"sourceBytes":2098696192,"finalBytes":7598379008,"buildTotalMs":392670,"buildP50Ms":1108,"buildP95Ms":1303,"buildMaxMs":1755,"dimensionRows":5657810,"exact24hMs":412.11,"rankingMs":[1565.22,543.75,520.37,516.48,511.33],"exactLongRangeMs":[15680.29,2730.84],"parity":true,"quickCheck":"ok"}
+  ]
+}

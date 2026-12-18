@@ -14,6 +14,7 @@ import LogActivity from './log-activity';
 import LogFilters, { noLogFilters } from './log-filters';
 import LogHistory from './log-history';
 import LogSessionUsage from './log-session-usage';
+import LogBackgroundAnalytics from './log-background-analytics';
 import { logLabels, withDrilldown, type LogDrilldown, type LogNames } from './log-ui';
 
 const views = ['overview', ...gatewayLogCategories, 'history'] as const;
@@ -105,7 +106,7 @@ function LogsContent() {
           {view !== 'history' && <label className="flex items-center gap-2 text-slate-400">
             <CalendarDays aria-hidden size={16} />
             <span className="sr-only">Log date range</span>
-            <select className="input-dark min-h-9 py-1.5 pr-3 text-sm [color-scheme:dark]" value={days}
+            <select className="input-dark min-h-9 py-1.5 pr-3 text-sm scheme-dark" value={days}
               onChange={event => { setDays(Number(event.target.value) as GatewayLogRangeDays); setUntil(Date.now()); }}>
               {gatewayLogRangeDays.map(range => <option key={range} value={range}>{range === 1 ? 'Last 24 hours' : `Last ${range} days`}</option>)}
             </select>
@@ -125,6 +126,7 @@ function LogsContent() {
               drilldown={drilldown?.category === value ? drilldown : undefined} onSelect={setView}
               onDrilldown={selectDrilldown} onClearDrilldown={() => setDrilldown(undefined)} />}
           {value === 'overview' && <>
+            <LogBackgroundAnalytics filters={filters} names={names} />
             <LogSessionUsage key={dataKey} days={days} until={until} />
             <LogImportStatus {...importStatus} />
           </>}

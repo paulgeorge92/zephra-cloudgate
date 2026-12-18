@@ -279,26 +279,53 @@ test('retention runs at midnight IST even when the import schedule is invalid', 
   assert.equal(remove.mock.callCount(), 0);
   t.mock.timers.tick(1);
   await new Promise<void>(resolve => setImmediate(resolve));
-  assert.equal(removeDns.mock.callCount(), 1);
-  assert.equal(remove.mock.callCount(), 3);
+  assert.equal(removeDns.mock.callCount(), 4);
+  assert.equal(remove.mock.callCount(), 0);
 });
 
 test('manual fetch starts in the background and subsequent clicks share the active import', async t => {
   const { prisma, service } = await fixture(t);
   t.mock.timers.enable({ apis: ['Date'], now: firstCutoff });
-  const first = service.startManualImport();
+  const first = await service.startManualImport();
   assert.ok(first.started && first.run?.status === 'running');
-  assert.deepEqual(service.startManualImport(), { started: false, run: first.run });
-  for (let attempt = 0; service.getRunStatus()?.status === 'running' && attempt < 100; attempt += 1) {
+  assert.deepEqual(await service.startManualImport(), { started: false, run: first.run });
+  for (let attempt = 0; (await service.getRunStatus())?.status === 'running' && attempt < 100; attempt += 1) {
     await new Promise(resolve => setTimeout(resolve, 10));
   }
-  assert.equal(service.getRunStatus()?.status, 'success');
+  assert.equal((await service.getRunStatus())?.status, 'success');
   assert.equal(await prisma.gatewayLogCheckpoint.count(), 4);
   assert.equal(await prisma.logImportHistory.count(), 1);
   const history = await new LogsService(new CloudflareService(prisma), prisma).getImportHistory();
   assert.equal(history.runs[0].id, first.run.id);
   assert.equal(history.runs[0].trigger, 'manual');
   assert.equal(history.runs[0].status, 'success');
+});
+
+test('manual fetch follows a scheduled import holding the account lease', async t => {
+  const { prisma, service } = await fixture(t);
+  const id = 'scheduled-lease-test';
+  const started = new Date(Date.now() - 60_000);
+  const until = BigInt(Date.now() + 120_000);
+  await prisma.gatewayLogExplorerState.create({ data: {
+    accountId, cutoverMs: BigInt(started.getTime()), firstSlotMs: BigInt(started.getTime()),
+    leaseToken: id, leaseUntilMs: until,
+  } });
+  await prisma.logImportHistory.create({ data: {
+    id, accountId, trigger: 'scheduled', job_name: 'cloudflare24HrLogs',
+    started_at: started, status: 'STARTED', leaseUntil: new Date(Number(until)),
+  } });
+  const active = await service.getRunStatus();
+  assert.deepEqual(active, { id, trigger: 'scheduled', startedAt: started.toISOString(), status: 'running' });
+  assert.deepEqual(await service.startManualImport(), { started: false, run: active });
+  assert.equal(await prisma.logImportHistory.count(), 1);
+  await prisma.gatewayLogExplorerState.update({ where: { accountId }, data: { leaseUntilMs: BigInt(Date.now() - 1) } });
+  assert.equal(await service.getRunStatus(), null);
+  await prisma.logImportHistory.update({ where: { id }, data: {
+    status: 'SUCCESS', message: 'Scheduled import completed.', completed_at: new Date(),
+  } });
+  await prisma.gatewayLogExplorerState.update({ where: { accountId }, data: { leaseToken: null, leaseUntilMs: null } });
+  assert.deepEqual(await service.getRunStatus(), { id, trigger: 'scheduled', startedAt: started.toISOString(),
+    status: 'success', message: 'Scheduled import completed.' });
 });
 
 test('saving the schedule replaces the active timer, survives restart, and rejects impossible expressions', async t => {

@@ -1,5 +1,10 @@
 import { Body, Controller, Get, Header, HttpCode, HttpStatus, Param, Patch, Post, Query, StreamableFile } from '@nestjs/common';
 import { CronService } from '../cron/cron.service';
+import { AnalyticsService } from '../analytics/analytics.service';
+import { queryBackgroundAnalytics, type AnalyticsQuery } from '../analytics/analytics-query';
+import { queryExactBackgroundAnalytics } from '../analytics/analytics-exact-query';
+import { PrismaService } from '../prisma.service';
+import { CloudflareService } from '../cloudflare/cloudflare.service';
 import { LogsService, type GatewayLogQuery } from './logs.service';
 import type {
   GatewayLogAnalytics, GatewayLogEventDetail, GatewayLogEventPage, GatewayLogGroupPage, GatewayLogHistoryPage, GatewayLogImportStatus, GatewayLogInsights,
@@ -8,7 +13,43 @@ import type {
 
 @Controller('logs')
 export class LogsController {
-  constructor(private readonly logsService: LogsService, private readonly cron: CronService) {}
+  constructor(private readonly logsService: LogsService, private readonly cron: CronService,
+    private readonly analytics: AnalyticsService, private readonly prisma: PrismaService,
+    private readonly cloudflare: CloudflareService) {}
+
+  @Get('background-analytics')
+  @Header('Cache-Control', 'no-store')
+  async backgroundAnalytics(@Query() query: AnalyticsQuery) {
+    const accountId = (await this.cloudflare.getConfiguredAccountId()).trim().toLowerCase();
+    return { success: true, result: await queryBackgroundAnalytics(this.prisma, accountId, query) };
+  }
+
+  @Get('background-analytics/exact')
+  @Header('Cache-Control', 'no-store')
+  async exactBackgroundAnalytics(@Query() query: AnalyticsQuery & { startAt?: string; endAt?: string }) {
+    const accountId = (await this.cloudflare.getConfiguredAccountId()).trim().toLowerCase();
+    return { success: true, result: await queryExactBackgroundAnalytics(this.prisma, accountId, query) };
+  }
+
+  @Get('analytics-status')
+  async analyticsStatus() {
+    return { success: true, result: await this.analytics.status() };
+  }
+
+  @Get('analytics-observations')
+  async analyticsObservations() { return { success: true, result: await this.analytics.observations() }; }
+
+  @Post('analytics-rebuild')
+  @HttpCode(HttpStatus.ACCEPTED)
+  async analyticsRebuild(@Body('start') start: string, @Body('end') end: string) {
+    return { success: true, result: await this.analytics.enqueue(start, end) };
+  }
+
+  @Post('analytics-pause')
+  async analyticsPause() { return { success: true, result: await this.analytics.setPaused(true) }; }
+
+  @Post('analytics-resume')
+  async analyticsResume() { return { success: true, result: await this.analytics.setPaused(false) }; }
 
   @Get('schedule')
   getSchedule(): RequestResponse<GatewayLogSchedule> {
@@ -21,14 +62,14 @@ export class LogsController {
   }
 
   @Get('import-run')
-  getRunStatus(): RequestResponse<GatewayLogRun | null> {
-    return { success: true, result: this.cron.getRunStatus() };
+  async getRunStatus(): Promise<RequestResponse<GatewayLogRun | null>> {
+    return { success: true, result: await this.cron.getRunStatus() };
   }
 
   @Post('import-run')
   @HttpCode(HttpStatus.ACCEPTED)
-  startRun(): RequestResponse<{ started: boolean; run: GatewayLogRun | null }> {
-    return { success: true, result: this.cron.startManualImport() };
+  async startRun(): Promise<RequestResponse<{ started: boolean; run: GatewayLogRun | null }>> {
+    return { success: true, result: await this.cron.startManualImport() };
   }
 
   @Get('import-status')
@@ -61,7 +102,7 @@ export class LogsController {
   @Get('import-history')
   @Header('Cache-Control', 'no-store')
   async getHistory(@Query('cursor') cursor?: string): Promise<RequestResponse<GatewayLogHistoryPage>> {
-    const active = this.cron.getRunStatus();
+    const active = await this.cron.getRunStatus();
     return { success: true, result: await this.logsService.getImportHistory(cursor, active?.status === 'running' ? active.id : undefined) };
   }
 
