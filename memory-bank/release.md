@@ -62,7 +62,7 @@ Use the [release checklist](release-checklist.md) to publish a version from `mai
 
 ## Install a portable release
 
-Install Node.js 22.12 or later in the Node 22 line, or use Node 24 on a Windows or Linux x64 host.
+Install Node.js 22 or newer on a Windows or Linux x64 host. Release CI tests Node 22; newer runtimes should be checked with the native dependencies on the target host.
 
 On Windows, open PowerShell in the parent directory where you want to create the `CloudGate` folder. The script downloads the latest published Windows release and its checksum over public HTTPS.
 
@@ -98,6 +98,17 @@ Stop the deployed process and take a SQLite-consistent backup before upgrading. 
 For the DNS ranking migration, see the [upgrade and recovery notes](../docs/SQLite-DNS-Rankings.md#upgrade-and-recovery). The same-release fallback preserves new writes if you need to disable the ranking cache after upgrading.
 
 After starting a manual replacement, verify the home page, login, `/api/v1/auth/me`, one Cloudflare read, uploads, and expected notification and log behavior. Check the startup and scheduled job logs.
+
+### Manual Windows upgrade from a downloaded ZIP
+
+Use [manual-upgrade.ps1](../scripts/manual-upgrade.ps1) when the installed version cannot run the in-app updater. Download the Windows amd64 ZIP and `SHA256SUMS` from the same GitHub release. The already tagged v1.2.6 ZIP predates this script; copy the script separately to the production server for that upgrade. Future release ZIPs include it. Run it on the production server as the PM2 service account. It accepts Node.js 22 or newer without an upper version limit; release CI tests Node 22, so the script tests staged dependencies and the native SQLite addon before stopping the application. Its PowerShell help contains the full parameters, safety checks, and usage examples:
+
+```powershell
+Get-Help .\scripts\manual-upgrade.ps1 -Detailed
+.\scripts\manual-upgrade.ps1 -Archive 'C:\Downloads\zephra-cloudgate-v1.2.6-windows-amd64.zip' -InstallPath 'C:\Apps\CloudGate' -EcosystemFile 'C:\Apps\ecosystem.config.js' -RecoverStuckUpdate
+```
+
+Replace the example version and paths. Omit `-RecoverStuckUpdate` unless the prior update is stuck in preparation with a stopped helper. If a CloudGate entry still exists in PM2, even with status `stopped`, omit `-EcosystemFile`; the script reuses that entry and skips an unnecessary second stop. If PM2 lost the entry, provide `-EcosystemFile` and the exact CloudGate app name through `-ProcessName` when it differs from `cloudgate`. The script never invokes first-install provisioning. It verifies the release checksum and manifest, prepares production dependencies, asks for confirmation, stops only the selected CloudGate PM2 entry when running, copies local data and configuration, migrates the copy, switches folders, and checks PM2 plus the direct HTTP endpoint. It retains the previous installation and its database beside the new one. If the configured SQLite database is outside the installation, stop and arrange a separate coordinated upgrade; the script does not modify external database files. Preserve both folders until the new version, data, logs, uploads, and background jobs have been checked.
 
 ### Update from Settings with PM2
 

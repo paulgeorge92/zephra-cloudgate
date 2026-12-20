@@ -6,6 +6,7 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Added
 
+- Add a Windows manual upgrade script for a downloaded release ZIP, with checksum verification, staged dependencies, copied-data migration, PM2 restart, and a retained rollback installation.
 - Cancel a running Log Explorer import from Logs. Cancellation stops provider requests, keeps saved records and verified days, marks unfinished work as cancelled in Import history, and prevents an explicitly selected range from resuming automatically.
 - Add `npm run release:git -- major|minor|patch` to bump and push a release commit, wait for CI on its exact SHA, then tag and verify the published GitHub release.
 - Show live Import history for selected date ranges: Cloudflare source counts for each of the four log types, counted and verified days, the active IST day and phase, scanned time, per-run fetched/saved/duplicate/ignored records, retries, coverage gaps, and daily outcomes. Progress survives refresh and restart.
@@ -14,6 +15,12 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Fixed
 
+- Run manual-upgrade JavaScript checks from temporary `.cjs` files so Windows PowerShell preserves quotes in Node expressions.
+- Show the available PM2 ecosystem app names when the manual upgrade's selected process name does not match.
+- Allow a stopped CloudGate PM2 entry to be upgraded without an ecosystem file or a redundant stop request.
+- Parse only the PM2 fields needed for manual upgrades so Windows PowerShell accepts process lists containing case-distinct environment keys.
+- Identify which CloudGate or PM2 path is invalid during manual upgrade preflight instead of surfacing a generic .NET path exception.
+- Keep PM2 process entries separate when Windows PowerShell reads multiple services, so a CloudGate upgrade never combines other services' paths.
 - Package the updater's server logging module beside its isolated PM2 worker, so a release update can start and checkpoint progress instead of remaining indefinitely in preparation.
 - Resume a selected Log Explorer range at each dataset's first unfinished day. Recovery keeps verified day counts and no longer repeats Cloudflare pre-count queries for completed days.
 - Explain an active SQLite lock during `db:init` with the database path and the required stopped-server retry procedure, without altering its journal.

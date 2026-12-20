@@ -47,7 +47,7 @@ try {
 
   const trackedAssets = git('ls-files', '-z', '--', 'prisma', 'public').split('\0').filter(Boolean);
   const entries = ['package.json', 'package-lock.json', 'prisma.config.ts', '.env.example', ...trackedAssets,
-    'scripts/init-sqlite.js', 'scripts/release-runtime.js', 'scripts/start.sh', 'scripts/start.ps1'];
+    'scripts/init-sqlite.js', 'scripts/release-runtime.js', 'scripts/start.sh', 'scripts/start.ps1', 'scripts/manual-upgrade.ps1'];
   for (const entry of entries) fs.cpSync(path.join(root, entry), path.join(payload, entry));
   fs.cpSync(compiled, path.join(payload, 'dist-server'), { recursive: true });
 
