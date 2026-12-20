@@ -17,12 +17,16 @@ const day = 86400000n;
 test('historical attribution requires verified time, exact evidence and independent route', () => {
     const row = (applicationId: string, kind: string, normalizedKey: string, validFromMs = 10n, verifiedThroughMs = 100n, provenance = 'provider') => ({ applicationId, kind, normalizedKey, validFromMs, verifiedThroughMs, provenance });
     const match = historicalServiceMatcher([row('a', 'host', 'photos.example.test'), row('b', 'endpoint', '192.0.2.1:443'), row('a', 'aud', 'real-aud'),
+        row('a', 'host', 'origin.example.test'), row('a', 'endpoint', 'origin.example.test:8080'),
         row('', 'coverage', 'complete'), row('c', 'host', 'photos.example.test', 100n, 200n, 'owner')], [{ id: 'c', publicUrl: 'photos.example.test', destinationUrl: 'http://192.0.2.4:90' }]);
     assert.deepEqual(match([{ names: ['PHOTOS.example.test.'], at: 50n, route: 'INTERNET' }]), { key: 'app:a', evidence: 'provider-verified' });
     assert.equal(match([{ names: ['photos.example.test'], at: 1n }]).key, 'unknown:service');
     assert.equal(match([{ names: ['photos.example.test'], at: 150n }]).evidence, 'owner-verified');
     assert.equal(match([{ names: ['photos.example.test'], address: '192.0.2.1', port: 443, at: 50n }]).key, 'ambiguous:service');
     assert.equal(match([{ names: [], audience: 'real-aud', at: 50n }]).key, 'app:a');
+    assert.equal(match([{ names: ['origin.example.test'], at: 50n }]).key, 'app:a');
+    assert.equal(match([{ names: [], address: '192.0.2.1', port: 443, at: 50n }]).key, 'app:b');
+    assert.equal(match([{ names: ['origin.example.test'], at: 1n }]).key, 'unknown:service');
     assert.equal(match([{ names: [], audience: 'a', at: 50n }]).key, 'unknown:service');
     assert.equal(match([{ names: ['outside.example.test'], route: 'INTERNET', at: 50n }]).key, 'other:internet');
     assert.equal(match([{ names: ['outside.example.test'], route: 'CFD_TUNNEL', at: 50n }]).key, 'other:private');
@@ -30,17 +34,31 @@ test('historical attribution requires verified time, exact evidence and independ
     assert.equal(endpointKey('192.0.2.1'), null);
     assert.equal(endpointKey('https://[2001:db8::1]'), '2001:db8::1:443');
     assert.equal(exactPublicAlias('https://example.test/path'), null);
+    const sharedOrigin = historicalServiceMatcher([
+        row('a', 'host', 'shared.internal'), row('a', 'endpoint', 'shared.internal:8080'),
+        row('b', 'host', 'shared.internal'), row('b', 'endpoint', 'shared.internal:9090'),
+    ], []);
+    assert.equal(sharedOrigin([{ names: ['shared.internal'], at: 50n }]).key, 'ambiguous:service');
+    assert.equal(sharedOrigin([{ names: ['shared.internal'], port: 8080, at: 50n }]).key, 'app:a');
 });
 test('provider metadata verifies ingress aliases, private exact routes and real Access audience', async () => {
-    const cloudflare = { getTunnelConfig: async () => ({ success: true, result: { config: { ingress: [{ hostname: 'photos.example.test', service: 'http://192.0.2.1:8080' }] } } }),
+    const cloudflare = { getTunnelConfig: async () => ({ success: true, result: { config: { ingress: [{ hostname: 'photos.example.test', service: 'http://192.0.2.1:8080' }, { hostname: 'vault.example.test', service: 'http://origin.example.test:8080' }] } } }),
         getAllAccessApps: async () => [{ id: 'access-id', aud: 'actual-audience', type: 'self_hosted' }],
-        getAllPrivateNetworks: async () => [{ network: '192.0.2.2/32', tunnel_id: 'tun', deleted_at: null }], getAllPrivateHostnameRoutes: async () => [] };
+        getAllPrivateNetworks: async () => [{ network: '192.0.2.2/32', tunnel_id: 'tun', deleted_at: null }],
+        getAllPrivateHostnameRoutes: async () => [{ hostname: 'internal.example.test', tunnel_id: 'tun', deleted_at: null }] };
     const apps = [{ id: 'photos', name: 'Photos', publicUrl: 'photos.example.test', destinationUrl: 'http://192.0.2.1:8080', accessAppId: 'access-id', tunnelId: 'tun', exposureType: 'PUBLIC' },
-        { id: 'private', name: 'Private', publicUrl: null, destinationUrl: 'https://192.0.2.2', accessAppId: null, tunnelId: 'tun', exposureType: 'WARP' }];
+        { id: 'vault', name: 'Vault', publicUrl: 'vault.example.test', destinationUrl: 'http://origin.example.test:8080', accessAppId: null, tunnelId: 'tun', exposureType: 'PUBLIC' },
+        { id: 'private', name: 'Private', publicUrl: null, destinationUrl: 'https://192.0.2.2', accessAppId: null, tunnelId: 'tun', exposureType: 'WARP' },
+        { id: 'private-host', name: 'Internal', publicUrl: null, destinationUrl: 'https://internal.example.test', accessAppId: null, tunnelId: 'tun', exposureType: 'WARP' }];
     const mappings = await readVerifiedMappings(cloudflare as never, apps);
     assert(mappings.some(x => x.kind === 'aud' && x.normalizedKey === 'actual-audience'));
     assert(mappings.some(x => x.kind === 'host' && x.applicationId === 'photos'));
+    assert(mappings.some(x => x.kind === 'endpoint' && x.applicationId === 'photos' && x.normalizedKey === '192.0.2.1:8080'));
+    assert(mappings.some(x => x.kind === 'endpoint' && x.applicationId === 'vault' && x.normalizedKey === 'origin.example.test:8080'));
+    assert(mappings.some(x => x.kind === 'host' && x.applicationId === 'vault' && x.normalizedKey === 'origin.example.test'));
     assert(mappings.some(x => x.kind === 'endpoint' && x.normalizedKey === '192.0.2.2:443'));
+    assert(mappings.some(x => x.kind === 'endpoint' && x.applicationId === 'private-host' && x.normalizedKey === 'internal.example.test:443'));
+    assert(mappings.some(x => x.kind === 'host' && x.applicationId === 'private-host' && x.normalizedKey === 'internal.example.test'));
     assert(mappings.some(x => x.kind === 'coverage'));
     await assert.rejects(readVerifiedMappings({ ...cloudflare, getTunnelConfig: async () => ({ success: false }) } as never, apps));
 });
@@ -100,6 +118,8 @@ test('published overview reconciles exact scheduled windows, names, filters, ran
         assert.equal(result.composition.reduce((n, r) => n + BigInt(r.uploadBytes), 0n), 60n);
         assert.deepEqual(result.composition.map(r => r.events), ['1', '1', '1', '1', '1']);
         assert.equal(result.bandwidth.knownUpload, '4');
+        assert.equal(result.totals.filter(row => row.dataset === 'sessions').reduce((sum, row) => sum + BigInt(row.downloadBytes), 0n), 1500n);
+        assert.equal(result.totals.filter(row => row.dataset === 'sessions').reduce((sum, row) => sum + BigInt(row.uploadBytes), 0n), 60n);
         assert.equal(result.activeUsers, 2);
         assert.equal(result.activeDevices, 1);
         assert.deepEqual(result.protection.find(r => r.dataset === 'dns'), { dataset: 'dns', blocked: '3', knownOutcomes: '8', unknownOutcomes: '0', threatCategoryBlocks: '1', unknownThreatEvidence: '2' });
@@ -125,6 +145,10 @@ test('published overview reconciles exact scheduled windows, names, filters, ran
         assert.deepEqual('directory' in entities ? entities.directory?.[0].observedIdentityKeys : [], ['cf-user:one']);
         const internet=await readAnalyticsInternet(prisma,account,query);
         assert.equal(internet.bandwidth?.downloadBytes,'200');
+        assert.equal(internet.observedInternetRoute?.bandwidth.downloadBytes,'700');
+        assert.equal(internet.observedInternetRoute?.bandwidth.uploadBytes,'35');
+        assert.equal(internet.observedInternetRoute?.bandwidth.events,'3');
+        assert.equal(internet.observedInternetRoute?.series.reduce((sum, row) => sum + BigInt(row.downloadBytes), 0n), 700n);
         const selectedHost=await readAnalyticsInternet(prisma,account,{...query,context:'host',contextKey:'external.example.test'});
         assert.equal(selectedHost.bandwidth?.downloadBytes,'200');
         const categoryFiltered=await readAnalyticsInternet(prisma,account,{...query,context:'category',contextKey:'117'});

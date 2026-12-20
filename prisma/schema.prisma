@@ -298,6 +298,8 @@ model LogImportHistory {
   accountId     String?
   trigger       String?
   leaseUntil    DateTime?
+  rangeStartMs  BigInt?
+  rangeEndMs    BigInt?
 
   @@index([accountId, started_at, id])
 }
@@ -312,6 +314,16 @@ model GatewayLogImportAttempt {
   startedAt   DateTime?
   finishedAt  DateTime?
   reason      String?
+  phase            String?
+  cursorAt         String?
+  sourceCountStart BigInt?
+  sourceCountEnd   BigInt?
+  storedCount      BigInt?
+  fetched          Int       @default(0)
+  inserted         Int       @default(0)
+  duplicates       Int       @default(0)
+  ignored          Int       @default(0)
+  lastActivityAt   DateTime?
 
   @@id([runId, category, windowStart])
 }
@@ -466,6 +478,10 @@ model GatewayLogExplorerWindow {
   inserted                       Int @default(0)
   duplicates                     Int @default(0)
   ignored                        Int @default(0)
+  sourceCountStart               BigInt?
+  sourceCountEnd                 BigInt?
+  storedCount                    BigInt?
+  verifiedAt                     DateTime?
   startedAt                      DateTime
   finishedAt                     DateTime?
   lastError                      String?

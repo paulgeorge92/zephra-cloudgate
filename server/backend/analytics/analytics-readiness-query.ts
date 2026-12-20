@@ -607,6 +607,13 @@ export async function readAnalyticsInternet(prisma: PrismaService, accountId: st
       FROM AnalyticsDailyDimension WHERE ${byteWhere}`)[0] : null;
         const series = byteWhere ? (await tx.$queryRaw<Row[]> `SELECT reportDate AS key,'sessions' AS dataset,'Completed' AS action,${sums}
       FROM AnalyticsDailyDimension WHERE ${byteWhere} GROUP BY reportDate ORDER BY reportDate`).map(serialize) : [];
+        // Route is an observed session property. It does not imply verified application attribution.
+        // Keep it separate from the exclusive other:internet service bucket above.
+        const routeWhere = Prisma.sql `${s.base} AND dataset='sessions' AND kind=${s.prefix + 'route'} AND dimensionKey='INTERNET'`;
+        const routeBandwidth = !context ? (await tx.$queryRaw<Row[]> `SELECT 'INTERNET' AS key,'sessions' AS dataset,'Completed' AS action,${sums}
+      FROM AnalyticsDailyDimension WHERE ${routeWhere}`)[0] : null;
+        const routeSeries = !context ? await tx.$queryRaw<Row[]> `SELECT reportDate AS key,'sessions' AS dataset,'Completed' AS action,${sums}
+      FROM AnalyticsDailyDimension WHERE ${routeWhere} GROUP BY reportDate ORDER BY reportDate` : [];
         const requests = [{ dimension: 'application', dataset: dataset === 'sessions' ? 'dns' : dataset }, { dimension: 'domain', dataset: 'dns' },
             { dimension: 'host', dataset: 'http' }, { dimension: 'category', dataset: dataset === 'sessions' ? 'dns' : dataset }];
         const rankings: AnalyticsRankingResult[] = [];
@@ -621,8 +628,8 @@ export async function readAnalyticsInternet(prisma: PrismaService, accountId: st
         if (!context || context === 'application' || context === 'host')
             rankings.push(await ranking(tx, s, { dimension: 'internetApplication', dataset: 'sessions', metric: 'bytes', limit: '5',
                 ...(context === 'application' ? { context: 'internetApplication', contextKey } : context === 'host' ? { context: 'host', contextKey } : {}) }, labels));
-        return { scope: scopeDto(s), byteScope: byteWhere ? 'exclusive-other-internet' : 'unsupported-context', bandwidth: s.status === 'unavailable' || !bytes ? null : serialize(bytes),
-            series, rankings, eventScope: 'all-gateway-event-incidence', heatmap: context ? [] : await heatmap(tx, s), heatmapScope: context ? 'unavailable-context' : 'all-gateway-event-incidence',
+        return { scope: scopeDto(s), byteScope: byteWhere ? 'exclusive-other-internet' : 'unsupported-context', bandwidth: s.status === 'unavailable' || s.sourceCoverage.sessions === 'unknown' || !bytes ? null : serialize(bytes),
+            series, observedInternetRoute: s.status === 'unavailable' || s.sourceCoverage.sessions === 'unknown' || !routeBandwidth ? null : { bandwidth: serialize(routeBandwidth), series: routeSeries.map(serialize) }, rankings, eventScope: 'all-gateway-event-incidence', heatmap: context ? [] : await heatmap(tx, s), heatmapScope: context ? 'unavailable-context' : 'all-gateway-event-incidence',
             unsupported: unavailable, context: context ?? null, contextKey: contextKey ?? null };
     }, { timeout: 15000 });
 }

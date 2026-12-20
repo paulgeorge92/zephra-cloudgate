@@ -24,10 +24,15 @@ export interface GatewayLogSchedule {
   nextRunAt: string | null;
 }
 
+export interface GatewayLogManualRange { from: string; through: string }
+export interface GatewayLogManualRangeLimits { earliestDate: string; latestDate: string; maxDays: number }
+
 export type GatewayLogRun = {
   id: string;
   trigger: 'manual' | 'scheduled';
   startedAt: string;
+  progress?: { total: number; completed: number; pending: number; failed: number; gaps: number;
+    sourceRecords: string; storedRecords: string };
 } & (
   | { status: 'running' }
   | { status: 'success' | 'partial' | 'failed'; message: string }
@@ -64,10 +69,20 @@ export interface GatewayLogHistoryAttempt {
   from: string;
   to: string;
   attempts: number;
-  status: 'running' | 'success' | 'pendingRetry' | 'skipped' | 'interrupted' | 'gap';
+  status: 'queued' | 'running' | 'success' | 'pendingRetry' | 'skipped' | 'interrupted' | 'gap';
   startedAt: string | null;
   finishedAt: string | null;
   reason: string | null;
+  sourceCountStart?: string | null;
+  sourceCountEnd?: string | null;
+  storedCount?: string | null;
+  phase?: string | null;
+  cursorAt?: string | null;
+  lastActivityAt?: string | null;
+  fetched?: number;
+  inserted?: number;
+  duplicates?: number;
+  ignored?: number;
 }
 
 export interface GatewayLogHistoryRun {
@@ -77,6 +92,7 @@ export interface GatewayLogHistoryRun {
   finishedAt: string | null;
   status: 'running' | 'success' | 'partial' | 'failed' | 'interrupted';
   message: string | null;
+  range: { from: string; to: string } | null;
   windows: GatewayLogHistoryAttempt[];
   deliveries: GatewayNotificationDeliveryStatus[];
 }
@@ -275,6 +291,22 @@ export interface AnalyticsOverviewResult {
   applicationRankingScope: string;
   bandwidth: { eligibleSessions: string; knownUpload: string; knownDownload: string };
   protection: { dataset: string; blocked: string; knownOutcomes: string; unknownOutcomes: string; threatCategoryBlocks: string; unknownThreatEvidence: string }[];
+}
+
+export interface AnalyticsInternetResult {
+  scope: AnalyticsReadScope;
+  byteScope: 'exclusive-other-internet' | 'unsupported-context';
+  bandwidth: AnalyticsAggregateValue | null;
+  series: AnalyticsAggregateValue[];
+  /** Recorded INTERNET route, independent of historically verified service attribution. */
+  observedInternetRoute: { bandwidth: AnalyticsAggregateValue; series: AnalyticsAggregateValue[] } | null;
+  rankings: AnalyticsRankingResult[];
+  eventScope: 'all-gateway-event-incidence';
+  heatmap: { weekday: number; hour: number; dataset: string; events: string }[];
+  heatmapScope: 'unavailable-context' | 'all-gateway-event-incidence';
+  unsupported: string[];
+  context: string | null;
+  contextKey: string | null;
 }
 
 export interface BackgroundAnalyticsStatus {

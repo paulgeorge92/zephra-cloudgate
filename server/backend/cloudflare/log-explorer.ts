@@ -16,7 +16,7 @@ export const explorerDatasets = {
   http: {
     name: 'gateway_http',
     required: 'RequestID Action',
-    fields: 'Datetime RequestID SessionID UserID Email DeviceID DeviceName HTTPHost URL HTTPMethod HTTPStatusCode UserAgent ApplicationIDs CategoryIDs Action PolicyID PolicyName DestinationIP DestinationIPCountryCode PrivateAppAUD Offramp SourceIPCountryCode HTTPVersion',
+    fields: 'Datetime RequestID SessionID UserID Email DeviceID DeviceName HTTPHost URL HTTPMethod HTTPStatusCode UserAgent ApplicationIDs CategoryIDs Action PolicyID PolicyName DestinationIP DestinationPort DestinationIPCountryCode PrivateAppAUD Offramp SourceIPCountryCode HTTPVersion',
   },
   sessions: {
     name: 'zero_trust_network_sessions',
@@ -311,6 +311,9 @@ export async function* verifiedExplorerSlices(
           yield { interval, rows: response };
           return;
         }
+        reason = count > 20_000
+          ? 'Cloudflare has more than 20,000 records in one second; this Log Explorer import cannot verify them. Use Logpush for bulk export.'
+          : 'Cloudflare has at least 10,000 records in one second without a verified unique paging key. Use Logpush for bulk export.';
       }
     }
     throw new ExplorerError(reason + ' Unable to split ' + explorerIso(interval.from) + ' through ' + explorerIso(interval.to) + '.', 'incomplete');

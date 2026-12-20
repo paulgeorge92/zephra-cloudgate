@@ -17,6 +17,197 @@ import { gatewayLogRange } from '../logs/gateway-log-range';
 import { gatewayImportCategories, type GatewayImportCategory } from '../shared/types';
 import { readGatewayTotals } from '../logs/gateway-log-analytics';
 import { readGatewayEventMetrics } from '../logs/log-explorer-event-metrics';
+import { parseLogExplorerDateRange } from './log-explorer-range';
+import { readGatewayHistory } from '../logs/gateway-log-history';
+
+test('a selected IST date range imports four datasets without advancing scheduled windows and can refresh stored days', async t => {
+  const prisma = await fixture(t);
+  const range = parseLogExplorerDateRange({ from: '2026-12-10', through: '2026-12-11' }, new Date(restart));
+  const dnsRows: ExplorerRow[] = [
+    { datetime: timestamp(Date.parse('2026-12-10T00:00:00Z')), queryid: 'day-one', queryname: 'one.example.test' },
+    { datetime: timestamp(Date.parse('2026-12-10T19:00:00Z')), queryid: 'day-two', queryname: 'two.example.test' },
+  ];
+  const { client, queried } = fakeClient({ dns: dnsRows });
+  const job = importer(prisma, client);
+  assert.equal((await job.run(new Date(restart), schedule, 'manual', 'range-one', undefined, range)).status, 'success');
+  assert.equal(await prisma.cloudflareDNSLog.count(), 2);
+  assert.equal(await prisma.gatewayLogExplorerWindow.count({ where: { kind: 'scheduled' } }), 0);
+  assert.equal(await prisma.gatewayLogExplorerWindow.count({ where: { kind: 'manual' } }), 8);
+  assert.deepEqual([...new Set(queried.map(item => item.category))].sort(), [...gatewayImportCategories].sort());
+  assert.ok(queried.every(item => item.interval.from >= range.startMs * nanosecondsPerMs && item.interval.to <= range.endMs * nanosecondsPerMs));
+  queried.length = 0;
+  dnsRows.push({ datetime: timestamp(Date.parse('2026-12-10T20:00:00Z')), queryid: 'late', queryname: 'late.example.test' });
+  assert.equal((await job.run(new Date(restart), schedule, 'manual', 'range-two', undefined, range)).status, 'success');
+  assert.equal(await prisma.cloudflareDNSLog.count(), 3);
+  assert.ok(queried.length > 0, 'a successful manual range can be fetched again for late records');
+  const dayTwo = await prisma.gatewayLogImportAttempt.findFirst({ where: { runId: 'range-two', category: 'dns',
+    windowStart: new Date(Date.parse('2026-12-10T18:30:00Z')) } });
+  assert.deepEqual({ fetched: dayTwo?.fetched, inserted: dayTwo?.inserted, duplicates: dayTwo?.duplicates,
+    sourceCountStart: dayTwo?.sourceCountStart, storedCount: dayTwo?.storedCount },
+  { fetched: 2, inserted: 1, duplicates: 1, sourceCountStart: 2n, storedCount: 2n });
+});
+
+test('Import history shows all source counts and the active dataset day before its first fetch finishes', async t => {
+  const prisma = await fixture(t);
+  const range = parseLogExplorerDateRange({ from: '2026-12-10', through: '2026-12-10' }, new Date(restart));
+  const { client } = fakeClient({ dns: [{ datetime: explorerIso(range.startMs * nanosecondsPerMs + 1n),
+    queryid: 'live', queryname: 'live.example.test' }] });
+  const originalRead = client.read.bind(client);
+  let release!: () => void;
+  const waitForRelease = new Promise<void>(resolve => { release = resolve; });
+  let entered!: () => void;
+  const enteredRead = new Promise<void>(resolve => { entered = resolve; });
+  t.mock.method(client, 'read', async (definition: ExplorerDataset, interval: ExplorerInterval, limit: number) => {
+    entered();
+    await waitForRelease;
+    return originalRead(definition, interval, limit);
+  });
+  const pending = importer(prisma, client).run(new Date(restart), schedule, 'manual', 'live-progress', undefined, range);
+  try {
+    await enteredRead;
+    const history = await readGatewayHistory(prisma, accountId, undefined, 'live-progress');
+    const live = history.runs[0];
+    assert.equal(live.status, 'running');
+    assert.equal(live.windows.length, 4);
+    assert.ok(live.windows.every(window => window.sourceCountStart === '0' || window.sourceCountStart === '1'));
+    const dns = live.windows.find(window => window.category === 'dns');
+    assert.equal(dns?.phase, 'FETCHING');
+    assert.equal(dns?.sourceCountStart, '1');
+    assert.equal(dns?.fetched, 0);
+  } finally { release(); }
+  assert.equal((await pending).status, 'success');
+  const completed = await readGatewayHistory(prisma, accountId);
+  const dns = completed.runs[0].windows.find(window => window.category === 'dns');
+  assert.equal(dns?.fetched, 1);
+  assert.equal(dns?.inserted, 1);
+  assert.equal(dns?.storedCount, '1');
+});
+
+test('startup recovery resumes a failed selected range before the legacy cutover', async t => {
+  const prisma = await fixture(t);
+  const range = parseLogExplorerDateRange({ from: '2026-12-10', through: '2026-12-10' }, new Date(restart));
+  let fail = true;
+  let dnsCounts = 0;
+  const { client } = fakeClient({ dns: [
+    { datetime: timestamp(Date.parse('2026-12-09T19:00:00Z')), queryid: 'historical', queryname: 'historical.example.test' },
+  ] }, category => {
+    if (category === 'dns' && fail && ++dnsCounts === 2) { fail = false; throw new ExplorerError('temporary outage', 'transient'); }
+  });
+  const job = importer(prisma, client);
+  assert.equal((await job.run(new Date(restart), schedule, 'manual', 'failed-range', undefined, range)).status, 'partial');
+  assert.equal(await prisma.cloudflareDNSLog.count(), 0);
+  assert.equal((await job.run(new Date(slot), schedule, 'scheduled', 'recovery')).status, 'success');
+  assert.equal(await prisma.cloudflareDNSLog.count(), 1);
+  assert.equal(await prisma.gatewayLogExplorerWindow.count({ where: { kind: 'manual', category: 'dns', status: 'PENDING_RETRY' } }), 0);
+});
+
+test('repeating an interrupted selected range imports late rows before its saved cursor', async t => {
+  const prisma = await fixture(t);
+  const range = parseLogExplorerDateRange({ from: '2026-12-10', through: '2026-12-10' }, new Date(restart));
+  const firstHour = range.startMs * nanosecondsPerMs;
+  const secondHour = firstHour + 3_600_000n * nanosecondsPerMs;
+  const dnsRows: ExplorerRow[] = [
+    { datetime: explorerIso(firstHour + 30n * 60n * nanosecondsPerMs), queryid: 'initial', queryname: 'initial.example.test' },
+  ];
+  let interrupt = true;
+  const { client, queried } = fakeClient({ dns: dnsRows }, (category, interval) => {
+    if (category === 'dns' && interval.from >= secondHour && interrupt) {
+      interrupt = false;
+      throw new ExplorerError('temporary outage', 'transient');
+    }
+  });
+  const job = importer(prisma, client);
+  assert.equal((await job.run(new Date(restart), schedule, 'manual', 'interrupted-range', undefined, range)).status, 'partial');
+  assert.equal(await prisma.cloudflareDNSLog.count(), 1);
+  const pending = await prisma.gatewayLogExplorerWindow.findFirst({ where: { category: 'dns', kind: 'manual' } });
+  assert.equal(pending?.status, 'PENDING_RETRY');
+  assert.equal(explorerTimestamp(pending?.cursorAt), secondHour);
+
+  dnsRows.push({ datetime: explorerIso(firstHour + 15n * 60n * nanosecondsPerMs), queryid: 'late', queryname: 'late.example.test' });
+  queried.length = 0;
+  assert.equal((await job.run(new Date(restart), schedule, 'manual', 'repeated-range', undefined, range)).status, 'success');
+  assert.equal(await prisma.cloudflareDNSLog.count(), 2);
+  assert.ok(queried.some(item => item.category === 'dns' && item.interval.from === firstHour));
+});
+
+test('a 31-day selection verifies all four datasets and retains every day as durable work', async t => {
+  const prisma = await fixture(t);
+  const priorLookback = process.env.GATEWAY_LOG_EXPLORER_LOOKBACK_DAYS;
+  process.env.GATEWAY_LOG_EXPLORER_LOOKBACK_DAYS = '365';
+  t.after(() => {
+    if (priorLookback === undefined) delete process.env.GATEWAY_LOG_EXPLORER_LOOKBACK_DAYS;
+    else process.env.GATEWAY_LOG_EXPLORER_LOOKBACK_DAYS = priorLookback;
+  });
+  const range = { startMs: BigInt(Date.parse('2026-11-09T18:30:00Z')),
+    endMs: BigInt(Date.parse('2026-12-10T18:30:00Z')) };
+  const at = explorerIso(range.startMs * nanosecondsPerMs + 30n * 60n * nanosecondsPerMs);
+  const { client } = fakeClient({
+    dns: [{ datetime: at, queryid: 'month-dns', queryname: 'month.example.test' }],
+    network: [{ datetime: at, sessionid: 'month-network', action: 'allow' }],
+    http: [{ datetime: at, requestid: 'month-http', action: 'allow' }],
+    sessions: [{ sessionendtime: at, sessionstarttime: at, sessionid: 'month-session', bytessent: 1, bytesreceived: 2 }],
+  });
+  t.mock.method(client, 'dataset', async (category: GatewayImportCategory) =>
+    ({ ...dataset(category), createdAtMs: Number(range.startMs) - day }));
+  const job = importer(prisma, client);
+  const monthOutcome = await job.run(new Date(restart), schedule, 'manual', 'month-range', undefined, range);
+  assert.equal(monthOutcome.status, 'success', monthOutcome.message);
+  assert.equal(await prisma.gatewayLogExplorerWindow.count({ where: { runId: 'month-range', status: 'SUCCESS' } }), 124);
+  assert.equal(await prisma.gatewayLogExplorerWindow.count({ where: { runId: 'month-range', sourceCountEnd: 1n, storedCount: 1n } }), 4);
+  assert.deepEqual((await job.latestRun())?.progress, { total: 124, completed: 124, pending: 0, failed: 0, gaps: 0,
+    sourceRecords: '4', storedRecords: '4' });
+});
+
+test('a failed selected day leaves later days queued and the full range recovers', async t => {
+  const prisma = await fixture(t);
+  const range = { startMs: BigInt(Date.parse('2026-12-07T18:30:00Z')),
+    endMs: BigInt(Date.parse('2026-12-10T18:30:00Z')) };
+  let fail = true;
+  let failedDayCounts = 0;
+  const { client } = fakeClient({}, (category, interval) => {
+    if (category === 'dns' && interval.from === (range.startMs + BigInt(day)) * nanosecondsPerMs &&
+        fail && ++failedDayCounts === 2) {
+      fail = false;
+      throw new ExplorerError('temporary outage', 'transient');
+    }
+  });
+  t.mock.method(client, 'dataset', async (category: GatewayImportCategory) =>
+    ({ ...dataset(category), createdAtMs: Number(range.startMs) - day }));
+  const job = importer(prisma, client);
+  assert.equal((await job.run(new Date(restart), schedule, 'manual', 'range-partial', undefined, range)).status, 'partial');
+  assert.equal(await prisma.gatewayLogExplorerWindow.count({ where: { runId: 'range-partial' } }), 12);
+  assert.equal(await prisma.gatewayLogExplorerWindow.count({ where: { runId: 'range-partial', status: 'PENDING_RETRY' } }), 1);
+  assert.equal(await prisma.gatewayLogExplorerWindow.count({ where: { runId: 'range-partial', status: 'SUCCESS' } }), 11);
+  const recovery = await job.recoveryDue(schedule);
+  assert.deepEqual(recovery?.range, { ...range, recover: true });
+  const recoveryOutcome = await job.run(new Date(restart), schedule, 'manual', 'range-recovery', undefined, recovery?.range);
+  assert.equal(recoveryOutcome.status, 'success', recoveryOutcome.message);
+  assert.equal(await prisma.gatewayLogExplorerWindow.count({ where: { runId: 'range-recovery', status: 'SUCCESS' } }), 12);
+});
+
+test('a source count change resets the daily cursor and is reconciled on recovery', async t => {
+  const prisma = await fixture(t);
+  const range = parseLogExplorerDateRange({ from: '2026-12-10', through: '2026-12-10' }, new Date(restart));
+  const at = range.startMs * nanosecondsPerMs;
+  const rows: ExplorerRow[] = [{ datetime: explorerIso(at + 15n * 60n * nanosecondsPerMs), queryid: 'first' }];
+  let dayCounts = 0;
+  const { client } = fakeClient({ dns: rows }, (category, interval) => {
+    if (category === 'dns' && interval.from === at && interval.to === range.endMs * nanosecondsPerMs && ++dayCounts === 3) {
+      rows.push({ datetime: explorerIso(at + 30n * 60n * nanosecondsPerMs), queryid: 'late' });
+    }
+  });
+  const job = importer(prisma, client);
+  assert.equal((await job.run(new Date(restart), schedule, 'manual', 'count-shift', undefined, range)).status, 'partial');
+  const pending = await prisma.gatewayLogExplorerWindow.findFirst({ where: { category: 'dns', kind: 'manual' } });
+  assert.equal(pending?.sourceCountStart, 1n);
+  assert.equal(pending?.sourceCountEnd, 2n);
+  assert.equal(pending?.storedCount, 1n);
+  assert.equal(explorerTimestamp(pending?.cursorAt), at);
+  const countRecovery = await job.run(new Date(restart), schedule, 'manual', 'count-recovery', undefined,
+    { ...range, recover: true });
+  assert.equal(countRecovery.status, 'success', countRecovery.message);
+  assert.equal(await prisma.cloudflareDNSLog.count(), 2);
+});
 
 const accountId = 'a'.repeat(32);
 const schedule = '0 5 * * *';
@@ -217,6 +408,15 @@ test('exact JSON integers and projected multiplicity survive round trips into ev
   assert.deepEqual(mapExplorerRecords(dataset('network'), accountId, interval, [row, row]).map(event => event.id),
     result.map(event => event.id));
   assert.notEqual(mapExplorerRecords(dataset('network'), 'b'.repeat(32), interval, [row])[0].id, result[0].id);
+});
+
+test('HTTP Explorer destination port is retained for exact origin attribution', () => {
+  const interval = { from: ns(slot - day), to: ns(slot) };
+  const record = mapExplorerRecords(dataset('http'), accountId, interval, [{
+    datetime: timestamp(slot - day), requestid: 'origin-request', action: 'allow',
+    httphost: 'vault.example.test', destinationip: '192.0.2.20', destinationport: 8443,
+  }])[0];
+  assert.equal((record as { destination_port?: number }).destination_port, 8443);
 });
 
 test('missing session coverage is distinct from zero usage and conflicting records are excluded', async t => {

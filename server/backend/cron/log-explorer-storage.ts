@@ -85,6 +85,17 @@ export async function saveExplorerSlice(
       data: { cursorAt: explorerIso(to), slices: { increment: 1 }, fetched: { increment: rows.length },
         inserted: { increment: inserted }, duplicates: { increment: duplicates }, ignored: { increment: ignored } },
     });
+    await tx.gatewayLogImportAttempt.upsert({
+      where: { runId_category_windowStart: { runId: window.runId, category,
+        windowStart: new Date(Number(window.startMs)) } },
+      create: { runId: window.runId, category, windowStart: new Date(Number(window.startMs)),
+        windowEnd: new Date(Number(window.endMs)), attempts: window.attempts,
+        status: 'RUNNING', phase: 'FETCHING', startedAt: window.startedAt,
+        cursorAt: explorerIso(to), fetched: rows.length, inserted, duplicates, ignored, lastActivityAt: new Date() },
+      update: { phase: 'FETCHING', cursorAt: explorerIso(to), fetched: { increment: rows.length },
+        inserted: { increment: inserted }, duplicates: { increment: duplicates }, ignored: { increment: ignored },
+        lastActivityAt: new Date() },
+    });
     return { inserted, duplicates, ignored };
   }, { maxWait: 10_000, timeout: 30_000 });
 }

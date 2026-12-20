@@ -4,7 +4,7 @@ import {
   type ExplorerDataset, type ExplorerInterval, type LogExplorerClient,
 } from '../cloudflare/log-explorer';
 import type { CloudflareService } from '../cloudflare/cloudflare.service';
-import { gatewayLogRetentionCutoff, gatewayLogTableNames } from '../logs/gateway-log-retention';
+import { gatewayLogTableNames, networkSessionTable } from '../logs/gateway-log-retention';
 import type { GatewayNotificationService } from '../notifications/gateway-notification.service';
 import type { NotificationsService } from '../notifications/notifications.service';
 import type { PrismaService } from '../prisma.service';
@@ -17,13 +17,14 @@ import { mapExplorerRecords } from '../cloudflare/log-explorer-records';
 import { acquireExplorerLease, dayMs, explorerWindowKey, hourMs, renewExplorerLease, saveExplorerSlice } from './log-explorer-storage';
 import { Prisma } from '@prisma/client';
 import { dirtyAnalyticsDates } from '../analytics/analytics-dirty';
+import { explorerLookbackMs } from './log-explorer-range';
 
 const maxDailyWindows = 7;
 const maxQueriesPerWindow = 2500;
-const defaultUpstreamDays = 30;
 const labels = { dns: 'DNS', network: 'Network', http: 'HTTP', sessions: 'Network sessions' };
 const job = cronJobDefinitions.cloudflare24HrLogs.name;
 type Kind = 'scheduled' | 'manual' | 'replay';
+type ImportRange = { startMs: bigint; endMs: bigint; recover?: boolean };
 type Run = {
   state: GatewayLogExplorerState;
   id: string;
@@ -41,6 +42,8 @@ type Run = {
   maxEvent?: bigint;
   heartbeatAt: number;
   remote?: LogExplorerClient['metrics'];
+  range?: ImportRange;
+  signal?: AbortSignal;
 };
 
 export class GatewayExplorerImport {
@@ -60,8 +63,9 @@ export class GatewayExplorerImport {
     const history = await this.prisma.logImportHistory.findUnique({ where: { id: state.leaseToken },
       select: { status: true, trigger: true, started_at: true } });
     if (history?.status !== 'STARTED' || !['manual', 'scheduled'].includes(history.trigger ?? '')) return null;
+    const progress = await this.progress(state.leaseToken);
     return { id: state.leaseToken, trigger: history.trigger as GatewayLogRun['trigger'],
-      startedAt: history.started_at.toISOString(), status: 'running' };
+      startedAt: history.started_at.toISOString(), status: 'running', ...(progress ? { progress } : {}) };
   }
 
   async latestRun(): Promise<GatewayLogRun | null> {
@@ -76,9 +80,24 @@ export class GatewayExplorerImport {
       select: { id: true, trigger: true, started_at: true, status: true, message: true },
     });
     if (!history || !['manual', 'scheduled'].includes(history.trigger ?? '')) return null;
+    const progress = await this.progress(history.id);
     return { id: history.id, trigger: history.trigger as GatewayLogRun['trigger'],
       startedAt: history.started_at.toISOString(), status: history.status.toLowerCase() as 'success' | 'partial' | 'failed',
-      message: history.message ?? 'The Log Explorer import finished.' };
+      message: history.message ?? 'The Log Explorer import finished.', ...(progress ? { progress } : {}) };
+  }
+
+  private async progress(runId: string) {
+    const windows = await this.prisma.gatewayLogImportAttempt.groupBy({
+      by: ['status'], where: { runId }, _count: { _all: true },
+      _sum: { sourceCountEnd: true, storedCount: true },
+    });
+    if (!windows.length) return undefined;
+    const count = (status: string) => windows.find(row => row.status === status)?._count._all ?? 0;
+    return { total: windows.reduce((sum, row) => sum + row._count._all, 0),
+      completed: count('SUCCESS'), pending: count('QUEUED') + count('RUNNING'),
+      failed: count('PENDING_RETRY'), gaps: count('GAP'),
+      sourceRecords: (windows.find(row => row.status === 'SUCCESS')?._sum.sourceCountEnd ?? 0n).toString(),
+      storedRecords: (windows.find(row => row.status === 'SUCCESS')?._sum.storedCount ?? 0n).toString() };
   }
 
   async recoveryDue(schedule: string, now = new Date()) {
@@ -88,6 +107,20 @@ export class GatewayExplorerImport {
     const until = BigInt(slot.getTime());
     const state = await this.prisma.gatewayLogExplorerState.findUnique({ where: { accountId } });
     if (!state) return { slot, waitMs: 0 };
+    const ranges = await this.prisma.logImportHistory.findMany({
+      where: { accountId, job_name: job, rangeStartMs: { not: null }, rangeEndMs: { not: null },
+        status: { in: ['STARTED', 'PARTIAL', 'FAILED'] } }, orderBy: { started_at: 'asc' },
+    });
+    for (const range of ranges) {
+      if (range.rangeStartMs == null || range.rangeEndMs == null) continue;
+      const completed = await this.prisma.gatewayLogExplorerWindow.count({
+        where: { accountId, kind: 'manual', endMs: { gt: range.rangeStartMs, lte: range.rangeEndMs },
+          status: { in: ['SUCCESS', 'GAP'] } },
+      });
+      const expected = Number((range.rangeEndMs - range.rangeStartMs + dayMs - 1n) / dayMs) * gatewayImportCategories.length;
+      if (completed < expected) return { slot, waitMs: Math.max(0, Number(state.leaseUntilMs ?? 0n) - now.getTime()),
+        range: { startMs: range.rangeStartMs, endMs: range.rangeEndMs, recover: true } };
+    }
     const windows = await this.prisma.gatewayLogExplorerWindow.groupBy({
       by: ['category'], where: { accountId, kind: 'scheduled', endMs: until, status: { in: ['SUCCESS', 'GAP'] } },
     });
@@ -103,7 +136,8 @@ export class GatewayExplorerImport {
     return /^[a-f0-9]{32}$/.test(account) ? account : null;
   }
 
-  async run(cutoff: Date, schedule: string, trigger: Run['trigger'], runId: string, signal?: AbortSignal) {
+  async run(cutoff: Date, schedule: string, trigger: Run['trigger'], runId: string, signal?: AbortSignal,
+    range?: ImportRange) {
     const startedAt = new Date();
     const accountId = await this.account();
     if (!accountId) return { status: 'failed' as const, message: 'Configure a Cloudflare account before fetching logs.' };
@@ -112,17 +146,20 @@ export class GatewayExplorerImport {
     if (!state) return { status: 'partial' as const, message: 'A Log Explorer import is already running for this account.' };
     const run: Run = {
       state, id: runId, cutoff: BigInt(cutoff.getTime()), schedule, trigger, startedAt, problems: [], notes: [],
-      inserted: { dns: 0, network: 0, http: 0, sessions: 0 }, duplicates: 0, fetched: 0, completed: 0, heartbeatAt: 0,
+      inserted: { dns: 0, network: 0, http: 0, sessions: 0 }, duplicates: 0, fetched: 0, completed: 0, heartbeatAt: 0, range, signal,
     };
     try {
       await this.prisma.logImportHistory.create({ data: {
         id: runId, accountId, trigger, job_name: job, started_at: startedAt,
         status: 'STARTED', leaseUntil: new Date(Number(state.leaseUntilMs)),
+        rangeStartMs: range?.startMs, rangeEndMs: range?.endMs,
       } });
+      if (range) await this.queueRange(run);
       try {
         const client = await this.cloudflare.createLogExplorerClient(signal);
         if (client.accountId !== accountId) throw new ExplorerError('The configured log account changed.', 'configuration');
         run.remote = client.metrics;
+        const datasets = new Map<GatewayImportCategory, ExplorerDataset>();
         for (const category of gatewayImportCategories) {
           if (signal?.aborted) {
             run.problems.push('CloudGate stopped before all datasets could finish.');
@@ -132,6 +169,18 @@ export class GatewayExplorerImport {
             await this.heartbeat(run);
             const dataset = await client.dataset(category);
             if (dataset.unavailable.length) run.notes.push(labels[category] + ' fields unavailable: ' + dataset.unavailable.join(', ') + '.');
+            datasets.set(category, dataset);
+          } catch (error) {
+            run.problems.push(labels[category] + ': ' + safeProblem(error));
+            logServerError('GatewayExplorerImport.importDataset', error, { provider: 'Cloudflare', stage: category });
+          }
+        }
+        if (run.range) await this.precountRange(client, datasets, run);
+        for (const category of gatewayImportCategories) {
+          if (signal?.aborted) break;
+          const dataset = datasets.get(category);
+          if (!dataset) continue;
+          try {
             await this.importDataset(client, dataset, run, BigInt(slot.getTime()));
           } catch (error) {
             run.problems.push(labels[category] + ': ' + safeProblem(error));
@@ -175,8 +224,91 @@ export class GatewayExplorerImport {
     run.heartbeatAt = now;
   }
 
+  private async queueRange(run: Run) {
+    const range = run.range!;
+    await this.prisma.$transaction(async tx => {
+      await renewExplorerLease(tx, run.state.accountId, run.id);
+      for (const category of gatewayImportCategories) {
+        for (let start = range.startMs; start < range.endMs; start += dayMs) {
+          const end = start + dayMs < range.endMs ? start + dayMs : range.endMs;
+          const key = { accountId_category_kind_endMs: { accountId: run.state.accountId, category, kind: 'manual', endMs: end } };
+          const saved = await tx.gatewayLogExplorerWindow.findUnique({ where: key });
+          if (saved?.status === 'RUNNING' && saved.runId !== run.id) {
+            await this.recordAttempt(tx, saved, 'INTERRUPTED', 'The import stopped before this range was complete.');
+          }
+          if (saved && (range.recover || saved.status === 'SUCCESS' || saved.status === 'GAP')) {
+            await tx.gatewayLogExplorerWindow.update({ where: key, data: { runId: run.id } });
+          } else {
+            await tx.gatewayLogExplorerWindow.upsert({ where: key,
+              create: { accountId: run.state.accountId, category, kind: 'manual', startMs: start, endMs: end,
+                availableFromMs: start, cursorAt: explorerIso(start * nanosecondsPerMs), status: 'QUEUED',
+                runId: run.id, startedAt: run.startedAt },
+              update: { startMs: start, runId: run.id, status: 'QUEUED', startedAt: run.startedAt,
+                finishedAt: null, lastError: null, sourceCountStart: null, sourceCountEnd: null,
+                storedCount: null, verifiedAt: null },
+            });
+          }
+          await tx.gatewayLogImportAttempt.upsert({
+            where: { runId_category_windowStart: { runId: run.id, category, windowStart: new Date(Number(start)) } },
+            create: { runId: run.id, category, windowStart: new Date(Number(start)), windowEnd: new Date(Number(end)),
+              attempts: 0, status: 'QUEUED', phase: 'QUEUED', cursorAt: explorerIso(start * nanosecondsPerMs),
+              lastActivityAt: run.startedAt },
+            update: { status: 'QUEUED', phase: 'QUEUED', reason: null },
+          });
+        }
+      }
+    }, { timeout: 60_000 });
+  }
+
+  private async precountRange(client: LogExplorerClient, datasets: Map<GatewayImportCategory, ExplorerDataset>, run: Run) {
+    const range = run.range!;
+    for (const category of gatewayImportCategories) {
+      const dataset = datasets.get(category);
+      for (let start = range.startMs; start < range.endMs; start += dayMs) {
+        if (run.signal?.aborted) return;
+        const end = start + dayMs < range.endMs ? start + dayMs : range.endMs;
+        const where = { runId_category_windowStart: { runId: run.id, category, windowStart: new Date(Number(start)) } };
+        if (!dataset) {
+          await this.prisma.gatewayLogImportAttempt.update({ where,
+            data: { phase: 'COUNT_UNAVAILABLE', reason: 'Cloudflare dataset discovery failed.', lastActivityAt: new Date() } });
+          continue;
+        }
+        const floor = ceilSecond(maximum(start, BigInt(dataset.createdAtMs), upstreamHorizon(run.startedAt)));
+        if (floor >= end) {
+          await this.prisma.gatewayLogImportAttempt.update({ where,
+            data: { phase: 'UNAVAILABLE', reason: 'No configured Cloudflare history is available for this day.', lastActivityAt: new Date() } });
+          continue;
+        }
+        await this.prisma.gatewayLogImportAttempt.update({ where, data: { phase: 'COUNTING', lastActivityAt: new Date() } });
+        try {
+          const count = await this.countInterval(client, dataset, run,
+            { from: floor * nanosecondsPerMs, to: end * nanosecondsPerMs }, { requests: 0 });
+          await this.prisma.gatewayLogImportAttempt.update({ where, data: {
+            sourceCountStart: BigInt(count), phase: floor > start ? 'PARTIAL_COVERAGE' : 'COUNTED',
+            reason: floor > start ? 'Cloudflare history begins after this day starts.' : null,
+            lastActivityAt: new Date(),
+          } });
+        } catch (error) {
+          await this.prisma.gatewayLogImportAttempt.update({ where,
+            data: { phase: 'COUNT_RETRY', reason: safeProblem(error), lastActivityAt: new Date() } });
+        }
+      }
+    }
+  }
+
   private async importDataset(client: LogExplorerClient, dataset: ExplorerDataset, run: Run, target: bigint) {
     const { category } = dataset;
+    if (run.range) {
+      for (let start = run.range.startMs; start < run.range.endMs; start += dayMs) {
+        const end = start + dayMs < run.range.endMs ? start + dayMs : run.range.endMs;
+        try {
+          await this.importWindow(client, dataset, run, 'manual', start, end, !run.range.recover);
+        } catch (error) {
+          run.problems.push(labels[category] + ' ' + isoMs(start) + ': ' + safeProblem(error));
+        }
+      }
+      return;
+    }
     const { accountId, firstSlotMs } = run.state;
     const prior = await this.prisma.gatewayLogExplorerWindow.findFirst({
       where: { accountId, category, kind: 'scheduled' }, orderBy: { endMs: 'desc' },
@@ -201,7 +333,8 @@ export class GatewayExplorerImport {
     const pendingManual = await this.prisma.gatewayLogExplorerWindow.findFirst({
       where: { accountId, category, kind: 'manual', status: { in: ['RUNNING', 'PENDING_RETRY'] } }, orderBy: { endMs: 'asc' },
     });
-    if (pendingManual) await this.importWindow(client, dataset, run, 'manual', pendingManual.startMs, pendingManual.endMs);
+    if (pendingManual) await this.importWindow(client, dataset, run, 'manual', pendingManual.startMs, pendingManual.endMs,
+      pendingManual.availableFromMs < run.state.cutoverMs);
     if (run.trigger === 'manual' && run.cutoff !== target && run.cutoff !== pendingManual?.endMs) {
       await this.importWindow(client, dataset, run, 'manual', run.cutoff - dayMs, run.cutoff);
     }
@@ -226,21 +359,26 @@ export class GatewayExplorerImport {
 
   private async importWindow(
     client: LogExplorerClient, dataset: ExplorerDataset, run: Run, kind: Kind, startMs: bigint, endMs: bigint,
+    refresh = false,
   ) {
     const { accountId, cutoverMs } = run.state;
     const { category } = dataset;
     // Compare against whole seconds, keeping the first full second of upstream coverage.
     const upstreamFloor = ceilSecond(maximum(startMs, BigInt(dataset.createdAtMs), upstreamHorizon(run.startedAt)));
-    const writeFrom = category === 'sessions' ? upstreamFloor : maximum(upstreamFloor, cutoverMs);
+    const writeFrom = category === 'sessions' || refresh || (kind === 'manual' && !!run.range)
+      ? upstreamFloor : maximum(upstreamFloor, cutoverMs);
     const availableFromMs = writeFrom < endMs ? writeFrom : endMs;
     const key = { accountId_category_kind_endMs: { accountId, category, kind, endMs } };
     const window = await this.prisma.$transaction(async tx => {
       await renewExplorerLease(tx, accountId, run.id);
       const saved = await tx.gatewayLogExplorerWindow.findUnique({ where: key });
-      if (saved?.status === 'SUCCESS' || saved?.status === 'GAP') return null;
+      if (!refresh && (saved?.status === 'SUCCESS' || saved?.status === 'GAP')) return null;
       const startedAt = new Date();
       const remoteStart = upstreamFloor > endMs ? endMs : upstreamFloor;
-      const savedCursor = explorerTimestamp(saved?.cursorAt) ?? 0n;
+      // A requested date-range refresh must recheck every slice, including slices
+      // completed before a previous attempt was interrupted. Recovery without an
+      // explicit range still resumes from the durable cursor.
+      const savedCursor = refresh ? 0n : explorerTimestamp(saved?.cursorAt) ?? 0n;
       const cursorAt = explorerIso(maximum(remoteStart * nanosecondsPerMs, savedCursor));
       const work = { runId: run.id, startedAt, availableFromMs, cursorAt, status: 'RUNNING', finishedAt: null };
       if (saved && saved.runId !== run.id && saved.status === 'RUNNING') {
@@ -248,20 +386,56 @@ export class GatewayExplorerImport {
       }
       return tx.gatewayLogExplorerWindow.upsert({ where: key,
         create: { accountId, category, kind, endMs, startMs, ...work },
-        update: { ...work, attempts: { increment: 1 } },
+        update: { ...work, startMs, attempts: { increment: 1 } },
       });
     });
     if (!window) return;
+    const attemptKey = { runId_category_windowStart: { runId: run.id, category, windowStart: new Date(Number(startMs)) } };
+    await this.prisma.gatewayLogImportAttempt.upsert({ where: attemptKey,
+      create: { runId: run.id, category, windowStart: new Date(Number(startMs)), windowEnd: new Date(Number(endMs)),
+        attempts: window.attempts, status: 'RUNNING', phase: 'COUNTING', cursorAt: window.cursorAt,
+        startedAt: window.startedAt, lastActivityAt: new Date() },
+      update: { attempts: window.attempts, status: 'RUNNING', phase: 'COUNTING', cursorAt: window.cursorAt,
+        startedAt: window.startedAt, finishedAt: null, reason: null, lastActivityAt: new Date() },
+    });
 
     const end = endMs * nanosecondsPerMs;
     const cursor = explorerTimestamp(window.cursorAt);
     if (cursor === null) throw new Error('The stored Log Explorer cursor is invalid.');
     const validate = { requests: 0 };
+    const verifyRange = kind === 'manual' && !!run.range;
     try {
-      for (let from = cursor; from < end;) {
+      const sourceInterval = { from: availableFromMs * nanosecondsPerMs, to: end };
+      const sourceCountStart = verifyRange ? await this.countInterval(client, dataset, run, sourceInterval, validate) : null;
+      if (sourceCountStart !== null) await this.prisma.$transaction(async tx => {
+        await tx.gatewayLogExplorerWindow.update({ where: explorerWindowKey(window),
+          data: { sourceCountStart: BigInt(sourceCountStart) } });
+        await tx.gatewayLogImportAttempt.update({ where: attemptKey,
+          data: { sourceCountStart: BigInt(sourceCountStart), phase: 'FETCHING', lastActivityAt: new Date() } });
+      });
+      for (let from = sourceCountStart === 0 ? end : cursor; from < end;) {
         const to = from + hourMs * nanosecondsPerMs < end ? from + hourMs * nanosecondsPerMs : end;
         await this.fetchSlice(client, dataset, run, window, { from, to }, validate);
         from = to;
+      }
+      if (verifyRange) {
+        await this.prisma.gatewayLogImportAttempt.update({ where: attemptKey,
+          data: { phase: 'VERIFYING', lastActivityAt: new Date() } });
+        const sourceCountEnd = await this.countInterval(client, dataset, run, sourceInterval, validate);
+        const storedCount = await this.storedCount(window, availableFromMs);
+        await this.prisma.$transaction(async tx => {
+          const reset = sourceCountStart !== sourceCountEnd || storedCount !== BigInt(sourceCountEnd)
+            ? { cursorAt: explorerIso(sourceInterval.from) } : {};
+          await tx.gatewayLogExplorerWindow.update({ where: explorerWindowKey(window), data: {
+            sourceCountEnd: BigInt(sourceCountEnd), storedCount, verifiedAt: new Date(), ...reset,
+          } });
+          await tx.gatewayLogImportAttempt.update({ where: attemptKey, data: {
+            sourceCountEnd: BigInt(sourceCountEnd), storedCount, lastActivityAt: new Date(), ...reset,
+          } });
+        });
+        if (sourceCountStart !== sourceCountEnd || storedCount !== BigInt(sourceCountEnd)) {
+          throw new ExplorerError('Source counts changed or stored records differ from Cloudflare. The day will be rechecked.', 'incomplete');
+        }
       }
       let gap: string | null = null;
       if (kind !== 'replay' && availableFromMs > window.startMs) {
@@ -280,6 +454,33 @@ export class GatewayExplorerImport {
       await this.closeWindow(window, 'PENDING_RETRY', reason);
       throw new ExplorerError(reason, 'incomplete', undefined, undefined, { cause: error });
     }
+  }
+
+  private async countInterval(client: LogExplorerClient, dataset: ExplorerDataset, run: Run,
+    interval: ExplorerInterval, budget: { requests: number }): Promise<number> {
+    if (interval.from >= interval.to) return 0;
+    await this.heartbeat(run);
+    if (++budget.requests > maxQueriesPerWindow) throw new ExplorerError('The query budget was reached. The next import will resume this window.', 'incomplete');
+    try {
+      return await client.count(dataset, interval);
+    } catch (error) {
+      if (!(error instanceof ExplorerError) || error.kind !== 'narrow') throw error;
+      const middle = ((interval.from + interval.to) / 2n / 1_000_000_000n) * 1_000_000_000n;
+      if (middle <= interval.from || middle >= interval.to) throw error;
+      return await this.countInterval(client, dataset, run, { from: interval.from, to: middle }, budget) +
+        await this.countInterval(client, dataset, run, { from: middle, to: interval.to }, budget);
+    }
+  }
+
+  private async storedCount(window: GatewayLogExplorerWindow, fromMs: bigint) {
+    const table = window.category === 'sessions' ? networkSessionTable : gatewayLogTableNames[window.category as Exclude<GatewayImportCategory, 'sessions'>];
+    const source = window.category === 'sessions' ? Prisma.empty : Prisma.sql`AND "logSource" = 'log_explorer'`;
+    const rows = await this.prisma.$queryRaw<{ total: bigint }[]>`
+      SELECT COUNT(*) AS total FROM ${Prisma.raw('"' + table + '"')}
+      WHERE "sourceAccountId" = ${window.accountId} AND "eventTimeMs" >= ${fromMs}
+        AND "eventTimeMs" < ${window.endMs} ${source}
+    `;
+    return rows[0]?.total ?? 0n;
   }
 
   private async legacyCoverage(accountId: string, category: GatewayImportCategory, start: bigint, end: bigint) {
@@ -338,7 +539,10 @@ export class GatewayExplorerImport {
   private async recordAttempt(tx: Prisma.TransactionClient, window: GatewayLogExplorerWindow, status: string, reason: string | null, finishedAt = new Date()) {
     const windowStart = new Date(Number(window.startMs));
     const { runId, category, attempts, startedAt } = window;
-    const outcome = { attempts, startedAt, finishedAt, status, reason };
+    const outcome = { attempts, startedAt, finishedAt, status, reason,
+      phase: status === 'SUCCESS' ? 'COMPLETE' : status === 'GAP' ? 'COVERAGE_GAP'
+        : status === 'INTERRUPTED' ? 'INTERRUPTED' : 'RETRY_PENDING',
+      lastActivityAt: finishedAt };
     await tx.gatewayLogImportAttempt.upsert({
       where: { runId_category_windowStart: { runId, category, windowStart } },
       create: { runId, category, windowStart, windowEnd: new Date(Number(window.endMs)), ...outcome },
@@ -387,9 +591,7 @@ function isoMs(ms: bigint) { return new Date(Number(ms)).toISOString(); }
 function ceilSecond(ms: bigint) { return (ms + 999n) / 1000n * 1000n; }
 
 function upstreamHorizon(now: Date) {
-  const configuredDays = Number(process.env.GATEWAY_LOG_EXPLORER_LOOKBACK_DAYS);
-  const days = Number.isInteger(configuredDays) && configuredDays >= 1 && configuredDays <= 365 ? configuredDays : defaultUpstreamDays;
-  return maximum(gatewayLogRetentionCutoff(now), BigInt(now.getTime()) - BigInt(days) * dayMs);
+  return BigInt(explorerLookbackMs(now));
 }
 
 function replayHours() {

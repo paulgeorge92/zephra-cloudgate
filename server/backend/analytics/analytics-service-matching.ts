@@ -102,6 +102,7 @@ export function historicalServiceMatcher(mappings: MappingEvidence[], currentApp
     const candidates = new Set<string>();
     for (const item of evidences) {
       const keys: string[] = [];
+      const itemMatches = new Map<string, { sources: Set<string>; exact: boolean; host: boolean }>();
       for (const value of item.names) {
         const name = value && exactHost(value);
         if (name) keys.push(`host:${name}`);
@@ -112,8 +113,23 @@ export function historicalServiceMatcher(mappings: MappingEvidence[], currentApp
       if (item.audience) keys.push(`aud:${item.audience}`);
       for (const key of keys) for (const row of index.get(key) ?? []) {
         if (!valid(row, item.at)||(item.sessionStart!==undefined&&row.validFromMs>item.sessionStart)) { currentOnly = true; candidates.add(row.applicationId); continue; }
-        const found = matches.get(row.applicationId) ?? new Set<string>();
-        found.add(row.provenance); matches.set(row.applicationId, found);
+        const found = itemMatches.get(row.applicationId) ?? { sources: new Set<string>(), exact: false, host: false };
+        found.sources.add(row.provenance);
+        if (key.startsWith('endpoint:') || key.startsWith('aud:')) found.exact = true;
+        else found.host = true;
+        itemMatches.set(row.applicationId, found);
+      }
+      const exactIds = [...itemMatches].filter(([,match])=>match.exact).map(([id])=>id);
+      const hostIds = [...itemMatches].filter(([,match])=>match.host).map(([id])=>id);
+      // A shared origin hostname cannot identify a port by itself. One verified
+      // exact endpoint may resolve that ambiguity, while contradictory unique
+      // hostname and endpoint evidence must remain ambiguous.
+      const narrowed = exactIds.length===1 && hostIds.length>1 && hostIds.includes(exactIds[0]);
+      for (const [id,match] of itemMatches) {
+        if (narrowed && id!==exactIds[0]) continue;
+        const found = matches.get(id) ?? new Set<string>();
+        for (const source of match.sources) found.add(source);
+        matches.set(id,found);
       }
       const candidate = current(item.names, item.address, item.port);
       if(candidate.startsWith('app:'))candidates.add(candidate.slice(4));

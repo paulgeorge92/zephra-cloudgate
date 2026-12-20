@@ -9,7 +9,7 @@ import {
 const pageSize = 15;
 const attemptStatuses: Record<string, GatewayLogHistoryAttempt['status']> = {
   SUCCESS: 'success', PENDING_RETRY: 'pendingRetry', SKIPPED: 'skipped', INTERRUPTED: 'interrupted',
-  GAP: 'gap',
+  GAP: 'gap', QUEUED: 'queued', RUNNING: 'running',
 };
 
 export async function readGatewayHistory(
@@ -58,16 +58,26 @@ export async function readGatewayHistory(
             attempts: window.attempts, status: window.status === 'RUNNING' && row.leaseUntil && row.leaseUntil > now
               ? 'running' : attemptStatuses[window.status] ?? 'interrupted',
             startedAt: window.startedAt.toISOString(), finishedAt: window.finishedAt?.toISOString() ?? null, reason: window.lastError,
+            sourceCountStart: window.sourceCountStart?.toString() ?? null,
+            sourceCountEnd: window.sourceCountEnd?.toString() ?? null,
+            storedCount: window.storedCount?.toString() ?? null,
           });
         }
         for (const attempt of attempts.filter(attempt => attempt.runId === row.id)) {
-          const status = attemptStatuses[attempt.status];
+          const status = attempt.status === 'RUNNING' && (!row.leaseUntil || row.leaseUntil <= now)
+            ? 'interrupted' : attemptStatuses[attempt.status];
           if (!status || !gatewayImportCategories.includes(attempt.category as GatewayImportCategory)) continue;
           const from = attempt.windowStart.toISOString();
           windowsByKey.set(`${attempt.category}:${from}`, {
             category: attempt.category as GatewayImportCategory, from, to: attempt.windowEnd.toISOString(), attempts: attempt.attempts,
             status, startedAt: attempt.startedAt?.toISOString() ?? null, finishedAt: attempt.finishedAt?.toISOString() ?? null,
-            reason: attempt.reason,
+            reason: attempt.reason, phase: attempt.phase,
+            cursorAt: attempt.cursorAt, lastActivityAt: attempt.lastActivityAt?.toISOString() ?? null,
+            sourceCountStart: attempt.sourceCountStart?.toString() ?? null,
+            sourceCountEnd: attempt.sourceCountEnd?.toString() ?? null,
+            storedCount: attempt.storedCount?.toString() ?? null,
+            fetched: attempt.fetched, inserted: attempt.inserted,
+            duplicates: attempt.duplicates, ignored: attempt.ignored,
           });
         }
         const outcomes = Array.from(windowsByKey.values()).sort((left, right) =>
@@ -79,6 +89,9 @@ export async function readGatewayHistory(
           id: row.id, trigger: row.trigger === 'manual' || row.trigger === 'scheduled' ? row.trigger : null, status,
           startedAt: row.started_at.toISOString(), finishedAt: row.completed_at?.toISOString() ?? null,
           message: row.message, windows: outcomes,
+          range: row.rangeStartMs !== null && row.rangeEndMs !== null
+            ? { from: new Date(Number(row.rangeStartMs)).toISOString(), to: new Date(Number(row.rangeEndMs)).toISOString() }
+            : null,
           deliveries: deliveries.filter(delivery => delivery.runId === row.id).map(({ channel, status, failure }) =>
             ({ channel, status, failure }) as GatewayNotificationDeliveryStatus),
         };

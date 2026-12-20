@@ -125,3 +125,12 @@ test('a saturated second uses keyset pages only when Cloudflare verifies unique 
   }, /Unable to split/);
   assert.equal(pages, 11);
 });
+
+test('an unretrievable dense second reports that bulk export is required', async () => {
+  const dataset = { category: 'network' as const, name: 'gateway_network', timestamp: 'datetime',
+    fields: ['datetime', 'sessionid'], unavailable: [], createdAtMs: 0 };
+  const provider = { count: async () => 20_001, read: async () => [], readDense: async () => undefined };
+  await assert.rejects(async () => {
+    for await (const slice of verifiedExplorerSlices(provider, dataset, window)) assert.fail('Accepted ' + slice.rows.length + ' unverified rows.');
+  }, /Use Logpush for bulk export/);
+});

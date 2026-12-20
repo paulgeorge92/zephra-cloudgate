@@ -1,0 +1,10 @@
+ALTER TABLE "GatewayLogImportAttempt" ADD COLUMN "phase" TEXT;
+ALTER TABLE "GatewayLogImportAttempt" ADD COLUMN "cursorAt" TEXT;
+ALTER TABLE "GatewayLogImportAttempt" ADD COLUMN "sourceCountStart" BIGINT;
+ALTER TABLE "GatewayLogImportAttempt" ADD COLUMN "sourceCountEnd" BIGINT;
+ALTER TABLE "GatewayLogImportAttempt" ADD COLUMN "storedCount" BIGINT;
+ALTER TABLE "GatewayLogImportAttempt" ADD COLUMN "fetched" INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE "GatewayLogImportAttempt" ADD COLUMN "inserted" INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE "GatewayLogImportAttempt" ADD COLUMN "duplicates" INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE "GatewayLogImportAttempt" ADD COLUMN "ignored" INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE "GatewayLogImportAttempt" ADD COLUMN "lastActivityAt" DATETIME;

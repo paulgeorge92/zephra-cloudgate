@@ -1,7 +1,7 @@
 import axios, { isAxiosError } from 'axios';
 import { R2_BINARY_CONTENT_TYPE, R2_OBJECT_CONTENT_TYPE_HEADER } from '@shared/r2-objects';
 import type { GatewayLogColumn } from '@shared/gateway-log-columns';
-import type { AnalyticsReadinessQuery, AnalyticsOverviewResult, AnalyticsRankingResult } from '@shared/types';
+import type { AnalyticsReadinessQuery, AnalyticsOverviewResult, AnalyticsRankingResult, AnalyticsInternetResult } from '@shared/types';
 import type { BackgroundAnalytics } from '@shared/types';
 import type { AccessGrantEmailHistory } from '@shared/types';
 import type { AppUpdateJob, AppUpdateStatus } from '@shared/types';
@@ -12,7 +12,7 @@ import type { R2BucketDeletePreview, R2DownloadGrant, R2MultipartStart, R2Transf
 import type {
   GatewayLogAnalytics, GatewayLogAnalyticsPart, GatewayLogCategory, GatewayLogEventDetail, GatewayLogEventPage, GatewayLogFilters, GatewayLogGroupMode,
   GatewayLogGroupPage, GatewayLogHistoryPage, GatewayLogImportStatus, GatewayLogInsights, GatewayLogLabels, GatewayLogRangeDays,
-  GatewayLogRun, GatewayLogSchedule, GatewayLogTotals, GatewayLogView, GatewaySessionUsage,
+  GatewayLogManualRange, GatewayLogManualRangeLimits, GatewayLogRun, GatewayLogSchedule, GatewayLogTotals, GatewayLogView, GatewaySessionUsage,
 } from '@shared/types';
 import type { ConfirmReusableListChange, CreateReusableList, ReusableListChange, ReusableListChangePreview, ReusableListMetadata } from '@shared/types';
 import type { ApplicationDeletionPreview, ApplicationRecovery, ConfirmApplicationDeletion } from '@shared/types';
@@ -117,7 +117,7 @@ export const getDashboard = () => api.get<RequestResponse<DashboardSummary>>('/a
 export const getAnalyticsOverview = (query: AnalyticsReadinessQuery, signal?: AbortSignal) =>
   api.get<RequestResponse<AnalyticsOverviewResult>>('/api/v1/analytics/overview', { params: query, signal });
 export const getAnalyticsInternet = (query: AnalyticsReadinessQuery, signal?: AbortSignal) =>
-  api.get<RequestResponse<Record<string, unknown>>>('/api/v1/analytics/internet', { params: query, signal });
+  api.get<RequestResponse<AnalyticsInternetResult>>('/api/v1/analytics/internet', { params: query, signal });
 export const getAnalyticsRanking = (query: AnalyticsReadinessQuery, signal?: AbortSignal) =>
   api.get<RequestResponse<AnalyticsRankingResult>>('/api/v1/analytics/rankings', { params: query, signal });
 export const getAnalyticsEntities = (query: AnalyticsReadinessQuery, signal?: AbortSignal) =>
@@ -203,8 +203,10 @@ export const saveGatewayLogSchedule = (expression: string) =>
   api.patch<RequestResponse<GatewayLogSchedule>>('/api/v1/logs/schedule', { expression });
 export const getGatewayLogRun = (signal?: AbortSignal) =>
   api.get<RequestResponse<GatewayLogRun | null>>('/api/v1/logs/import-run', { signal });
-export const startGatewayLogRun = () =>
-  api.post<RequestResponse<{ started: boolean; run: GatewayLogRun | null }>>('/api/v1/logs/import-run');
+export const getGatewayLogManualRangeLimits = (signal?: AbortSignal) =>
+  api.get<RequestResponse<GatewayLogManualRangeLimits>>('/api/v1/logs/import-range-limits', { signal });
+export const startGatewayLogRun = (range?: GatewayLogManualRange) =>
+  api.post<RequestResponse<{ started: boolean; run: GatewayLogRun | null }>>('/api/v1/logs/import-run', range ?? {});
 
 // Notifications API
 export const getServiceAlertSettings = (signal?: AbortSignal) =>

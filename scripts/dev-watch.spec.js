@@ -82,6 +82,8 @@ function seedTraffic(db, table, datetime, accountId) {
 }
 
 const explorerMigration = '20261211000000_ingest_log_explorer';
+const verifiedRangeMigration = '20261220000000_verify_log_explorer_ranges';
+const progressMigration = '20261220010000_log_import_progress';
 const analyticsMigrations = ['20261211010000_background_analytics', '20261211020000_background_analytics_observations', '20261217010000_analytics_mapping_readiness'];
 
 function prismaDatabaseFixture(t, omit = []) {
@@ -94,7 +96,8 @@ function prismaDatabaseFixture(t, omit = []) {
   const initializer = path.join(scripts, 'init-sqlite.js');
   copyFileSync(path.join(__dirname, 'init-sqlite.js'), initializer);
   const migrations = path.join(fixture, 'prisma', 'migrations');
-  cpSync(sourceMigrations, migrations, { recursive: true, filter: entry => ![...analyticsMigrations, ...omit].includes(path.basename(entry)) });
+  cpSync(sourceMigrations, migrations, { recursive: true,
+    filter: entry => ![...analyticsMigrations, verifiedRangeMigration, progressMigration, ...omit].includes(path.basename(entry)) });
   const dbPath = path.join(fixture, 'prisma-managed.db');
   const env = { ...process.env, DATABASE_URL: 'file:' + dbPath, NODE_PATH: path.join(root, 'node_modules') };
   delete env.NODE_OPTIONS;
@@ -214,7 +217,7 @@ test('SQLite startup provisions traffic tables on fresh and legacy databases wit
   const oldInitializer = path.join(prior, 'scripts', 'init-sqlite.js');
   copyFileSync(initializer, oldInitializer);
   cpSync(path.join(root, 'prisma', 'migrations'), path.join(prior, 'prisma', 'migrations'),
-    { recursive: true, filter: file => ![explorerMigration, ...analyticsMigrations].includes(path.basename(file)) });
+    { recursive: true, filter: file => ![explorerMigration, verifiedRangeMigration, progressMigration, ...analyticsMigrations].includes(path.basename(file)) });
   const priorEnv = { ...process.env, DATABASE_URL: 'file:' + legacy, NODE_PATH: path.join(root, 'node_modules') };
   delete priorEnv.NODE_OPTIONS;
   const oldInit = spawnSync(process.execPath, [oldInitializer], { cwd: prior, env: priorEnv, encoding: 'utf8', timeout: 10000 });
@@ -355,6 +358,51 @@ test('the Log Explorer migration preserves legacy values and permits distinct ev
   });
   const backup = new Database(backupPath, { readonly: true, fileMustExist: true });
   try { assert.deepEqual(rows(backup), before); } finally { backup.close(); }
+});
+
+test('range verification migration upgrades an existing Explorer database once', t => {
+  const { inspect, run, cwd } = prismaDatabaseFixture(t);
+  const first = run();
+  assert.equal(first.status, 0, first.stderr);
+  const migration = path.join(__dirname, '..', 'prisma', 'migrations', verifiedRangeMigration);
+  cpSync(migration, path.join(cwd, 'prisma', 'migrations', verifiedRangeMigration), { recursive: true });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const result = run();
+    assert.equal(result.status, 0, result.stderr);
+  }
+  inspect(db => {
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM "_prisma_migrations" WHERE migration_name = ?').get(verifiedRangeMigration).n, 1);
+    assert.ok(db.pragma('table_info(LogImportHistory)').some(column => column.name === 'rangeStartMs'));
+    assert.ok(db.pragma('table_info(GatewayLogExplorerWindow)').some(column => column.name === 'sourceCountEnd'));
+    assert.equal(db.prepare('SELECT status FROM "LogImportHistory" WHERE id = ?').get('job-1').status, 'SUCCESS');
+  });
+});
+
+test('import progress migration preserves existing attempts and adds durable counters', t => {
+  const { inspect, run, cwd } = prismaDatabaseFixture(t);
+  assert.equal(run().status, 0);
+  const rangeMigration = path.join(__dirname, '..', 'prisma', 'migrations', verifiedRangeMigration);
+  cpSync(rangeMigration, path.join(cwd, 'prisma', 'migrations', verifiedRangeMigration), { recursive: true });
+  assert.equal(run().status, 0);
+  inspect(db => {
+    db.prepare('INSERT INTO "GatewayLogImportAttempt" (runId, category, windowStart, windowEnd, attempts, status) VALUES (?, ?, ?, ?, ?, ?)')
+      .run('job-1', 'dns', '2026-12-06T00:00:00.000Z', '2026-12-07T00:00:00.000Z', 1, 'SUCCESS');
+  });
+  const migration = path.join(__dirname, '..', 'prisma', 'migrations', progressMigration);
+  cpSync(migration, path.join(cwd, 'prisma', 'migrations', progressMigration), { recursive: true });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const result = run();
+    assert.equal(result.status, 0, result.stderr);
+  }
+  inspect(db => {
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM "_prisma_migrations" WHERE migration_name = ?').get(progressMigration).n, 1);
+    const columns = db.pragma('table_info(GatewayLogImportAttempt)').map(column => column.name);
+    for (const column of ['phase', 'cursorAt', 'sourceCountStart', 'sourceCountEnd', 'storedCount', 'fetched', 'inserted', 'duplicates', 'ignored', 'lastActivityAt']) {
+      assert.ok(columns.includes(column), column);
+    }
+    assert.deepEqual(db.prepare('SELECT status, phase, fetched, inserted, duplicates, ignored FROM "GatewayLogImportAttempt" WHERE runId = ? AND category = ?').get('job-1', 'dns'),
+      { status: 'SUCCESS', phase: null, fetched: 0, inserted: 0, duplicates: 0, ignored: 0 });
+  });
 });
 
 test('failed managed migrations roll back both schema changes and history', t => {

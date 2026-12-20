@@ -10,6 +10,7 @@ import { ServiceMonitorService } from '../notifications/service-monitor.service'
 import { gatewayLogTimeZone, type GatewayLogRun, type GatewayLogSchedule } from '../shared/types';
 import { nextLogImportAt } from './log-import-schedule';
 import { GatewayExplorerImport } from './log-explorer-import';
+import { logExplorerRangeLimits, parseLogExplorerDateRange } from './log-explorer-range';
 import { pruneGatewayLogs } from '../logs/gateway-log-retention';
 import { dnsRankingEnabled, dnsRankingHourMs } from '../logs/gateway-dns-ranking-store';
 import { pm2Maintenance } from '../updates/update-worker';
@@ -37,6 +38,7 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
   private activeImport?: Promise<void>;
   private importAbort?: AbortController;
   private explorerStartup?: NodeJS.Timeout;
+  private rangeRecoveryAttempts = 0;
   private readonly explorerImport: GatewayExplorerImport;
   private rankingStartup?: NodeJS.Timeout;
   private rankingRun?: ReturnType<GatewayDnsRankingJob['run']>;
@@ -123,6 +125,7 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
 
   private resumeExplorerImport(delay = 0) {
     if (this.stopped) return;
+    clearTimeout(this.explorerStartup);
     const schedule = this.schedule;
     if (!schedule) return;
     this.explorerStartup = outsideLogScope(() => setTimeout(() => {
@@ -133,7 +136,8 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
           this.resumeExplorerImport(recovery.waitMs + 50);
           return;
         }
-        if (!this.activeImport) await this.beginImport('scheduled', recovery.slot);
+        if (!this.activeImport) await this.beginImport(recovery.range ? 'manual' : 'scheduled',
+          recovery.range ? new Date() : recovery.slot, recovery.range);
       }).catch(error => logServerError('CronService.resumeExplorerImport', error));
     }, delay));
     this.explorerStartup.unref();
@@ -167,14 +171,19 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
     return this.runStatus;
   }
 
-  async startManualImport() {
+  getManualImportRangeLimits() { return logExplorerRangeLimits(); }
+
+  async startManualImport(range?: unknown) {
+    const parsedRange = range === undefined ? undefined : parseLogExplorerDateRange(range);
     const active = await this.explorerImport.activeRun();
     if (active) return { started: false, run: active };
-    const started = Boolean(this.beginImport('manual', new Date()));
+    if (parsedRange) this.rangeRecoveryAttempts = 0;
+    const started = Boolean(this.beginImport('manual', new Date(), parsedRange));
     return { started, run: this.runStatus };
   }
 
-  private beginImport(trigger: GatewayLogRun['trigger'], cutoff: Date) {
+  private beginImport(trigger: GatewayLogRun['trigger'], cutoff: Date,
+    range?: { startMs: bigint; endMs: bigint; recover?: boolean }) {
     if (this.activeImport || this.stopped) return;
     const run = { id: randomUUID(), trigger, startedAt: new Date().toISOString() };
     const controller = new AbortController();
@@ -182,12 +191,22 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
     this.runStatus = { ...run, status: 'running' };
     this.activeImport = runWithJob('Gateway log import', async () => {
       try {
-        const outcome = await this.runCloudflare24HrLogs(cutoff, trigger === 'scheduled', run.id, controller.signal);
+        const outcome = await this.runCloudflare24HrLogs(cutoff, trigger === 'scheduled', run.id, controller.signal, range);
         this.runStatus = { ...run, ...outcome };
         this.analytics?.wake();
+        if (range && outcome.status !== 'success' && !this.stopped && this.rangeRecoveryAttempts < 3) {
+          this.rangeRecoveryAttempts += 1;
+          this.resumeExplorerImport(60_000 * 2 ** (this.rangeRecoveryAttempts - 1));
+        } else if (range && outcome.status === 'success') {
+          this.rangeRecoveryAttempts = 0;
+        }
       } catch (error) {
         this.runStatus = { ...run, status: 'failed', message: 'CloudGate could not complete the Gateway log import.' };
         logServerError('CronService.beginImport', error);
+        if (range && !this.stopped && this.rangeRecoveryAttempts < 3) {
+          this.rangeRecoveryAttempts += 1;
+          this.resumeExplorerImport(60_000 * 2 ** (this.rangeRecoveryAttempts - 1));
+        }
       }
     }, run.id).finally(() => {
       this.activeImport = undefined;
@@ -203,6 +222,7 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
       if (this.activeImport) await this.activeImport;
       if (this.schedule !== schedule) return;
       await this.beginImport('scheduled', date);
+      this.resumeExplorerImport(5_000);
     });
   }
 
@@ -239,8 +259,9 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
     }, wait));
   }
 
-  async runCloudflare24HrLogs(scheduledAt?: Date, scheduled = true, runId: string = randomUUID(), signal?: AbortSignal) {
+  async runCloudflare24HrLogs(scheduledAt?: Date, scheduled = true, runId: string = randomUUID(), signal?: AbortSignal,
+    range?: { startMs: bigint; endMs: bigint; recover?: boolean }) {
     const cutoff = new Date(Math.floor((scheduledAt?.getTime() ?? Date.now()) / 1000) * 1000);
-    return this.explorerImport.run(cutoff, this.getSchedule().expression, scheduled ? 'scheduled' : 'manual', runId, signal);
+    return this.explorerImport.run(cutoff, this.getSchedule().expression, scheduled ? 'scheduled' : 'manual', runId, signal, range);
   }
 }

@@ -26,6 +26,52 @@ test('service identity requires one exact configured hostname or IP and port', (
   assert.equal(match(['third.example.com'], '192.168.1.10', 80), 'unknown:service');
 });
 
+test('verified origins attribute DNS, Network, HTTP and one completed session without duplicating bytes', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cloudgate-origin-attribution-'));
+  const file = join(dir, 'analytics.db');
+  const account = 'd'.repeat(32);
+  const at = BigInt(Date.parse('2026-12-11T01:00:00Z'));
+  const token = 'origin-test';
+  try {
+    const init = spawnSync(process.execPath, [resolve('scripts/init-sqlite.js')], {
+      cwd: resolve('.'), env: { ...process.env, DATABASE_URL: 'file:' + file }, encoding: 'utf8',
+    });
+    assert.equal(init.status, 0, init.stderr);
+    const db = new Database(file);
+    try {
+      db.prepare('INSERT INTO AnalyticsState(accountId,leaseToken,leaseUntilMs) VALUES (?,?,?)').run(account, token, Date.now() + 120000);
+      db.prepare('INSERT INTO AnalyticsPartition(accountId,reportDate,sourceRevision) VALUES (?,?,1)').run(account, '2026-12-11');
+      db.prepare(`INSERT INTO Application(id,name,destinationType,destinationUrl,exposureType,createdAt,updatedAt)
+        VALUES ('vault','Vault','URI','http://origin.example.test:8080','PUBLIC',?,?)`).run(new Date().toISOString(),new Date().toISOString());
+      const map = db.prepare(`INSERT INTO AnalyticsApplicationMapping(id,accountId,applicationId,kind,normalizedKey,validFromMs,verifiedThroughMs,provenance)
+        VALUES (?,?,?,?,?,?,?,'owner')`);
+      map.run('origin-host',account,'vault','host','origin.example.test',at-1000n,at+1000n);
+      map.run('origin-endpoint',account,'vault','endpoint','192.0.2.55:8080',at-1000n,at+1000n);
+      db.prepare(`INSERT INTO CloudflareNetworkSession(id,sourceAccountId,eventTimeMs,sourceDatetime,importedAt,sessionId,sessionEndMs,bytesSent,bytesReceived,originIp,originPort)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run('session',account,at,new Date(Number(at)).toISOString(),new Date().toISOString(),'linked',at,100,900,'192.0.2.55',8080);
+      db.prepare(`INSERT INTO CloudflareDNSLog(id,sourceAccountId,eventTimeMs,datetime,query,decision)
+        VALUES (?,?,?,?,?,?)`).run('dns',account,at,new Date(Number(at)).toISOString(),'origin.example.test','allow');
+      db.prepare(`INSERT INTO CloudflareNetworkLog(id,sourceAccountId,eventTimeMs,datetime,session_id,logSource,destination_ip,destination_port,action_name)
+        VALUES (?,?,?,?,?,?,?,?,?)`).run('network',account,at,new Date(Number(at)).toISOString(),'linked','log_explorer','192.0.2.55',8080,'allow');
+      db.prepare(`INSERT INTO CloudflareHTTPLog(id,sourceAccountId,eventTimeMs,datetime,session_id,logSource,http_host,destination_ip,destination_port,action_name)
+        VALUES (?,?,?,?,?,?,?,?,?,?)`).run('http',account,at,new Date(Number(at)).toISOString(),'linked','log_explorer','unrelated.example.test','192.0.2.55',8080,'allow');
+      assert.equal(buildAnalyticsDate(file,account,'2026-12-11',token).status,'published');
+      const rows=db.prepare(`SELECT dataset,dimensionKey,sum(eventCount) AS events,sum(uploadBytes) AS upload,sum(downloadBytes) AS download
+        FROM AnalyticsDailyDimension WHERE kind='service' GROUP BY dataset,dimensionKey ORDER BY dataset`).all() as {
+          dataset:string;dimensionKey:string;events:number;upload:number;download:number;
+        }[];
+      assert.deepEqual(rows.map(row=>[row.dataset,row.dimensionKey,row.events]),[
+        ['dns','app:vault',1],['http','app:vault',1],['network','app:vault',1],['sessions','app:vault',1],
+      ]);
+      assert.deepEqual(rows.find(row=>row.dataset==='sessions')&&{
+        upload:rows.find(row=>row.dataset==='sessions')!.upload,
+        download:rows.find(row=>row.dataset==='sessions')!.download,
+      },{upload:100,download:900});
+      assert.equal(rows.filter(row=>row.dataset!=='sessions').reduce((sum,row)=>sum+row.upload+row.download,0),0);
+    } finally { db.close(); }
+  } finally { rmSync(dir,{recursive:true,force:true}); }
+});
+
 test('rebuilding a day counts session bytes once and replaces stale dimension rows', () => {
   const dir = mkdtempSync(join(tmpdir(), 'cloudgate-analytics-'));
   const file = join(dir, 'analytics.db');

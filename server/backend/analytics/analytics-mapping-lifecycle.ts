@@ -3,7 +3,7 @@ import { BadRequestException, ConflictException } from '@nestjs/common';
 import type { PrismaService } from '../prisma.service';
 import type { CloudflareService } from '../cloudflare/cloudflare.service';
 import { parseStoredList } from '../applications/application-fields';
-import { endpointKey, exactPublicAlias } from './analytics-service-matching';
+import { endpointKey, exactHost, exactPublicAlias } from './analytics-service-matching';
 import { reportDate } from './analytics-dirty';
 import { isIP } from 'node:net';
 import { gatewayLogRetentionCutoff } from '../logs/gateway-log-retention';
@@ -42,20 +42,29 @@ export async function readVerifiedMappings(cloudflare: CloudflareService, apps: 
     ]) : [[], []];
     for (const app of apps) {
         const endpoint = endpointKey(app.destinationUrl);
+        const originHost = endpoint && exactHost(endpoint.slice(0, endpoint.lastIndexOf(':')));
         const protocol = /^[a-z][a-z0-9+.-]*:\/\//i.exec(app.destinationUrl)?.[0].toLowerCase();
         const ids = parseStoredList(app.tunnelId);
         const aliases = parseStoredList(app.publicUrl);
         const linked = access.filter(row => row.id === app.accessAppId && ['self_hosted', 'ssh', 'rdp', 'vnc', 'infrastructure'].includes(row.type));
         const verifiedAccessAliases = linked.length === 1 ? [linked[0].domain, ...(linked[0].self_hosted_domains ?? []),
             ...(linked[0].destinations ?? []).flatMap(row => row.type === 'public' ? [row.uri] : [])].filter((v): v is string => typeof v === 'string').map(exactPublicAlias) : [];
+        let verifiedIngressOrigin = false;
         for (const alias of aliases) {
             const host = exactPublicAlias(alias);
             const matching = ids.flatMap(id => tunnels.get(id)?.config.ingress ?? []).filter(rule => !!rule.hostname && exactPublicAlias(rule.hostname) === host && !rule.path && endpoint !== null && endpointKey(rule.service) === endpoint &&
                 (!protocol || rule.service.toLowerCase().startsWith(protocol)));
+            if (matching.length === 1) verifiedIngressOrigin = true;
             if (host && (matching.length === 1 || (!ids.length && verifiedAccessAliases.includes(host))))
                 add(app, 'host', host);
             else
                 complete = false;
+        }
+        // A verified ingress proves its configured service endpoint at observation time.
+        // A hostname origin also supports DNS evidence, where no service port is available.
+        if (verifiedIngressOrigin && endpoint) {
+            add(app, 'endpoint', endpoint);
+            if (originHost && !isIP(originHost)) add(app, 'host', originHost);
         }
         if (app.accessAppId) {
             if (linked.length === 1 && linked[0].aud)
@@ -69,8 +78,10 @@ export async function readVerifiedMappings(cloudflare: CloudflareService, apps: 
             const normalized = ip ? `${host}/${ip === 4 ? 32 : 128}` : '';
             const routes = ip ? networks.filter(row => !row.deleted_at && row.network === normalized) :
                 hostRoutes.filter(row => !row.deleted_at && row.hostname && exactPublicAlias(row.hostname) === host);
-            if (routes.length === 1 && ids.includes(routes[0].tunnel_id ?? ''))
+            if (routes.length === 1 && ids.includes(routes[0].tunnel_id ?? '')) {
                 add(app, 'endpoint', endpoint);
+                if (!ip && originHost) add(app, 'host', originHost);
+            }
             else
                 complete = false;
         }
@@ -153,7 +164,9 @@ export async function reviewOwnerMapping(prisma: PrismaService, accountId: strin
     return prisma.$transaction(async tx => {
         const app = await tx.application.findUnique({where:{id:input.applicationId}});
         const verified = await tx.analyticsApplicationMapping.findFirst({where:{accountId,applicationId:input.applicationId,kind:input.kind,normalizedKey:input.normalizedKey,provenance:'provider'}});
-        const currentCandidate = app && (input.kind==='host' ? parseStoredList(app.publicUrl).map(exactPublicAlias).includes(input.normalizedKey) : input.kind==='endpoint' ? endpointKey(app.destinationUrl)===input.normalizedKey : false);
+        const appEndpoint = app && endpointKey(app.destinationUrl);
+        const originHost = appEndpoint && exactHost(appEndpoint.slice(0, appEndpoint.lastIndexOf(':')));
+        const currentCandidate = app && (input.kind==='host' ? parseStoredList(app.publicUrl).map(exactPublicAlias).includes(input.normalizedKey) || originHost===input.normalizedKey : input.kind==='endpoint' ? appEndpoint===input.normalizedKey : false);
         if (!currentCandidate && !verified) throw new BadRequestException('This mapping is not a current configuration candidate or previously verified provider mapping.');
         const conflicts = await tx.analyticsApplicationMapping.count({where:{accountId,kind:input.kind,normalizedKey:input.normalizedKey,applicationId:{not:input.applicationId},validFromMs:{lt:to},verifiedThroughMs:{gt:from}}});
         if(conflicts)throw new ConflictException('A different application has verified ownership of this destination during the chosen interval.');

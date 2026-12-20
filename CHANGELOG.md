@@ -4,8 +4,18 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ## Unreleased
 
+### Added
+
+- Show live Import history for selected date ranges: Cloudflare source counts for each of the four log types, counted and verified days, the active IST day and phase, scanned time, per-run fetched/saved/duplicate/ignored records, retries, coverage gaps, and daily outcomes. Progress survives refresh and restart.
+- Persist every selected log-import day for DNS, Network, HTTP and sessions. Verify each day's Cloudflare count against stored records, resume incomplete work after interruption, and show per-dataset progress and verification counts.
+- Choose inclusive IST dates in Logs to import a specific Log Explorer range for all four datasets in the background. The server limits requests to available upstream history and 31 days at a time, records recoverable daily windows, and allows a later refresh of the same dates without changing scheduled checkpoints.
+
 ### Fixed
 
+- Keep later selected days recoverable when one dataset day fails, and keep the legacy cutover from truncating historical range recovery. Show the effective date limit from the configured upstream lookback.
+- Recheck the full selected day when a date-range log import is retried, so records arriving before an interrupted attempt's saved cursor are imported.
+- Attribute Cloud Services using historically verified application origins as well as public hostnames. Verified tunnel ingress and WARP routes now publish origin hostname and endpoint evidence; new HTTP Log Explorer imports retain destination ports so exact IP/port matches can feed analytics. Shared hostname-only matches remain ambiguous, and completed session bandwidth is counted once.
+- Correct Analytics download/upload KPIs to use measured session byte totals. Show observed Internet-route transfer separately from verified service attribution, omit all-route Gateway rankings from Internet Activity, and replace misleading or unsupported KPI cards with measured values and explicit unavailable states.
 - Recognize Log Explorer Network blocked-by-rule decisions in both the SQL and TypeScript action normalizers.
 - Show Log Explorer Network allow actions as Allow instead of Other in log events, filters, and summaries.
 - Show the active account-level Log Explorer import in Logs and follow its saved outcome when Fetch now overlaps scheduled recovery, instead of reporting the lease conflict as a failed manual fetch.
@@ -21,6 +31,7 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Changed
 
+- Rebuild the dark Analytics workspace around the approved prototype's six screen compositions: compact KPI rows, chart axes and legends, exclusive traffic composition, ranking cards and paginated tables, heatmaps, diagnostic panels, detail drawer, and responsive tabs. Published API values remain authoritative; unsupported prototype measures show explicit unavailable states.
 - Gate U2: add the production dark-only Analytics workspace with Overview, Internet Activity, Services, Family, Security, and Network Diagnostics views. The workspace consumes published Analytics APIs, preserves attribution and coverage states, supports reporting-period/member/device filters, ranking drill-downs, and links to investigations and managed resources.
 - Gate U1.5: add verified historical application mapping and explicit owner review, canonical session reconciliation, exact published 24-hour aggregates, coherent Overview and contextual Analytics APIs, identity labels and revision-bound ranking pagination. Existing UI remains unchanged. Refine the isolated dark Analytics prototype.
 - Import daily DNS, Network, HTTP, and Network session logs through Cloudflare Log Explorer. Verify response counts, resume unfinished or missed windows, and show session bandwidth and import coverage in Logs.

@@ -104,6 +104,7 @@ function mapHttp(row: ExplorerRow): Fields {
   return {
     request_id: text(row, 'requestid'),
     http_host: text(row, 'httphost'),
+    destination_port: int(row, 'destinationport'),
     http_method_name: text(row, 'httpmethod'),
     http_version_name: text(row, 'httpversion'),
     http_status_code: int(row, 'httpstatuscode'),

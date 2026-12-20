@@ -8,7 +8,7 @@ import { CloudflareService } from '../cloudflare/cloudflare.service';
 import { LogsService, type GatewayLogQuery } from './logs.service';
 import type {
   GatewayLogAnalytics, GatewayLogEventDetail, GatewayLogEventPage, GatewayLogGroupPage, GatewayLogHistoryPage, GatewayLogImportStatus, GatewayLogInsights,
-  GatewayLogLabels, GatewayLogRun, GatewayLogSchedule, GatewayLogTotals, GatewaySessionUsage, RequestResponse,
+  GatewayLogLabels, GatewayLogManualRangeLimits, GatewayLogRun, GatewayLogSchedule, GatewayLogTotals, GatewaySessionUsage, RequestResponse,
 } from '../shared/types';
 
 @Controller('logs')
@@ -74,8 +74,14 @@ export class LogsController {
 
   @Post('import-run')
   @HttpCode(HttpStatus.ACCEPTED)
-  async startRun(): Promise<RequestResponse<{ started: boolean; run: GatewayLogRun | null }>> {
-    return { success: true, result: await this.cron.startManualImport() };
+  async startRun(@Body() range?: unknown): Promise<RequestResponse<{ started: boolean; run: GatewayLogRun | null }>> {
+    const selection = range && typeof range === 'object' && !Array.isArray(range) && !Object.keys(range).length ? undefined : range;
+    return { success: true, result: await this.cron.startManualImport(selection) };
+  }
+
+  @Get('import-range-limits')
+  getImportRangeLimits(): RequestResponse<GatewayLogManualRangeLimits> {
+    return { success: true, result: this.cron.getManualImportRangeLimits() };
   }
 
   @Get('import-status')

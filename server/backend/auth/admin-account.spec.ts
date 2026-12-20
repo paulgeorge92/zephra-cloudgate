@@ -551,6 +551,8 @@ test('admin credentials, session expiry, and Cloudflare identities work through 
     assert.equal((await request('PATCH', '/logs/schedule', { expression: '0 12 * * *' })).status, 401);
     assert.equal((await request('GET', '/logs/import-run')).status, 401);
     assert.equal((await request('POST', '/logs/import-run')).status, 401);
+    assert.equal((await request('GET', '/logs/import-range-limits')).status, 401);
+    assert.equal((await request('POST', '/logs/import-run', { from: '2026-12-17', through: '2026-12-18' })).status, 401);
     for(const path of ['overview','internet','rankings','entities','details/user/cf-user:fixture','diagnostics','security','mapping-review']) {
       assert.equal((await request('GET', '/analytics/'+path)).status,401);
     }
