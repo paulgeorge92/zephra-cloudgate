@@ -9,6 +9,8 @@ test('the source analytics worker launches after Next.js installs its require ho
     const { analyticsWorkerRuntime } = require('./server/backend/analytics/analytics-worker-runtime.ts');
     const runtime = analyticsWorkerRuntime();
     if (!runtime.path.endsWith('analytics-worker.ts')) throw new Error('Expected the source worker');
+    if (runtime.execArgv.join(' ') !== '--require ts-node/register/transpile-only')
+      throw new Error('The source worker must use the CommonJS TypeScript loader');
     const worker = new Worker(runtime.path, { execArgv: runtime.execArgv, workerData: {
       databasePath: './missing-analytics-worker-test.db', accountId: 'a'.repeat(32),
       date: '2026-12-01', token: 'test',

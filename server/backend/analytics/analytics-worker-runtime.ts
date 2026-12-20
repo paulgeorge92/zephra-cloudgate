@@ -7,6 +7,6 @@ export function analyticsWorkerRuntime() {
   const source = extname(__filename) === '.ts';
   return {
     path: join(__dirname, source ? 'analytics-worker.ts' : 'analytics-worker.js'),
-    execArgv: source ? ['--import', 'tsx'] : [],
+    execArgv: source ? ['--require', 'ts-node/register/transpile-only'] : [],
   };
 }

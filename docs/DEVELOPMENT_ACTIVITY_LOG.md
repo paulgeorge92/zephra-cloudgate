@@ -758,3 +758,7 @@ This is an append-only operational record for meaningful repository work. It com
 
 - Reproduced the CI failure with Gitleaks 8.30.1 against a clean tracked-tree snapshot. Its sole `curl-auth-header` finding was the literal `API_TOKEN` placeholder in the Log Explorer migration document, not a committed credential. Changed the example to read a token from a local environment variable. Re-scanned the updated tracked-tree snapshot and the CI push range from `4b1c21c15f779f3f90f4626822bc8c75f9634769` through HEAD; both reported zero leaks.
 
+## 2026-12-20 — Fix Linux analytics worker startup in CI (OPS-05)
+
+- Read the attached Ubuntu validation log: 263 of 266 tests passed, while the worker startup test and two dependent analytics tests failed because the source `analytics-worker.ts` could not resolve its extensionless `analytics-dirty` import under the ESM loader. Switched only source worker startup to the project's CommonJS `ts-node` loader and asserted that loader in the worker regression test. The full local suite passed 266/266; frontend and server TypeScript passed; lint passed with 13 existing warnings. The local production build stopped at the existing Google Fonts network fetch after Prisma generation. The hosted Linux rerun is pending.
+
