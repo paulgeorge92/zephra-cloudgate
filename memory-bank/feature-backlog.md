@@ -222,6 +222,7 @@ Retain completed items and record validation or link to the relevant change befo
 - [ ] **OPS-03** **Partial.** Align clean initialization, committed migrations, and upgrade paths, including Notification. Test empty databases and existing installations.
 - [ ] **OPS-04** **Partial.** Protect Cloudflare and SMTP secrets. Encryption at rest exists. Remove decrypted secrets from browser responses, require secure deployment keys, and keep credentials out of diagnostics and artifacts.
 - [x] **OPS-05** Gate branch pushes on secret and tracked-runtime-file scans, then build, test, and smoke-test Windows and Linux x64 archives against clean SQLite databases. [CI workflow](../.github/workflows/ci.yml), [shared validation](../.github/workflows/validate-artifacts.yml).
+  - [x] Replace a literal bearer-token placeholder in the Log Explorer migration example that Gitleaks 8.30.1 flagged as `curl-auth-header`. A clean tracked-tree scan and the CI push-range scan both reported zero leaks.
   - [x] Prevent the development worker regression test from recursively starting Node processes. Verified the inherited inline Node flags with a mocked fork and passed all 204 tests after switching to a script fixture. The hosted Linux run with this change is pending.
   - [x] Validate workflow definitions and verify that both scanners detect synthetic files introduced and removed in the same push range. Run the 196 maintained tests.
   - [ ] Observe the first hosted Windows and Linux matrix run after the feature is pushed.

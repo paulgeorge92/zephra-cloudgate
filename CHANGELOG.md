@@ -12,6 +12,7 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Fixed
 
+- Keep the Log Explorer API example from triggering the release secret scan by reading its illustrative bearer token from a local environment variable.
 - Keep later selected days recoverable when one dataset day fails, and keep the legacy cutover from truncating historical range recovery. Show the effective date limit from the configured upstream lookback.
 - Recheck the full selected day when a date-range log import is retried, so records arriving before an interrupted attempt's saved cursor are imported.
 - Attribute Cloud Services using historically verified application origins as well as public hostnames. Verified tunnel ingress and WARP routes now publish origin hostname and endpoint evidence; new HTTP Log Explorer imports retain destination ports so exact IP/port matches can feed analytics. Shared hostname-only matches remain ambiguous, and completed session bandwidth is counted once.

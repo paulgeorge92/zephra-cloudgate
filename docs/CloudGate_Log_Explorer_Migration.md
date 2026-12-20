@@ -64,10 +64,12 @@ Use `Content-Type: text/plain` and send the SQL string itself as the request bod
 
 Example (illustrative fixed window; replace account and time values at runtime):
 
+Set `CLOUDFLARE_API_TOKEN` in your local shell before running this command. Do not put its value in the document or command history.
+
 ```bash
 curl --request POST \
   'https://api.cloudflare.com/client/v4/accounts/ACCOUNT_ID/logs/explorer/query/sql' \
-  --header 'Authorization: Bearer API_TOKEN' \
+  --header "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
   --header 'Content-Type: text/plain' \
   --header 'Accept: application/json' \
   --data-binary "SELECT Datetime, QueryID, QueryName, ResolverDecision

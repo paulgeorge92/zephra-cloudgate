@@ -754,3 +754,7 @@ This is an append-only operational record for meaningful repository work. It com
 
 - Investigated runtime `P2022` errors from `GatewayLogImportAttempt.upsert`. A read-only check of the configured `data/data.db` found that `20261220010000_log_import_progress` was the only pending migration and all ten progress columns were missing. Ran `npm run db:init` against that configured database; a follow-up read confirmed the migration record and all ten columns. A subsequent automatic range-recovery run created 120 tracked day/dataset attempts and advanced into source counting with an active account lease. Earlier failed attempts remain in import history as interrupted runs.
 
+## 2026-12-20 — Remove a false positive from the release secret scan (OPS-05)
+
+- Reproduced the CI failure with Gitleaks 8.30.1 against a clean tracked-tree snapshot. Its sole `curl-auth-header` finding was the literal `API_TOKEN` placeholder in the Log Explorer migration document, not a committed credential. Changed the example to read a token from a local environment variable. Re-scanned the updated tracked-tree snapshot and the CI push range from `4b1c21c15f779f3f90f4626822bc8c75f9634769` through HEAD; both reported zero leaks.
+
