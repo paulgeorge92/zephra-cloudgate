@@ -10,6 +10,8 @@
 
 Run the PowerShell commands on your development machine from the CloudGate repository. This example goes from `1.0.4` to `1.1.0` for backward-compatible features. Choose a new version for each release. Use a patch bump for bug fixes and a major bump for breaking changes.
 
+To run steps 1–5 automatically, first commit the source and release notes you want to ship, then run `npm run release:git -- patch` (or `minor` or `major`). The command requires GitHub CLI (`gh`) authenticated for this repository, Git push and tag permission, a clean `main` checkout, and network access to GitHub. It updates both package versions, commits and pushes the bump, waits for the CI push workflow on that exact commit, then pushes the tag and verifies the Publish release workflow and five release assets. It exits with an error if a command or workflow fails or times out. CI failure leaves the release commit on `main` without a tag; fix the cause and use a new version commit. A failure after tag push leaves the tag intact; inspect or rerun the tagged workflow instead of moving the tag.
+
 1. **Sync `main` and check what will ship.** Confirm the working tree is clean and review the commits since the last release tag. Replace `v1.0.4` with the previous release tag.
 
    ```powershell

@@ -762,3 +762,8 @@ This is an append-only operational record for meaningful repository work. It com
 
 - Read the attached Ubuntu validation log: 263 of 266 tests passed, while the worker startup test and two dependent analytics tests failed because the source `analytics-worker.ts` could not resolve its extensionless `analytics-dirty` import under the ESM loader. Switched only source worker startup to the project's CommonJS `ts-node` loader and asserted that loader in the worker regression test. The full local suite passed 266/266; frontend and server TypeScript passed; lint passed with 13 existing warnings. The local production build stopped at the existing Google Fonts network fetch after Prisma generation. The hosted Linux rerun is pending.
 
+## 2026-12-20 — Automate the Git release checklist (OPS-06)
+
+- Added a cross-platform `release:git` command for stable major, minor, and patch bumps. It checks the Git checkout and origin, updates both package versions, creates and pushes a release commit, waits for the exact-SHA CI run, pushes an annotated tag only after success, then verifies tagged publication and assets. GitHub command errors, failed workflows, ref changes and timeouts stop the command. Added simulated command tests for the successful path and failures without touching the real remote; updated the release checklist and architecture notes.
+- Ten release-path tests passed. The safe CLI check rejected the current dirty worktree before any GitHub action or version change. The isolated full suite passed 276/276; lint passed with 13 existing warnings. `npm run build` completed Prisma generation but stopped at the existing Google Fonts network fetch. No real commit, push, or tag was made.
+

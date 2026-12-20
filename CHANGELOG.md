@@ -6,6 +6,7 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Added
 
+- Add `npm run release:git -- major|minor|patch` to bump and push a release commit, wait for CI on its exact SHA, then tag and verify the published GitHub release.
 - Show live Import history for selected date ranges: Cloudflare source counts for each of the four log types, counted and verified days, the active IST day and phase, scanned time, per-run fetched/saved/duplicate/ignored records, retries, coverage gaps, and daily outcomes. Progress survives refresh and restart.
 - Persist every selected log-import day for DNS, Network, HTTP and sessions. Verify each day's Cloudflare count against stored records, resume incomplete work after interruption, and show per-dataset progress and verification counts.
 - Choose inclusive IST dates in Logs to import a specific Log Explorer range for all four datasets in the background. The server limits requests to available upstream history and 31 days at a time, records recoverable daily windows, and allows a later refresh of the same dates without changing scheduled checkpoints.
