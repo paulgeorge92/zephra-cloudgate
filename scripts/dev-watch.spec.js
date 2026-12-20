@@ -138,6 +138,55 @@ function prismaDatabaseFixture(t, omit = []) {
   return { inspect, run, pending, upgrade, initializer, env, cwd: fixture };
 }
 
+test('SQLite initialization enables concurrent readers during writes on fresh and upgraded databases', t => {
+  const { inspect, run, initializer, env, cwd } = prismaDatabaseFixture(t);
+  const upgraded = run();
+  assert.equal(upgraded.status, 0, upgraded.stderr);
+  const freshPath = path.join(cwd, 'fresh-wal.db');
+  const fresh = spawnSync(process.execPath, [initializer], {
+    cwd, env: { ...env, DATABASE_URL: 'file:' + freshPath }, encoding: 'utf8', timeout: 10000,
+  });
+  assert.equal(fresh.status, 0, fresh.stderr);
+
+  for (const dbPath of [path.join(cwd, 'prisma-managed.db'), freshPath]) {
+    const writer = new Database(dbPath);
+    const reader = new Database(dbPath, { readonly: true, timeout: 100 });
+    try {
+      assert.equal(writer.pragma('journal_mode', { simple: true }), 'wal');
+      writer.exec('BEGIN EXCLUSIVE');
+      assert.ok(reader.prepare('SELECT COUNT(*) AS count FROM "_prisma_migrations"').get().count > 0);
+    } finally {
+      if (writer.inTransaction) writer.exec('ROLLBACK');
+      reader.close();
+      writer.close();
+    }
+  }
+  inspect(db => assert.equal(db.pragma('journal_mode', { simple: true }), 'wal'));
+});
+
+test('SQLite initialization reports an active database lock without altering the journal', t => {
+  const fixture = mkdtempSync(path.join(tmpdir(), 'cloudgate-locked-init-'));
+  t.after(() => rmSync(fixture, { recursive: true, force: true }));
+  const dbPath = path.join(fixture, 'locked.db');
+  const writer = new Database(dbPath);
+  try {
+    writer.exec('CREATE TABLE example (id INTEGER)');
+    writer.exec('BEGIN EXCLUSIVE');
+    const env = { ...process.env, DATABASE_URL: 'file:' + dbPath };
+    delete env.NODE_OPTIONS;
+    const result = spawnSync(process.execPath, [path.join(__dirname, 'init-sqlite.js')], {
+      cwd: path.join(__dirname, '..'), env, encoding: 'utf8', timeout: 15000,
+    });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /SQLite database is locked/);
+    assert.match(result.stderr, /Stop CloudGate and any other process/);
+    assert.equal(writer.pragma('journal_mode', { simple: true }), 'delete');
+  } finally {
+    if (writer.inTransaction) writer.exec('ROLLBACK');
+    writer.close();
+  }
+});
+
 test('dev SQLite initialization preserves existing records and records the upgrade once during simultaneous startups', async t => {
   const { inspect, upgrade, pending, initializer, env, cwd } = prismaDatabaseFixture(t);
   const readExisting = db => ({

@@ -6,6 +6,7 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Added
 
+- Cancel a running Log Explorer import from Logs. Cancellation stops provider requests, keeps saved records and verified days, marks unfinished work as cancelled in Import history, and prevents an explicitly selected range from resuming automatically.
 - Add `npm run release:git -- major|minor|patch` to bump and push a release commit, wait for CI on its exact SHA, then tag and verify the published GitHub release.
 - Show live Import history for selected date ranges: Cloudflare source counts for each of the four log types, counted and verified days, the active IST day and phase, scanned time, per-run fetched/saved/duplicate/ignored records, retries, coverage gaps, and daily outcomes. Progress survives refresh and restart.
 - Persist every selected log-import day for DNS, Network, HTTP and sessions. Verify each day's Cloudflare count against stored records, resume incomplete work after interruption, and show per-dataset progress and verification counts.
@@ -13,6 +14,10 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Fixed
 
+- Resume a selected Log Explorer range at each dataset's first unfinished day. Recovery keeps verified day counts and no longer repeats Cloudflare pre-count queries for completed days.
+- Explain an active SQLite lock during `db:init` with the database path and the required stopped-server retry procedure, without altering its journal.
+- Keep analytics, import-history, and DNS ranking reads available during log imports and analytics publication by initializing SQLite in WAL mode and allowing a bounded transaction wait.
+- Queue selected log ranges in short per-day transactions, retain a visible failed run for recovery if queuing stops, and show inherited verified days as complete during recovery. Return cached policy and device names immediately while refreshing them after expiry, and preserve those names when optional Cloudflare lookups time out. A busy DNS ranking transaction now reports temporary unavailability without starting a raw range scan.
 - Start the development analytics worker with the CommonJS TypeScript loader so Linux CI can resolve its local modules and publish analytics partitions.
 - Keep the Log Explorer API example from triggering the release secret scan by reading its illustrative bearer token from a local environment variable.
 - Keep later selected days recoverable when one dataset day fails, and keep the legacy cutover from truncating historical range recovery. Show the effective date limit from the configured upstream lookback.

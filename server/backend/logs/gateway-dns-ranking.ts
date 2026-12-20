@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { ServiceUnavailableException } from '@nestjs/common';
 import { logServerError } from '../shared/server-logging';
 import { Prisma } from '@prisma/client';
 import type { PrismaService } from '../prisma.service';
@@ -120,9 +121,12 @@ export async function readDnsPolicyRanking(prisma: PrismaService, accountId: str
         if (cached) return cached.entries;
       }
       return readHourlyRanking(tx, accountId, range);
-    }, { timeout: 30_000 });
+    }, { maxWait: 10_000, timeout: 30_000 });
     if (entries) return entries;
   } catch (error) {
+    if (error && typeof error === 'object' && 'code' in error && error.code === 'P2028') {
+      throw new ServiceUnavailableException('DNS policy rankings are temporarily busy. Retry shortly.');
+    }
     logServerError('GatewayDnsRanking.readDnsPolicyRanking', error, { severity: 'warn', stage: 'fall back to raw ranking' });
   }
   return readRawDnsPolicyRanking(prisma, accountId, range);

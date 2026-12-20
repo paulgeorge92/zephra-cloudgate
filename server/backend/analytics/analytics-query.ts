@@ -111,7 +111,7 @@ export async function queryBackgroundAnalytics(prisma: PrismaService, accountId:
     `,
       tx.gatewayLogExplorerWindow.findMany({ where: { accountId, kind: { not: 'replay' }, status: { in: ['SUCCESS', 'GAP'] }, endMs: { gt: from }, availableFromMs: { lt: through } }, select: { category: true, availableFromMs: true, endMs: true } }),
       tx.gatewayLogImportWindow.findMany({ where: { accountId, status: 'SUCCESS', windowEnd: { gt: new Date(Number(from)) }, windowStart: { lt: new Date(Number(through)) } }, select: { category: true, windowStart: true, windowEnd: true } })
-    ])
+    ]), { maxWait: 10_000, timeout: 30_000 }
   );
   const published = partitions.filter((row) => row.status === 'published' && row.publishedRevision === row.sourceRevision);
   const sourceCoverage = Object.fromEntries(

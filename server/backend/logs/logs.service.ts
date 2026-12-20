@@ -107,10 +107,20 @@ export class LogsService {
     if (this.labelCache?.accountId === accountId && this.labelCache.expiresAt > Date.now()) {
       return this.labelCache.data;
     }
+    const previous = this.labelCache?.accountId === accountId ? this.labelCache.data : undefined;
+    if (previous) {
+      const stale = previous.catch(() => ({ policies: [], devices: [] }));
+      const entry = { accountId, data: stale, expiresAt: Date.now() + 120_000 };
+      this.labelCache = entry;
+      void stale.then(fallback => readGatewayLogLabels(this.cloudflareService, accountId, fallback))
+        .then(labels => { if (this.labelCache === entry) entry.data = Promise.resolve(labels); })
+        .catch(error => logServerError('LogsService.labelsForAccount', error, { severity: 'warn', provider: 'Cloudflare' }));
+      return stale;
+    }
     const data = readGatewayLogLabels(this.cloudflareService, accountId).catch(error => {
-      logServerError('LogsService.labelsForAccount', error, { severity: 'warn', provider: 'Cloudflare' });
-      return { policies: [], devices: [] };
-    });
+        logServerError('LogsService.labelsForAccount', error, { severity: 'warn', provider: 'Cloudflare' });
+        return { policies: [], devices: [] };
+      });
     this.labelCache = { accountId, data, expiresAt: Date.now() + 120_000 };
     return data;
   }

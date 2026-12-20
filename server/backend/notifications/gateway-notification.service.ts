@@ -78,7 +78,9 @@ export class GatewayNotificationService implements OnModuleInit, OnModuleDestroy
       emailDetails,
     };
     await this.db.$transaction(async tx => {
-      await tx.logImportHistory.update({ where: { id: runId, accountId }, data: { status, completed_at, message, leaseUntil: null } });
+      const updated = await tx.logImportHistory.updateMany({ where: { id: runId, accountId, status: 'STARTED' },
+        data: { status, completed_at, message, leaseUntil: null } });
+      if (!updated.count) return;
       await enqueue(tx, delivery, recipients);
     });
   }

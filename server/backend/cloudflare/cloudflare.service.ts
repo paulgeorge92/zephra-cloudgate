@@ -148,7 +148,7 @@ export class CloudflareService {
     if (legacyConfig.cf_api_token) await this.setConfigValue(CONFIG_KEYS.CF_API_TOKEN, legacyConfig.cf_api_token);
   }
 
-  private async apiRequest<T>(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, data?: unknown, params?: unknown, client?: Awaited<ReturnType<CloudflareService['getClient']>>, acceptsUnwrappedResult = false): Promise<CloudflareResponse<T>> {
+  private async apiRequest<T>(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, data?: unknown, params?: unknown, client?: Awaited<ReturnType<CloudflareService['getClient']>>, acceptsUnwrappedResult = false, optional = false): Promise<CloudflareResponse<T>> {
     const { headers } = client ?? await this.getClient().catch(error => {
       logServerError('CloudflareService.getClient', error, { provider: 'Cloudflare', stage: method });
       throw error;
@@ -168,7 +168,7 @@ export class CloudflareService {
       if (cfData.success === false) {
         const detail = this.providerErrorDetail(cfData, credentials);
         logServerError('CloudflareService.apiRequest', new CloudflareRequestError(detail || 'Cloudflare reported a failed result.', response.status),
-          { provider: 'Cloudflare', providerStatus: response.status, stage: method });
+          { provider: 'Cloudflare', providerStatus: response.status, stage: method, ...(optional ? { severity: 'warn' as const } : {}) });
       }
       return {
         result: cfData.result as T,
@@ -179,7 +179,8 @@ export class CloudflareService {
       };
     } catch (error: unknown) {
       protectError(error, credentials);
-      logServerError('CloudflareService.apiRequest', error, { provider: 'Cloudflare', stage: method });
+      logServerError('CloudflareService.apiRequest', error, { provider: 'Cloudflare', stage: method,
+        ...(optional ? { severity: 'warn' as const } : {}) });
       if (!axios.isAxiosError(error)) throw error;
       const data = error.response?.data;
       const detail = this.providerErrorDetail(data, [headers['X-Auth-Key'], headers['X-Auth-Email']]);
@@ -998,9 +999,9 @@ export class CloudflareService {
     if (client.accountId.trim().toLowerCase() !== accountId) throw new Error('The configured log account changed.');
     const scope = `/accounts/${encodeURIComponent(client.accountId)}`;
     return {
-      rules: () => this.apiRequest<CloudflareGatewayRule[]>('GET', `${scope}/gateway/rules`, undefined, undefined, client),
+      rules: () => this.apiRequest<CloudflareGatewayRule[]>('GET', `${scope}/gateway/rules`, undefined, undefined, client, false, true),
       devices: (cursor?: string) => this.apiRequest<CloudflareDevice[]>('GET', `${scope}/devices/physical-devices`, undefined,
-        { per_page: 100, cursor }, client),
+        { per_page: 100, cursor }, client, false, true),
     };
   }
 

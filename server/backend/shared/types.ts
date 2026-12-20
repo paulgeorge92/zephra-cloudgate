@@ -34,8 +34,8 @@ export type GatewayLogRun = {
   progress?: { total: number; completed: number; pending: number; failed: number; gaps: number;
     sourceRecords: string; storedRecords: string };
 } & (
-  | { status: 'running' }
-  | { status: 'success' | 'partial' | 'failed'; message: string }
+  | { status: 'running' | 'cancelling' }
+  | { status: 'success' | 'partial' | 'failed' | 'cancelled'; message: string }
 );
 
 export const gatewayLogActions = ['Allow', 'Block', 'Bypass', 'Override', 'Safe Search', 'Authenticate', 'Audit SSH', 'Do not inspect', 'Isolate', 'Other'] as const;
@@ -69,7 +69,7 @@ export interface GatewayLogHistoryAttempt {
   from: string;
   to: string;
   attempts: number;
-  status: 'queued' | 'running' | 'success' | 'pendingRetry' | 'skipped' | 'interrupted' | 'gap';
+  status: 'queued' | 'running' | 'success' | 'pendingRetry' | 'skipped' | 'interrupted' | 'gap' | 'cancelled';
   startedAt: string | null;
   finishedAt: string | null;
   reason: string | null;
@@ -90,7 +90,7 @@ export interface GatewayLogHistoryRun {
   trigger: 'manual' | 'scheduled' | null;
   startedAt: string;
   finishedAt: string | null;
-  status: 'running' | 'success' | 'partial' | 'failed' | 'interrupted';
+  status: 'running' | 'cancelling' | 'success' | 'partial' | 'failed' | 'interrupted' | 'cancelled';
   message: string | null;
   range: { from: string; to: string } | null;
   windows: GatewayLogHistoryAttempt[];

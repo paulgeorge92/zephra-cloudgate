@@ -207,6 +207,8 @@ export const getGatewayLogManualRangeLimits = (signal?: AbortSignal) =>
   api.get<RequestResponse<GatewayLogManualRangeLimits>>('/api/v1/logs/import-range-limits', { signal });
 export const startGatewayLogRun = (range?: GatewayLogManualRange) =>
   api.post<RequestResponse<{ started: boolean; run: GatewayLogRun | null }>>('/api/v1/logs/import-run', range ?? {});
+export const cancelGatewayLogRun = (id: string) =>
+  api.post<RequestResponse<GatewayLogRun>>(`/api/v1/logs/import-run/${encodeURIComponent(id)}/cancel`);
 
 // Notifications API
 export const getServiceAlertSettings = (signal?: AbortSignal) =>

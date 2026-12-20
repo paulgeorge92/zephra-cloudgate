@@ -84,6 +84,12 @@ export class LogsController {
     return { success: true, result: this.cron.getManualImportRangeLimits() };
   }
 
+  @Post('import-run/:id/cancel')
+  @HttpCode(HttpStatus.ACCEPTED)
+  async cancelRun(@Param('id') id: string): Promise<RequestResponse<GatewayLogRun>> {
+    return { success: true, result: await this.cron.cancelImport(id) };
+  }
+
   @Get('import-status')
   async getImportStatus(): Promise<RequestResponse<GatewayLogImportStatus[]>> {
     return { success: true, result: await this.logsService.getImportStatus() };

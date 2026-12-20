@@ -11,8 +11,10 @@ type Status = GatewayLogHistoryRun['status'] | GatewayLogHistoryAttempt['status'
 const statusStyle: Record<Status, { label: string; className: string }> = {
   queued: { label: 'Queued', className: 'bg-sky-400/10 text-sky-300' },
   running: { label: 'Running', className: 'bg-sky-400/10 text-sky-300' },
+  cancelling: { label: 'Stopping', className: 'bg-amber-400/10 text-amber-300' },
   success: { label: 'Successful', className: 'bg-emerald-400/10 text-emerald-300' },
   failed: { label: 'Failed', className: 'bg-rose-400/10 text-rose-300' },
+  cancelled: { label: 'Cancelled', className: 'bg-slate-400/10 text-slate-300' },
   partial: { label: 'Partially complete', className: 'bg-amber-400/10 text-amber-300' },
   gap: { label: 'Coverage gap', className: 'bg-amber-400/10 text-amber-300' },
   interrupted: { label: 'Interrupted', className: 'bg-orange-400/10 text-orange-300' },
@@ -43,6 +45,7 @@ const phaseLabel: Record<string, string> = {
   FETCHING: 'Fetching records', VERIFYING: 'Verifying stored records',
   COMPLETE: 'Verified', COVERAGE_GAP: 'Coverage gap', RETRY_PENDING: 'Pending retry',
   INTERRUPTED: 'Interrupted',
+  CANCELLED: 'Cancelled',
 };
 
 function categoryMetrics(windows: GatewayLogHistoryAttempt[], category: GatewayImportCategory, days: number) {

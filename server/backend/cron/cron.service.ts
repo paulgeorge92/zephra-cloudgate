@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { ConfigService } from '@nestjs/config';
 import { CloudflareService } from '../cloudflare/cloudflare.service';
@@ -182,6 +182,20 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
     return { started, run: this.runStatus };
   }
 
+  async cancelImport(runId: string) {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        const run = await this.explorerImport.requestCancel(runId);
+        if (this.runStatus?.id === runId) this.importAbort?.abort();
+        return run;
+      } catch (error) {
+        // The first status response can reach the browser before the worker inserts its history row.
+        if (!(error instanceof ConflictException) || this.runStatus?.id !== runId || !this.activeImport || attempt >= 19) throw error;
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+    }
+  }
+
   private beginImport(trigger: GatewayLogRun['trigger'], cutoff: Date,
     range?: { startMs: bigint; endMs: bigint; recover?: boolean }) {
     if (this.activeImport || this.stopped) return;
@@ -194,7 +208,7 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
         const outcome = await this.runCloudflare24HrLogs(cutoff, trigger === 'scheduled', run.id, controller.signal, range);
         this.runStatus = { ...run, ...outcome };
         this.analytics?.wake();
-        if (range && outcome.status !== 'success' && !this.stopped && this.rangeRecoveryAttempts < 3) {
+        if (range && outcome.status !== 'success' && outcome.status !== 'cancelled' && !this.stopped && this.rangeRecoveryAttempts < 3) {
           this.rangeRecoveryAttempts += 1;
           this.resumeExplorerImport(60_000 * 2 ** (this.rangeRecoveryAttempts - 1));
         } else if (range && outcome.status === 'success') {
@@ -222,7 +236,7 @@ export class CronService implements OnModuleInit, OnModuleDestroy {
       if (this.activeImport) await this.activeImport;
       if (this.schedule !== schedule) return;
       await this.beginImport('scheduled', date);
-      this.resumeExplorerImport(5_000);
+      if (this.runStatus?.status !== 'cancelled') this.resumeExplorerImport(5_000);
     });
   }
 

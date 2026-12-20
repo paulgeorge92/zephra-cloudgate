@@ -186,6 +186,15 @@ try {
     }
     migratePrismaDatabase();
   }).immediate();
+  // Journal mode is persistent and must be changed outside the migration transaction.
+  // WAL lets the UI read the last committed snapshot while imports publish writes.
+  const journalMode = db.pragma('journal_mode = WAL', { simple: true });
+  if (journalMode !== 'wal') throw new Error(`SQLite WAL mode is required; got ${journalMode}.`);
+} catch (error) {
+  if (error?.code === 'SQLITE_BUSY') {
+    throw new Error(`SQLite database is locked at ${resolvedPath}. Stop CloudGate and any other process using this database, then rerun npm run db:init. Do not delete the SQLite journal file.`, { cause: error });
+  }
+  throw error;
 } finally {
   db.close();
 }

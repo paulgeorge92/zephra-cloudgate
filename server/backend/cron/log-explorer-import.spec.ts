@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import Database from 'better-sqlite3';
 import { test, type TestContext } from 'node:test';
 import { GatewayExplorerImport } from './log-explorer-import';
 import { latestLogImportAt } from './log-import-schedule';
@@ -18,7 +19,27 @@ import { gatewayImportCategories, type GatewayImportCategory } from '../shared/t
 import { readGatewayTotals } from '../logs/gateway-log-analytics';
 import { readGatewayEventMetrics } from '../logs/log-explorer-event-metrics';
 import { parseLogExplorerDateRange } from './log-explorer-range';
+import { cronJobDefinitions } from './cron.jobs';
 import { readGatewayHistory } from '../logs/gateway-log-history';
+import { queryBackgroundAnalytics } from '../analytics/analytics-query';
+
+test('Logs history and background analytics read committed data while a writer is active', async t => {
+  const prisma = await fixture(t);
+  const writer = new Database(prisma.databasePath);
+  try {
+    assert.equal(writer.pragma('journal_mode', { simple: true }), 'wal');
+    writer.exec('BEGIN EXCLUSIVE');
+    const [history, analytics] = await Promise.all([
+      readGatewayHistory(prisma, accountId),
+      queryBackgroundAnalytics(prisma, accountId, { start: '2026-12-10', end: '2026-12-10' }),
+    ]);
+    assert.deepEqual(history.runs, []);
+    assert.equal(analytics.status, 'unavailable');
+  } finally {
+    if (writer.inTransaction) writer.exec('ROLLBACK');
+    writer.close();
+  }
+});
 
 test('a selected IST date range imports four datasets without advancing scheduled windows and can refresh stored days', async t => {
   const prisma = await fixture(t);
@@ -101,6 +122,94 @@ test('startup recovery resumes a failed selected range before the legacy cutover
   assert.equal(await prisma.gatewayLogExplorerWindow.count({ where: { kind: 'manual', category: 'dns', status: 'PENDING_RETRY' } }), 0);
 });
 
+test('cancelling an active range keeps completed records and prevents automatic range recovery', async t => {
+  const prisma = await fixture(t);
+  const range = parseLogExplorerDateRange({ from: '2026-12-10', through: '2026-12-11' }, new Date(restart));
+  const { client } = fakeClient({ dns: [
+    { datetime: timestamp(Date.parse('2026-12-10T00:00:00Z')), queryid: 'kept', queryname: 'kept.example.test' },
+  ] });
+  const originalCount = client.count.bind(client);
+  let release!: () => void;
+  let entered!: () => void;
+  const waiting = new Promise<void>(resolve => { release = resolve; });
+  const blocked = new Promise<void>(resolve => { entered = resolve; });
+  let held = false;
+  client.count = async (definition, interval) => {
+    if (!held && definition.category === 'dns' && interval.from >= (range.startMs + BigInt(day)) * nanosecondsPerMs &&
+      await prisma.gatewayLogExplorerWindow.count({ where: { category: 'dns', kind: 'manual', status: 'SUCCESS' } })) {
+      held = true;
+      entered();
+      await waiting;
+    }
+    return originalCount(definition, interval);
+  };
+  const job = importer(prisma, client);
+  const running = job.run(new Date(restart), schedule, 'manual', 'cancel-range', undefined, range);
+  t.after(() => release());
+  await blocked;
+  const cancellation = await job.requestCancel('cancel-range');
+  assert.equal(cancellation.status, 'cancelling');
+  assert.equal((await job.activeRun())?.status, 'cancelling');
+  release();
+  assert.equal((await running).status, 'cancelled');
+  assert.equal((await job.latestRun())?.status, 'cancelled');
+  assert.equal(await prisma.cloudflareDNSLog.count(), 1);
+  assert.ok(await prisma.gatewayLogExplorerWindow.count({ where: { runId: 'cancel-range', status: 'SUCCESS' } }) > 0);
+  const windows = await prisma.gatewayLogExplorerWindow.findMany({ where: { runId: 'cancel-range' },
+    select: { category: true, status: true } });
+  assert.ok(windows.some(window => window.status === 'CANCELLED'), JSON.stringify(windows));
+  assert.equal((await job.recoveryDue(schedule))?.range, undefined);
+  await assert.rejects(job.requestCancel('cancel-range'), /no longer running/);
+});
+
+test('a cancelled scheduled import can be retried on a later scheduled run', async t => {
+  const prisma = await fixture(t);
+  const { client } = fakeClient({ dns: [
+    { datetime: timestamp(slot - 60_000), queryid: 'scheduled', queryname: 'scheduled.example.test' },
+  ] });
+  const originalCount = client.count.bind(client);
+  let release!: () => void;
+  let entered!: () => void;
+  const waiting = new Promise<void>(resolve => { release = resolve; });
+  const blocked = new Promise<void>(resolve => { entered = resolve; });
+  let held = false;
+  client.count = async (definition, interval) => {
+    if (!held && definition.category === 'dns') { held = true; entered(); await waiting; }
+    return originalCount(definition, interval);
+  };
+  const job = importer(prisma, client);
+  const running = job.run(new Date(slot), schedule, 'scheduled', 'cancel-scheduled');
+  t.after(() => release());
+  await blocked;
+  assert.equal((await job.requestCancel('cancel-scheduled')).status, 'cancelling');
+  release();
+  assert.equal((await running).status, 'cancelled');
+  assert.equal(await prisma.gatewayLogCheckpoint.count(), 0);
+  assert.equal(await job.recoveryDue(schedule), null);
+  assert.equal((await job.run(new Date(slot), schedule, 'scheduled', 'later-scheduled')).status, 'success');
+  assert.equal(await prisma.gatewayLogCheckpoint.count(), 4);
+  assert.equal(await prisma.cloudflareDNSLog.count(), 1);
+});
+
+test('startup finalizes an expired cancellation without replaying its selected range', async t => {
+  const prisma = await fixture(t);
+  const runId = 'expired-cancellation';
+  const startMs = BigInt(slot - day);
+  const endMs = BigInt(slot);
+  await prisma.gatewayLogExplorerState.create({ data: { accountId, cutoverMs: startMs, firstSlotMs: endMs,
+    leaseToken: runId, leaseUntilMs: BigInt(restart - 1) } });
+  await prisma.logImportHistory.create({ data: { id: runId, accountId, trigger: 'manual',
+    job_name: cronJobDefinitions.cloudflare24HrLogs.name, started_at: new Date(slot), status: 'CANCELLING',
+    rangeStartMs: startMs, rangeEndMs: endMs, leaseUntil: new Date(restart - 1) } });
+  await prisma.gatewayLogExplorerWindow.create({ data: { accountId, category: 'dns', kind: 'manual',
+    startMs, endMs, availableFromMs: startMs, cursorAt: timestamp(slot - day), status: 'RUNNING',
+    runId, startedAt: new Date(slot) } });
+  const job = importer(prisma, fakeClient({}).client);
+  assert.equal((await job.recoveryDue(schedule))?.range, undefined);
+  assert.equal((await prisma.logImportHistory.findUniqueOrThrow({ where: { id: runId } })).status, 'CANCELLED');
+  assert.equal((await prisma.gatewayLogExplorerWindow.findFirstOrThrow({ where: { runId } })).status, 'CANCELLED');
+});
+
 test('repeating an interrupted selected range imports late rows before its saved cursor', async t => {
   const prisma = await fixture(t);
   const range = parseLogExplorerDateRange({ from: '2026-12-10', through: '2026-12-10' }, new Date(restart));
@@ -158,6 +267,33 @@ test('a 31-day selection verifies all four datasets and retains every day as dur
     sourceRecords: '4', storedRecords: '4' });
 });
 
+test('a selected range records a failed run and recovers when queuing stops after an earlier day', async t => {
+  const prisma = await fixture(t);
+  const range = { startMs: BigInt(Date.parse('2026-12-07T18:30:00Z')),
+    endMs: BigInt(Date.parse('2026-12-10T18:30:00Z')) };
+  const { client } = fakeClient({});
+  t.mock.method(client, 'dataset', async (category: GatewayImportCategory) =>
+    ({ ...dataset(category), createdAtMs: Number(range.startMs) - day }));
+  const originalTransaction = prisma.$transaction.bind(prisma);
+  let queueDays = 0;
+  Object.defineProperty(prisma, '$transaction', { configurable: true, value: ((operation: unknown, options?: unknown) => {
+    if (typeof operation === 'function' && (options as { timeout?: number } | undefined)?.timeout === 15_000 &&
+      ++queueDays === 2) throw new Error('temporary SQLite contention');
+    return originalTransaction(operation as never, options as never);
+  }) as typeof prisma.$transaction });
+  const first = await importer(prisma, client).run(new Date(restart), schedule, 'manual', 'queue-interrupted', undefined, range);
+  assert.equal(first.status, 'failed');
+  assert.equal(await prisma.gatewayLogImportAttempt.count({ where: { runId: 'queue-interrupted' } }), 4);
+  assert.equal((await prisma.logImportHistory.findUniqueOrThrow({ where: { id: 'queue-interrupted' } })).status, 'FAILED');
+  assert.equal((await importer(prisma, client).latestRun())?.status, 'failed');
+  delete (prisma as unknown as Record<string, unknown>).$transaction;
+
+  const resumed = await importer(prisma, client).run(new Date(restart), schedule, 'manual', 'queue-recovered', undefined,
+    { ...range, recover: true });
+  assert.equal(resumed.status, 'success', resumed.message);
+  assert.equal(await prisma.gatewayLogExplorerWindow.count({ where: { kind: 'manual', status: 'SUCCESS' } }), 12);
+});
+
 test('a failed selected day leaves later days queued and the full range recovers', async t => {
   const prisma = await fixture(t);
   const range = { startMs: BigInt(Date.parse('2026-12-07T18:30:00Z')),
@@ -183,6 +319,48 @@ test('a failed selected day leaves later days queued and the full range recovers
   const recoveryOutcome = await job.run(new Date(restart), schedule, 'manual', 'range-recovery', undefined, recovery?.range);
   assert.equal(recoveryOutcome.status, 'success', recoveryOutcome.message);
   assert.equal(await prisma.gatewayLogExplorerWindow.count({ where: { runId: 'range-recovery', status: 'SUCCESS' } }), 12);
+  assert.equal(await prisma.gatewayLogImportAttempt.count({ where: { runId: 'range-recovery', status: 'QUEUED' } }), 0);
+  assert.equal((await job.latestRun())?.progress?.pending, 0);
+});
+
+test('a 30-day restart resumes DNS at day 26 without recounting its first 25 verified days', async t => {
+  const prisma = await fixture(t);
+  const previousLookback = process.env.GATEWAY_LOG_EXPLORER_LOOKBACK_DAYS;
+  process.env.GATEWAY_LOG_EXPLORER_LOOKBACK_DAYS = '365';
+  t.after(() => {
+    if (previousLookback === undefined) delete process.env.GATEWAY_LOG_EXPLORER_LOOKBACK_DAYS;
+    else process.env.GATEWAY_LOG_EXPLORER_LOOKBACK_DAYS = previousLookback;
+  });
+  const range = { startMs: BigInt(Date.parse('2026-11-10T18:30:00Z')),
+    endMs: BigInt(Date.parse('2026-12-10T18:30:00Z')) };
+  const firstUnfinished = range.startMs + 25n * BigInt(day);
+  await prisma.gatewayLogExplorerState.create({ data: { accountId, cutoverMs: range.startMs,
+    firstSlotMs: BigInt(slot), leaseToken: 'crashed-range', leaseUntilMs: BigInt(restart - 1) } });
+  await prisma.logImportHistory.create({ data: { id: 'crashed-range', accountId, trigger: 'manual',
+    job_name: cronJobDefinitions.cloudflare24HrLogs.name, started_at: new Date(restart - 60_000),
+    status: 'STARTED', leaseUntil: new Date(restart - 1), rangeStartMs: range.startMs, rangeEndMs: range.endMs } });
+  await prisma.gatewayLogExplorerWindow.createMany({ data: Array.from({ length: 25 }, (_, index) => {
+    const startMs = range.startMs + BigInt(index * day);
+    const endMs = startMs + BigInt(day);
+    return { accountId, category: 'dns', kind: 'manual', startMs, endMs, availableFromMs: startMs,
+      cursorAt: timestamp(Number(endMs)), status: 'SUCCESS', runId: 'crashed-range',
+      startedAt: new Date(restart - 60_000), finishedAt: new Date(restart - 30_000),
+      sourceCountEnd: 0n, storedCount: 0n };
+  }) });
+  const { client, queried } = fakeClient({});
+  t.mock.method(client, 'dataset', async (category: GatewayImportCategory) =>
+    ({ ...dataset(category), createdAtMs: Number(range.startMs) - day }));
+  const job = importer(prisma, client);
+  assert.deepEqual((await job.recoveryDue(schedule))?.range, { ...range, recover: true });
+  const outcome = await job.run(new Date(restart), schedule, 'manual', 'resumed-range', undefined,
+    { ...range, recover: true });
+  assert.equal(outcome.status, 'success', outcome.message);
+  const dnsQueries = queried.filter(item => item.category === 'dns');
+  assert.ok(dnsQueries.length > 0);
+  assert.ok(dnsQueries.every(item => item.interval.from >= firstUnfinished * nanosecondsPerMs));
+  assert.ok(queried.some(item => item.category === 'network' && item.interval.from === range.startMs * nanosecondsPerMs));
+  assert.equal(await prisma.gatewayLogExplorerWindow.count({ where: { runId: 'resumed-range', category: 'dns', status: 'SUCCESS' } }), 30);
+  assert.equal(await prisma.gatewayLogImportAttempt.count({ where: { runId: 'resumed-range', category: 'dns', status: 'SUCCESS' } }), 30);
 });
 
 test('a source count change resets the daily cursor and is reconciled on recovery', async t => {

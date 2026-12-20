@@ -10,6 +10,7 @@ const pageSize = 15;
 const attemptStatuses: Record<string, GatewayLogHistoryAttempt['status']> = {
   SUCCESS: 'success', PENDING_RETRY: 'pendingRetry', SKIPPED: 'skipped', INTERRUPTED: 'interrupted',
   GAP: 'gap', QUEUED: 'queued', RUNNING: 'running',
+  CANCELLED: 'cancelled',
 };
 
 export async function readGatewayHistory(
@@ -84,7 +85,8 @@ export async function readGatewayHistory(
           left.from.localeCompare(right.from) || gatewayImportCategories.indexOf(left.category) - gatewayImportCategories.indexOf(right.category));
         const active = row.id === activeId || (row.leaseUntil !== null && row.leaseUntil > now) || outcomes.some(window => window.status === 'running');
         const status = row.status === 'SUCCESS' ? 'success' : row.status === 'PARTIAL' ? 'partial' :
-          row.status === 'FAILED' ? 'failed' : active ? 'running' : 'interrupted';
+          row.status === 'FAILED' ? 'failed' : row.status === 'CANCELLED' ? 'cancelled' :
+          row.status === 'CANCELLING' ? 'cancelling' : active ? 'running' : 'interrupted';
         return {
           id: row.id, trigger: row.trigger === 'manual' || row.trigger === 'scheduled' ? row.trigger : null, status,
           startedAt: row.started_at.toISOString(), finishedAt: row.completed_at?.toISOString() ?? null,
@@ -98,5 +100,5 @@ export async function readGatewayHistory(
       }),
       nextCursor: rows.length > pageSize ? shown.at(-1)?.id ?? null : null,
     };
-  });
+  }, { maxWait: 10_000, timeout: 15_000 });
 }
