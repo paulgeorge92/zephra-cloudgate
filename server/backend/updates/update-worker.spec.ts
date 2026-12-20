@@ -1,11 +1,31 @@
 import 'reflect-metadata';
 import { strict as assert } from 'node:assert';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { archiveFor, compareVersions, installedVersion, protectDataPaths, releasePlatform, stableVersion, validateArchiveEntries } from './update-worker';
+import ts from 'typescript';
+import { archiveFor, compareVersions, installedVersion, prepareWorkerEntry, protectDataPaths, releasePlatform, stableVersion, validateArchiveEntries } from './update-worker';
 import { latestPublicRelease } from './updates.service';
+
+test('isolated update worker loads its compiled logging dependency', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'cloudgate-update-worker-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const compile = (source: string, output: string) => {
+    const compiled = ts.transpileModule(readFileSync(source, 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
+    }).outputText;
+    writeFileSync(output, compiled);
+    return output;
+  };
+  const worker = compile(join(__dirname, 'update-worker.ts'), join(root, 'source-worker.js'));
+  const logger = compile(join(__dirname, '..', 'shared', 'server-logging.ts'), join(root, 'source-logger.js'));
+  const script = await prepareWorkerEntry(join(root, 'job'), worker, logger);
+  // Loading from the isolated location reproduces the actual PM2 startup path.
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const isolated = require(script) as typeof import('./update-worker');
+  assert.equal(isolated.archiveFor('1.2.5'), archiveFor('1.2.5'));
+});
 
 test('installed release identity is bound to its package, build ID, and platform', t => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'cloudgate-release-identity-')));

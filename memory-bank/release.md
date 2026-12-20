@@ -126,10 +126,12 @@ The worker checks the archive against `SHA256SUMS`, validates its layout and man
 The updater retains files and a recovery journal in `.cloudgate-update-*` beside the installation. Database originals are retained in `.cloudgate-db-<job-id>` beside the SQLite file. The separate PM2 worker log is available via `pm2 logs 'cloudgate-update-<job-id>' --lines 100`. If the worker stopped unexpectedly and recovery is incomplete, consult that log and run the recorded worker under the same service account, using the matching job directory and job ID.
 
 ```powershell
-node 'C:\Apps\.cloudgate-update-<installation-id>\<job-id>\worker.cjs' 'C:\Apps\CloudGate' '<job-id>' recover
+node 'C:\Apps\.cloudgate-update-<installation-id>\<job-id>\server\backend\updates\worker.cjs' 'C:\Apps\CloudGate' '<job-id>' recover
 ```
 
 Use the prior release and its database backup together for manual recovery. Keep the retained files until you have checked the deployed version and verified your backup. A recovery run requires the update worker to have stopped.
+
+For an update launched by v1.2.1 whose isolated worker exits before preparation starts, the job may remain stuck at `preparing` because its copied worker is missing the relative logging module. Confirm that the PM2 update helper is stopped and inspect its log first. If the saved state still has `stopRequested: false`, run recovery using the original installed `dist-server/server/backend/updates/update-worker.js` with the installation root, job ID, and `recover` argument. This marks the job failed while leaving the running installation intact. Do not remove the update state or retained backup by hand.
 
 ## Background analytics upgrade
 

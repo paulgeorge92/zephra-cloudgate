@@ -14,6 +14,7 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ### Fixed
 
+- Package the updater's server logging module beside its isolated PM2 worker, so a release update can start and checkpoint progress instead of remaining indefinitely in preparation.
 - Resume a selected Log Explorer range at each dataset's first unfinished day. Recovery keeps verified day counts and no longer repeats Cloudflare pre-count queries for completed days.
 - Explain an active SQLite lock during `db:init` with the database path and the required stopped-server retry procedure, without altering its journal.
 - Keep analytics, import-history, and DNS ranking reads available during log imports and analytics publication by initializing SQLite in WAL mode and allowing a bounded transaction wait.

@@ -53,6 +53,8 @@ All management routes share a full-width content area with a navigation drawer b
 
 Settings uses Base UI tabs. `/settings` defaults to General, and the `tab` query parameter opens Cloudflare, Notifications, or Updates directly. Panel contents mount on first visit and keep form drafts in memory until the user leaves Settings. Access grant delivery history only loads while expanded on Notifications. The Updates panel continues to track an active job after the first visit.
 
+The PM2 update helper runs from a sibling `.cloudgate-update-*` job directory. Its compiled worker and relative `server-logging` module must be copied together so the worker can continue through a release switch. A v1.2.1 job stuck in `preparing` after a `server-logging` module error can be recovered from the original installed compiled worker after verifying the helper is stopped and `stopRequested` is false; see the release runbook.
+
 Feature routes live in `src/app`: dashboard; users; tunnels and tunnel detail; applications and detail; devices, device detail, device profiles, and device posture; firewall list/create/detail; policies list/create/detail; reusable lists list/create/detail; R2 buckets list/detail; logs; settings. `src/app/api/config` is a legacy Next route handler. Reusable specialised components include `SetupWizard`, `LoginPage`, `AddApplicationModal`, `ExpressionBuilder`, charts, pagination, modal, and select.
 
 Styling is Tailwind CSS v4 with shared global styling in `src/app/globals.css`, Lucide icons, and a dark visual theme. Most pages are client components that fetch via the centralized API layer.

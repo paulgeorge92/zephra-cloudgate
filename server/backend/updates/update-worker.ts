@@ -195,9 +195,8 @@ function workerName(state: UpdateState) {
 
 export async function launchWorker(state: UpdateState) {
   const folder = jobDirectory(state);
-  const script = join(folder, 'worker.cjs');
   await mkdir(folder, { recursive: true, mode: 0o700 });
-  await writeFile(script, await readFile(__filename), { flag: 'wx', mode: 0o600 });
+  const script = await prepareWorkerEntry(folder);
   await saveUpdateState(state);
   try {
     await pm2(state.plan, ['start', script, '--name', workerName(state), '--cwd', folder, '--interpreter', process.execPath, '--no-autorestart', '--', state.plan.root, state.id]);
@@ -208,6 +207,17 @@ export async function launchWorker(state: UpdateState) {
     }
     throw error;
   }
+}
+
+// Keep the worker's compiled relative imports available after the installation is replaced.
+export async function prepareWorkerEntry(folder: string, source = __filename, logger = require.resolve('../shared/server-logging')) {
+  const script = join(folder, 'server', 'backend', 'updates', 'worker.cjs');
+  const loggingModule = join(folder, 'server', 'backend', 'shared', 'server-logging.js');
+  await mkdir(dirname(script), { recursive: true, mode: 0o700 });
+  await mkdir(dirname(loggingModule), { recursive: true, mode: 0o700 });
+  await writeFile(loggingModule, await readFile(logger), { flag: 'wx', mode: 0o600 });
+  await writeFile(script, await readFile(source), { flag: 'wx', mode: 0o600 });
+  return script;
 }
 
 function trustedReleaseUrl(url: URL) {
