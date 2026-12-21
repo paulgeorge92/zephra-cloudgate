@@ -174,6 +174,11 @@ async function checkRoutes(browser, base, failures, viewport) {
   try {
     await mockApi(page, 'app');
     for (const [route, heading] of routes) {
+      if (process.env.CLOUDGATE_README_SCREENSHOTS_DIR && ![
+        '/dashboard', '/users', '/tunnels', '/applications', '/devices', '/firewall',
+        '/firewall/create', '/policies/create', '/lists', '/buckets',
+        '/buckets/fixture-bucket', '/logs',
+      ].includes(route)) continue;
       current = route;
       try {
         const response = await page.goto(base + route);
@@ -182,6 +187,25 @@ async function checkRoutes(browser, base, failures, viewport) {
         await title.first().waitFor({ timeout: 7000 });
         assert.equal(new URL(page.url()).pathname, route);
         await page.waitForLoadState('networkidle', { timeout: 15000 });
+        if (process.env.CLOUDGATE_README_SCREENSHOTS_DIR && viewport.width === 1440) {
+          const captures = new Map([
+            ['/dashboard', 'dashboard'], ['/users', 'users'], ['/tunnels', 'tunnels'],
+            ['/applications', 'applications'], ['/devices', 'devices'], ['/firewall', 'firewall'],
+            ['/firewall/create', 'create-firewall'], ['/policies/create', 'create-policy'],
+            ['/lists', 'reusable-lists'], ['/buckets', 'r2-storage'],
+            ['/buckets/fixture-bucket', 'r2-bucket'], ['/logs', 'logs'], ['/analytics', 'analytics'],
+          ]);
+          const filename = captures.get(route);
+          if (filename) {
+            await mkdir(process.env.CLOUDGATE_README_SCREENSHOTS_DIR, { recursive: true });
+            await page.screenshot({ path: path.join(process.env.CLOUDGATE_README_SCREENSHOTS_DIR, `${filename}.png`), fullPage: false });
+          }
+          if (route === '/applications') {
+            await page.getByRole('button', { name: 'Add Application' }).click();
+            await page.screenshot({ path: path.join(process.env.CLOUDGATE_README_SCREENSHOTS_DIR, 'create-application.png'), fullPage: false });
+          }
+          continue;
+        }
         if (route === '/analytics' && process.env.CLOUDGATE_SCREENSHOTS_DIR) {
           await mkdir(process.env.CLOUDGATE_SCREENSHOTS_DIR, { recursive: true });
           await page.screenshot({ path: path.join(process.env.CLOUDGATE_SCREENSHOTS_DIR, `analytics-${viewport.width}x${viewport.height}.png`), fullPage: true });
@@ -420,10 +444,10 @@ async function main() {
     }
     browser = await chromium.launch({ executablePath: process.env.CLOUDGATE_BROWSER, headless: true });
     const failures = [];
-    const viewports = [{ width: 320, height: 640 }, { width: 390, height: 844 }, { width: 768, height: 1024 },
+    const viewports = process.env.CLOUDGATE_README_SCREENSHOTS_DIR ? [{ width: 1440, height: 900 }] : [{ width: 320, height: 640 }, { width: 390, height: 844 }, { width: 768, height: 1024 },
       { width: 1024, height: 768 }, { width: 1440, height: 900 }];
     await Promise.all(viewports.map(viewport => checkRoutes(browser, base, failures, viewport)));
-    for (const check of [checkActions, checkOnboarding]) {
+    for (const check of (process.env.CLOUDGATE_README_SCREENSHOTS_DIR ? [] : [checkActions, checkOnboarding])) {
       try {
         await check(browser, base, failures);
       } catch (error) {
@@ -431,9 +455,13 @@ async function main() {
       }
     }
     assert.equal(failures.length, 0, failures.sort().join('\n'));
-    console.log(`Verified ${routes.length} management routes at ${viewports.map(viewport => viewport.width).join(', ')} pixels.`);
-    console.log('Verified mobile login, onboarding, touch navigation, Settings tabs, tables, event drawers, and a short landscape dialog.');
-    console.log('Verified Gateway refresh times, policy names, amber Bypass, ranking drill-downs, searchable filters, and CSV filter parity.');
+    if (process.env.CLOUDGATE_README_SCREENSHOTS_DIR) {
+      console.log(`Captured CloudGate module screens at ${viewports[0].width} pixels.`);
+    } else {
+      console.log(`Verified ${routes.length} management routes at ${viewports.map(viewport => viewport.width).join(', ')} pixels.`);
+      console.log('Verified mobile login, onboarding, touch navigation, Settings tabs, tables, event drawers, and a short landscape dialog.');
+      console.log('Verified Gateway refresh times, policy names, amber Bypass, ranking drill-downs, searchable filters, and CSV filter parity.');
+    }
   } catch (error) {
     if (!browser) console.error(output);
     throw error;

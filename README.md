@@ -1,207 +1,120 @@
 # Zephra CloudGate
 
-Zephra CloudGate is a self-hosted administration console for Cloudflare Zero Trust and homelab services. It provides a dark-themed workspace for managing Cloudflare tunnels, applications, Access policies, Gateway rules and lists, devices, domains, R2 storage, imported logs, analytics, users, notifications and server settings.
+CloudGate is a self-hosted control panel for a Cloudflare Zero Trust account and the services behind it. It combines Cloudflare resource management, a local application catalogue, traffic logs, analytics and host monitoring in one web application. Cloudflare remains the source of truth for its resources; CloudGate uses SQLite for local configuration, imported events and calculated analytics.
 
-Cloudflare remains the control-plane authority for tunnels, DNS, Access, Gateway, devices and R2. CloudGate stores local configuration, application metadata, administrator credentials, imported logs, analytics aggregates and notification history in SQLite.
+![CloudGate screen tour](docs/cloudgate-tour.gif)
 
-## What the application provides
+*Actual CloudGate pages captured in a browser with anonymous demo data. The slideshow follows the main navigation and includes the Create Application, Create Access Policy and Create Gateway Policy forms. Analytics uses the existing populated application capture.*
 
-- Guided first-run setup for the local administrator, Cloudflare account and server profile.
-- Application inventory with public tunnel hostnames, private/WARP origins, Access protection and origin monitoring.
-- Tunnel, DNS, Access policy, Gateway firewall, reusable-list and device management through Cloudflare APIs.
-- Device detail and device-profile management, including posture and live device information where supported by Cloudflare.
-- R2 bucket browsing, folder creation, uploads, previews, downloads and safe deletion flows.
-- Log Explorer ingestion for DNS, network, HTTP and Zero Trust network-session datasets, with import history, retry/recovery and retention controls.
-- Background analytics, rankings, security insights and responsive dashboards backed by precomputed SQLite aggregates.
-- Optional SMTP and Telegram notifications for access grants, import outcomes, weekly digests and service alerts.
-- Version visibility and controlled release/update workflows suitable for Windows and PM2 deployments.
+## How CloudGate helps
 
-## Screenshots and product tour
+CloudGate gives a homelab or small-team operator one place to publish an application, attach Access protection, review tunnel and device state, investigate Gateway traffic, and manage R2 objects. It keeps the local application name and icon alongside Cloudflare configuration, warns about dependencies before destructive operations, and records import and analytics progress so missing data is visible.
 
-The README follows the normal operator journey: sign in and inspect the dashboard, manage applications and Cloudflare resources, review storage and logs, then use Analytics for deeper historical insights.
+## Modules
 
-### 1. Dashboard
+### Setup and administrator
 
-![CloudGate dashboard overview](docs/Analytics%20UI/CloudGate_Analytics_Overview_Concept.png)
+The first-run wizard creates the local administrator, verifies the Cloudflare account ID, email and Global API Key against Cloudflare, then configures instance branding and optional notifications. The local administrator signs in with a password; Cloudflare directory users do not become CloudGate administrators. Settings later manages the profile, credentials, Cloudflare connection, notifications, log schedule and software updates.
 
-The dashboard is the first operational view for service health, system telemetry and recent activity.
+### Dashboard
 
-### 2. Applications
+The landing screen combines local server CPU, memory and network telemetry with service and Cloudflare status. It is intended for a quick operational check before opening a specific resource. Weather uses the configured location.
 
-![Application detail](docs/Analytics%20UI/prototype/screenshots/application-detail-dark.png)
+### Users
 
-Applications are where operators define public and private services, origins, hostnames, Access protection and availability monitoring. The create and edit flows are implemented in [src/components/applications](src/components/applications/).
+The directory brings Cloudflare account users into the local view. Before deletion, CloudGate checks memberships, Access policies and reusable lists, shows the dependencies, and prevents deletion of a Cloudflare administrator account. The confirmed deletion flow can clean references first or remove only the user.
 
-### 3. Tunnels and public hostnames
+### Tunnels and DNS
 
-Tunnel management connects Cloudflare tunnel ingress and public hostnames to local services. The related screens live in [src/app/tunnels](src/app/tunnels/).
+The Tunnels area shows tunnel details and public hostnames. Operators can edit or delete a published hostname with a preview of affected applications and Access resources. CloudGate manages DNS records it owns; broader public-domain administration remains in Cloudflare.
 
-### 4. Access policies
+### Applications
 
-![Policy detail](docs/Analytics%20UI/prototype/screenshots/policy-detail-dark-1440.png)
+Applications are CloudGate's local catalogue of services. Add and Edit support local-only entries, published tunnel hostnames and private/WARP origins. Forms specify the origin, hostname or route, Access application and policies, login methods, name and icon. Import reconciles Cloudflare Access applications and tunnel hostnames while preserving local presentation fields. Origin monitoring can alert on confirmed outages. Deletion previews Cloudflare dependencies and cleans up only resources CloudGate can verify it owns.
 
-Access policies define who can reach protected applications. The policy creation flow is implemented in [src/app/policies/create](src/app/policies/create/).
+### Access policies
 
-### 5. Firewall and Gateway policies
+Policies define who may reach protected applications. The editor supports Include, Require and Exclude selectors, policy order and reusable policy references. It preserves Cloudflare fields it cannot edit and blocks deletion while applications still depend on a policy.
 
-![Firewall and policy activity](docs/Analytics%20UI/prototype/screenshots/policy-activity-dark-1440.png)
+### Firewall and Gateway rules
 
-Firewall screens manage Gateway rules, expressions, ordering and actions. The creation flow is implemented in [src/app/firewall/create](src/app/firewall/create/).
+Firewall screens manage DNS, HTTP and Network Gateway rules. The expression editor resolves supported Cloudflare Wirefilter expressions into visual conditions, with rule action and order controls. Reusable lists can be referenced by rules; unsupported expressions remain visible without unsafe conversion.
 
-### 6. Reusable lists
+### Reusable lists
 
-Reusable lists provide shared email, IP, hostname, device and selector values for Cloudflare policies. Their screens live in [src/app/lists](src/app/lists/).
+The Lists area manages shared Cloudflare values used by Access and Gateway rules. Preview checks show policies and other references before deleting a list or changing entries, so an edit does not silently break a dependent rule.
 
-### 7. Devices
+### Devices
 
-![Devices](docs/Analytics%20UI/prototype/screenshots/devices-dark-1440.png)
+Devices show fleet and live connection details where Cloudflare provides them, including platform, version, user, policy and network status. Device Profiles and Posture Checks have view/create/edit/delete workflows. Device detail actions include revocation and deletion with confirmation.
 
-Device management provides fleet status, profiles, posture checks, device details and policy context.
+### R2 Storage
 
-### 8. R2 Storage
+The R2 browser lists buckets, objects and folders. It supports directory and file drag-and-drop uploads, large multipart uploads when optional R2 S3 credentials are configured, previews, downloads and verified empty-bucket deletion. Folder markers let empty folders remain visible.
 
-R2 storage provides bucket browsing, folder creation, uploads, previews, downloads and safe deletion. The repository does not currently contain an approved R2 screenshot or animated walkthrough, so the README does not present fabricated imagery.
+### Logs
 
-### 9. Logs
+Logs imports DNS, Network, HTTP and Zero Trust Network Sessions from Cloudflare Log Explorer. Operators can fetch a selected date range, cancel a running manual import, inspect per-day and per-dataset progress, retry incomplete work and filter imported records. Scheduled imports and recovery preserve completed windows. The Logs workspace also exposes background analytics controls such as Run Analytics, Pause and Rebuild Range.
 
-The Logs workspace imports DNS, network, HTTP and Zero Trust network-session data, supports date-range imports and recovery, and provides import history and filtering. See [Log Explorer upgrade and recovery](docs/Log-Explorer-Upgrade.md).
+### Analytics
 
-### 10. Analytics
+Analytics reads published aggregates built from imported logs. It provides Overview, Cloud Services, Family and Devices, Internet Activity, Security and Policies, and Network Diagnostics views. Coverage and publication status distinguish measured values from missing data. Historical application attribution is verified separately from matches against current configuration.
 
-![Analytics overview on desktop](docs/Analytics%20UI/U3-Screenshots/analytics-populated-overview-1440x900.png)
+### Notifications and settings
 
-![Analytics overview on mobile](docs/Analytics%20UI/U3-Screenshots/analytics-populated-overview-390x844.png)
+Email and optional Telegram delivery cover configured import results, Access grants, weekly summaries and confirmed application or tunnel outages. Settings contains server branding, administrator security, Cloudflare integration, notification settings and update controls.
 
-![Services analytics](docs/Analytics%20UI/U3-Screenshots/analytics-populated-services-1440x900.png)
+## Quick start
 
-![Family analytics](docs/Analytics%20UI/U3-Screenshots/analytics-populated-family-1440x900.png)
+### Development on Windows
 
-![Security analytics](docs/Analytics%20UI/U3-Screenshots/analytics-populated-security-1440x900.png)
-
-![Network diagnostics](docs/Analytics%20UI/U3-Screenshots/analytics-populated-network-diagnostics-1440x900.png)
-
-Analytics is intentionally last: it summarizes imported history and background-generated aggregates after the operational resources and logs are configured. Additional responsive captures are available in [docs/Analytics UI/U3-Screenshots](docs/Analytics%20UI/U3-Screenshots/).
-## Architecture at a glance
-
-```text
-Browser (Next.js App Router)
-        |
-        v
-src/lib/api.ts  -- Axios client, JWT handling and typed API calls
-        |
-        v
-/api/v1/* on server/index.ts
-        |
-        +--> NestJS feature controllers and services
-        +--> Prisma + SQLite (local state, logs and analytics)
-        +--> Cloudflare v4 APIs (control plane)
-        +--> /uploads (server-managed assets)
-```
-
-The normal production entry point is `server/index.ts`, which hosts Next.js and NestJS on one port. Backend features follow a controller -> service -> Prisma/external integration structure under `server/backend/<feature>`. Prisma schema and migrations live under `prisma/`. Generated `.next/` and `dist-server/` output must not be edited manually.
-
-## Requirements
-
-- Node.js 22 or newer, 64-bit on Windows.
-- npm.
-- SQLite support through `better-sqlite3`.
-- A Cloudflare account with the permissions required by the resources you intend to manage.
-- Optional: PM2 for production process management; SMTP and Telegram credentials for notifications.
-
-## Quick start (development)
+Use Node.js 22 or newer on x64. Node 22 is the CI baseline; use the same Node version for dependency installation and runtime because `better-sqlite3` is native.
 
 ```powershell
 git clone https://github.com/paulgeorge92/zephra-cloudgate.git
 cd zephra-cloudgate
-npm install
-Copy-Item .env.example .env
-npm run db:init
-npm run dev
-```
-
-Open [http://localhost:3000](http://localhost:3000). The setup wizard creates the first local administrator and verifies the configured Cloudflare account before enabling the management workspace.
-
-For a Unix-like shell, use:
-
-```bash
-cp .env.example .env
-```
-
-## Configuration
-
-Edit `.env` before starting the application. Never commit this file.
-
-| Variable | Required | Purpose |
-| --- | --- | --- |
-| `PORT` | No | HTTP port; defaults to `3000`. |
-| `HOST` | No | Bind address; defaults to `0.0.0.0`. |
-| `DATABASE_URL` | No | Prisma SQLite URL; default is `file:./data/data.db`. |
-| `UPLOADS_DIR` | No | Directory for managed logos and uploads. |
-| `JWT_SECRET` | Yes in production | Secret used to sign local administrator sessions. |
-| `ENCRYPTION_KEY` | Yes in production | 32-byte key used to encrypt Cloudflare, SMTP and Telegram secrets. Preserve it when upgrading. |
-| `GATEWAY_DNS_RANKING_CACHE` | No | Enables cached DNS ranking snapshots; defaults to `true`. |
-| `R2_S3_ACCESS_KEY_ID` / `R2_S3_SECRET_ACCESS_KEY` | No | Optional credentials for large multipart R2 uploads. |
-
-Use strong, unique values for `JWT_SECRET` and `ENCRYPTION_KEY`. Changing either secret can invalidate sessions or make previously encrypted settings unreadable, so plan secret rotation and backups first.
-
-## Build and run a production bundle
-
-```powershell
 npm ci
-npm run build
-npm run db:init
-npm start
+Copy-Item .env.example .env
 ```
 
-`npm run build` generates Prisma client code, builds Next.js and compiles the custom server to `dist-server/`. Run the application from the installation directory so relative SQLite and upload paths resolve consistently.
-
-For PM2:
-
-```powershell
-pm2 start dist-server/server/index.js --name cloudgate
-pm2 save
-pm2 startup
-```
-
-Keep CloudGate's working directory and `.env` stable across releases. Back up the SQLite database and uploads directory before migrations or upgrades. See the release runbook for the full Windows/PM2 procedure.
-
-## Development workflow
+Edit `.env`. Replace `JWT_SECRET` and `ENCRYPTION_KEY` with private values before using real credentials. Keep the encryption key at exactly 32 bytes and retain it across upgrades.
 
 ```powershell
 npm run dev
+```
+
+The development launcher initializes SQLite and applies committed migrations before starting the server. Open [http://localhost:3000](http://localhost:3000) and finish the setup wizard. Cloudflare credentials are entered in the wizard, not committed to the repository.
+
+### Install a published release
+
+On a Windows x64 host with Node.js 22 or newer, choose an empty destination directory and run the published installer:
+
+```powershell
+$installer = irm 'https://raw.githubusercontent.com/paulgeorge92/zephra-cloudgate/refs/heads/main/scripts/install.ps1'
+& ([scriptblock]::Create($installer)) -Destination 'C:\Apps\CloudGate'
+& 'C:\Apps\CloudGate\scripts\start.ps1'
+```
+
+The installer downloads the latest published release, verifies its checksum, installs dependencies, generates initial secrets and initializes SQLite. Open `http://127.0.0.1:3000` to configure the administrator and Cloudflare account. To install a specific release, add `-Tag vX.Y.Z`. For existing installations, backup, upgrades, PM2 and rollback, use the [release guide](memory-bank/release.md).
+
+### Contribute
+
+Read [AGENTS.md](AGENTS.md) and [the current implementation notes](docs/MEMORY_BANK.md). Check the [feature backlog](memory-bank/feature-backlog.md) before starting work. The browser API boundary is `src/lib/api.ts`; feature APIs live under `server/backend/`, and persistent models and migrations under `prisma/`.
+
+```powershell
 npm run lint
 npx tsc --noEmit
 npm test
 npm run build
-npm run db:init
-npm run prisma:generate
 ```
 
-When changing persistent data, update `prisma/schema.prisma`, add a committed non-destructive migration and validate it against a fresh disposable SQLite database. Browser calls belong in `src/lib/api.ts`; shared request/response contracts belong in `server/backend/shared/types.ts`.
+Add tests for behavior changes and validate schema changes against a disposable SQLite database. Never commit `.env`, database files, uploads, build output or credentials.
 
-## Contributing
+## Project references
 
-1. Read [AGENTS.md](AGENTS.md) and [docs/MEMORY_BANK.md](docs/MEMORY_BANK.md) before a non-trivial change.
-2. Check [memory-bank/feature-backlog.md](memory-bank/feature-backlog.md) and use the existing task ID where applicable.
-3. Follow the Zephra design system, dark Graphite Ember theme and responsive patterns.
-4. Keep Cloudflare mutations behind authenticated NestJS APIs and preserve the `RequestResponse<T>` envelope.
-5. Add or update tests, then run lint, TypeScript checks and the production build as appropriate.
-6. Update [CHANGELOG.md](CHANGELOG.md) and [docs/DEVELOPMENT_ACTIVITY_LOG.md](docs/DEVELOPMENT_ACTIVITY_LOG.md) for meaningful changes.
-7. Keep secrets, database files, uploads and generated build output out of commits.
-
-## Security and data handling
-
-Cloudflare API credentials, SMTP passwords and Telegram tokens are encrypted before storage. Local authentication uses a revocable JWT session for the singleton administrator. Do not paste credentials, JWTs, encryption keys, database files or raw production logs into issues or pull requests.
-
-## Documentation and operational runbooks
-
-- [docs/MEMORY_BANK.md](docs/MEMORY_BANK.md) — architecture and behavior reference.
-- [docs/Log-Explorer-Upgrade.md](docs/Log-Explorer-Upgrade.md) — Log Explorer ingestion and recovery.
-- [docs/Background-Analytics-Engine.md](docs/Background-Analytics-Engine.md) — analytics engine design and operations.
-- [docs/Background-Analytics-Benchmark.md](docs/Background-Analytics-Benchmark.md) — analytics benchmark methodology.
-- [CHANGELOG.md](CHANGELOG.md) — release and feature history.
-- [memory-bank/release.md](memory-bank/release.md) — build, packaging, deployment and upgrade guidance.
-
-## License
-
-This repository is currently maintained as a private application project. Confirm the intended license with the repository owner before redistributing it.
+- [Changelog](CHANGELOG.md)
+- [Architecture](memory-bank/architecture.md)
+- [Data model](memory-bank/datamodel.md)
+- [UI and backend design](memory-bank/design.md)
+- [Feature backlog](memory-bank/feature-backlog.md)
+- [Release and upgrade guide](memory-bank/release.md)
