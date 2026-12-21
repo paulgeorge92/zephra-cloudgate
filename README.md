@@ -40,30 +40,35 @@ The production Analytics workspace follows the Graphite Ember dark theme and is 
 
 Additional responsive captures are available in [docs/Analytics UI/U3-Screenshots](docs/Analytics%20UI/U3-Screenshots/).
 
-<details>
-<summary>Core CloudGate workspace tour</summary>
+### Dashboard / analytics overview
 
-#### Application details
+![CloudGate dashboard overview](docs/Analytics%20UI/CloudGate_Analytics_Overview_Concept.png)
+
+### Applications
 
 ![Application detail](docs/Analytics%20UI/prototype/screenshots/application-detail-dark.png)
 
-#### Access policy details
+The application create and edit forms use the same application workflow and are implemented in [`src/components/applications`](src/components/applications/).
+
+### Access policies
 
 ![Policy detail](docs/Analytics%20UI/prototype/screenshots/policy-detail-dark-1440.png)
 
-#### Device management
+The policy creation flow is implemented at [`src/app/policies/create`](src/app/policies/create/).
+
+### Firewall / Gateway policies
+
+![Firewall and policy activity](docs/Analytics%20UI/prototype/screenshots/policy-activity-dark-1440.png)
+
+The firewall creation flow is implemented at [`src/app/firewall/create`](src/app/firewall/create/).
+
+### Devices
 
 ![Devices](docs/Analytics%20UI/prototype/screenshots/devices-dark-1440.png)
 
-#### Firewall and policy activity
-
-![Policy and firewall activity](docs/Analytics%20UI/prototype/screenshots/policy-activity-dark-1440.png)
-
-#### R2 storage
+### R2 Storage
 
 The repository does not currently contain a captured R2 Storage screen or an animated R2 walkthrough. I have left this explicitly documented rather than presenting a fabricated screenshot. Once an approved R2 capture is available, it can be added here as a single GIF to keep the README compact.
-
-</details>
 
 ## Architecture at a glance
 

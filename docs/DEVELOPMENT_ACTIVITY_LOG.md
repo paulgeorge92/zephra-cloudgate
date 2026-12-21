@@ -826,4 +826,5 @@ This is an append-only operational record for meaningful repository work. It com
 
 - Replaced the create-next-app placeholder README with application documentation covering CloudGate's purpose, architecture, feature areas, screenshots, prerequisites, development quick start, configuration, production build/PM2 startup, contribution workflow, security guidance and operational runbooks. No application code, schema or runtime behavior changed.
 - Expanded the README with a compact core-workspace tour covering application, Access policy, device and firewall reference captures. The R2 section explicitly records that no approved R2 screenshot or GIF is currently present, rather than inventing product imagery.
+- Made the workspace tour visible instead of hiding it in a collapsed details block, with explicit Dashboard, Applications, Access policies, Firewall, Devices and R2 headings.
 
