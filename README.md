@@ -18,58 +18,69 @@ Cloudflare remains the control-plane authority for tunnels, DNS, Access, Gateway
 
 ## Screenshots and product tour
 
-The production Analytics workspace follows the Graphite Ember dark theme and is responsive across desktop, tablet and mobile. These are committed acceptance captures from the application. The compact tour below also links to the available CloudGate UI reference captures for applications, policies and devices.
+The README follows the normal operator journey: sign in and inspect the dashboard, manage applications and Cloudflare resources, review storage and logs, then use Analytics for deeper historical insights.
 
-### Analytics overview
+### 1. Dashboard
+
+![CloudGate dashboard overview](docs/Analytics%20UI/CloudGate_Analytics_Overview_Concept.png)
+
+The dashboard is the first operational view for service health, system telemetry and recent activity.
+
+### 2. Applications
+
+![Application detail](docs/Analytics%20UI/prototype/screenshots/application-detail-dark.png)
+
+Applications are where operators define public and private services, origins, hostnames, Access protection and availability monitoring. The create and edit flows are implemented in [src/components/applications](src/components/applications/).
+
+### 3. Tunnels and public hostnames
+
+Tunnel management connects Cloudflare tunnel ingress and public hostnames to local services. The related screens live in [src/app/tunnels](src/app/tunnels/).
+
+### 4. Access policies
+
+![Policy detail](docs/Analytics%20UI/prototype/screenshots/policy-detail-dark-1440.png)
+
+Access policies define who can reach protected applications. The policy creation flow is implemented in [src/app/policies/create](src/app/policies/create/).
+
+### 5. Firewall and Gateway policies
+
+![Firewall and policy activity](docs/Analytics%20UI/prototype/screenshots/policy-activity-dark-1440.png)
+
+Firewall screens manage Gateway rules, expressions, ordering and actions. The creation flow is implemented in [src/app/firewall/create](src/app/firewall/create/).
+
+### 6. Reusable lists
+
+Reusable lists provide shared email, IP, hostname, device and selector values for Cloudflare policies. Their screens live in [src/app/lists](src/app/lists/).
+
+### 7. Devices
+
+![Devices](docs/Analytics%20UI/prototype/screenshots/devices-dark-1440.png)
+
+Device management provides fleet status, profiles, posture checks, device details and policy context.
+
+### 8. R2 Storage
+
+R2 storage provides bucket browsing, folder creation, uploads, previews, downloads and safe deletion. The repository does not currently contain an approved R2 screenshot or animated walkthrough, so the README does not present fabricated imagery.
+
+### 9. Logs
+
+The Logs workspace imports DNS, network, HTTP and Zero Trust network-session data, supports date-range imports and recovery, and provides import history and filtering. See [Log Explorer upgrade and recovery](docs/Log-Explorer-Upgrade.md).
+
+### 10. Analytics
 
 ![Analytics overview on desktop](docs/Analytics%20UI/U3-Screenshots/analytics-populated-overview-1440x900.png)
 
 ![Analytics overview on mobile](docs/Analytics%20UI/U3-Screenshots/analytics-populated-overview-390x844.png)
 
-### Services and family insights
-
 ![Services analytics](docs/Analytics%20UI/U3-Screenshots/analytics-populated-services-1440x900.png)
 
 ![Family analytics](docs/Analytics%20UI/U3-Screenshots/analytics-populated-family-1440x900.png)
-
-### Security and network diagnostics
 
 ![Security analytics](docs/Analytics%20UI/U3-Screenshots/analytics-populated-security-1440x900.png)
 
 ![Network diagnostics](docs/Analytics%20UI/U3-Screenshots/analytics-populated-network-diagnostics-1440x900.png)
 
-Additional responsive captures are available in [docs/Analytics UI/U3-Screenshots](docs/Analytics%20UI/U3-Screenshots/).
-
-### Dashboard / analytics overview
-
-![CloudGate dashboard overview](docs/Analytics%20UI/CloudGate_Analytics_Overview_Concept.png)
-
-### Applications
-
-![Application detail](docs/Analytics%20UI/prototype/screenshots/application-detail-dark.png)
-
-The application create and edit forms use the same application workflow and are implemented in [`src/components/applications`](src/components/applications/).
-
-### Access policies
-
-![Policy detail](docs/Analytics%20UI/prototype/screenshots/policy-detail-dark-1440.png)
-
-The policy creation flow is implemented at [`src/app/policies/create`](src/app/policies/create/).
-
-### Firewall / Gateway policies
-
-![Firewall and policy activity](docs/Analytics%20UI/prototype/screenshots/policy-activity-dark-1440.png)
-
-The firewall creation flow is implemented at [`src/app/firewall/create`](src/app/firewall/create/).
-
-### Devices
-
-![Devices](docs/Analytics%20UI/prototype/screenshots/devices-dark-1440.png)
-
-### R2 Storage
-
-The repository does not currently contain a captured R2 Storage screen or an animated R2 walkthrough. I have left this explicitly documented rather than presenting a fabricated screenshot. Once an approved R2 capture is available, it can be added here as a single GIF to keep the README compact.
-
+Analytics is intentionally last: it summarizes imported history and background-generated aggregates after the operational resources and logs are configured. Additional responsive captures are available in [docs/Analytics UI/U3-Screenshots](docs/Analytics%20UI/U3-Screenshots/).
 ## Architecture at a glance
 
 ```text
