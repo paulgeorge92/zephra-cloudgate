@@ -37,7 +37,7 @@ async function main() {
   }
   const output = path.join(root, 'docs', 'cloudgate-tour.gif');
   await sharp(Buffer.concat(frames), { raw: { width, height: height * frames.length, pageHeight: height, channels: 3 } })
-    .gif({ delay: 1800, loop: 0, effort: 7, colours: 128 })
+    .gif({ delay: Array(slides.length).fill(3200), loop: 0, effort: 7, colours: 128 })
     .toFile(output);
   process.stdout.write(`${output}\n`);
 }
