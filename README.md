@@ -16,9 +16,9 @@ Cloudflare remains the control-plane authority for tunnels, DNS, Access, Gateway
 - Optional SMTP and Telegram notifications for access grants, import outcomes, weekly digests and service alerts.
 - Version visibility and controlled release/update workflows suitable for Windows and PM2 deployments.
 
-## Screenshots
+## Screenshots and product tour
 
-The production Analytics workspace follows the Graphite Ember dark theme and is responsive across desktop, tablet and mobile. These are committed acceptance captures from the application.
+The production Analytics workspace follows the Graphite Ember dark theme and is responsive across desktop, tablet and mobile. These are committed acceptance captures from the application. The compact tour below also links to the available CloudGate UI reference captures for applications, policies and devices.
 
 ### Analytics overview
 
@@ -40,9 +40,34 @@ The production Analytics workspace follows the Graphite Ember dark theme and is 
 
 Additional responsive captures are available in [docs/Analytics UI/U3-Screenshots](docs/Analytics%20UI/U3-Screenshots/).
 
+<details>
+<summary>Core CloudGate workspace tour</summary>
+
+#### Application details
+
+![Application detail](docs/Analytics%20UI/prototype/screenshots/application-detail-dark.png)
+
+#### Access policy details
+
+![Policy detail](docs/Analytics%20UI/prototype/screenshots/policy-detail-dark-1440.png)
+
+#### Device management
+
+![Devices](docs/Analytics%20UI/prototype/screenshots/devices-dark-1440.png)
+
+#### Firewall and policy activity
+
+![Policy and firewall activity](docs/Analytics%20UI/prototype/screenshots/policy-activity-dark-1440.png)
+
+#### R2 storage
+
+The repository does not currently contain a captured R2 Storage screen or an animated R2 walkthrough. I have left this explicitly documented rather than presenting a fabricated screenshot. Once an approved R2 capture is available, it can be added here as a single GIF to keep the README compact.
+
+</details>
+
 ## Architecture at a glance
 
-`text
+```text
 Browser (Next.js App Router)
         |
         v
@@ -55,7 +80,7 @@ src/lib/api.ts  -- Axios client, JWT handling and typed API calls
         +--> Prisma + SQLite (local state, logs and analytics)
         +--> Cloudflare v4 APIs (control plane)
         +--> /uploads (server-managed assets)
-`
+```
 
 The normal production entry point is `server/index.ts`, which hosts Next.js and NestJS on one port. Backend features follow a controller -> service -> Prisma/external integration structure under `server/backend/<feature>`. Prisma schema and migrations live under `prisma/`. Generated `.next/` and `dist-server/` output must not be edited manually.
 
@@ -69,22 +94,22 @@ The normal production entry point is `server/index.ts`, which hosts Next.js and 
 
 ## Quick start (development)
 
-`powershell
+```powershell
 git clone https://github.com/paulgeorge92/zephra-cloudgate.git
 cd zephra-cloudgate
 npm install
 Copy-Item .env.example .env
 npm run db:init
 npm run dev
-`
+```
 
 Open [http://localhost:3000](http://localhost:3000). The setup wizard creates the first local administrator and verifies the configured Cloudflare account before enabling the management workspace.
 
 For a Unix-like shell, use:
 
-`bash
+```bash
 cp .env.example .env
-`
+```
 
 ## Configuration
 
@@ -105,28 +130,28 @@ Use strong, unique values for `JWT_SECRET` and `ENCRYPTION_KEY`. Changing either
 
 ## Build and run a production bundle
 
-`powershell
+```powershell
 npm ci
 npm run build
 npm run db:init
 npm start
-`
+```
 
 `npm run build` generates Prisma client code, builds Next.js and compiles the custom server to `dist-server/`. Run the application from the installation directory so relative SQLite and upload paths resolve consistently.
 
 For PM2:
 
-`powershell
+```powershell
 pm2 start dist-server/server/index.js --name cloudgate
 pm2 save
 pm2 startup
-`
+```
 
 Keep CloudGate's working directory and `.env` stable across releases. Back up the SQLite database and uploads directory before migrations or upgrades. See the release runbook for the full Windows/PM2 procedure.
 
 ## Development workflow
 
-`powershell
+```powershell
 npm run dev
 npm run lint
 npx tsc --noEmit
@@ -134,7 +159,7 @@ npm test
 npm run build
 npm run db:init
 npm run prisma:generate
-`
+```
 
 When changing persistent data, update `prisma/schema.prisma`, add a committed non-destructive migration and validate it against a fresh disposable SQLite database. Browser calls belong in `src/lib/api.ts`; shared request/response contracts belong in `server/backend/shared/types.ts`.
 
