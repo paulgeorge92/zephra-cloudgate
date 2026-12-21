@@ -1,204 +1,44 @@
-import { ChevronDown, Clock3 } from 'lucide-react';
+import { ArrowLeft, Clock3, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import type { GatewayLogHistoryAttempt, GatewayLogHistoryRun, GatewayNotificationDeliveryStatus } from '@shared/types';
+import type { GatewayLogHistoryAttempt, GatewayLogHistoryRun } from '@shared/types';
 import { gatewayImportCategories, type GatewayImportCategory } from '@shared/types';
 import { formatGatewayLogTime } from '@shared/gateway-log-time';
 import { getGatewayLogHistory } from '@/lib/api';
 import { LogPager, useLogPager } from './log-pagination';
-import { LogError, logLabels } from './log-ui';
+import { LogError } from './log-ui';
 
 type Status = GatewayLogHistoryRun['status'] | GatewayLogHistoryAttempt['status'];
-const statusStyle: Record<Status, { label: string; className: string }> = {
-  queued: { label: 'Queued', className: 'bg-sky-400/10 text-sky-300' },
-  running: { label: 'Running', className: 'bg-sky-400/10 text-sky-300' },
-  cancelling: { label: 'Stopping', className: 'bg-amber-400/10 text-amber-300' },
-  success: { label: 'Successful', className: 'bg-emerald-400/10 text-emerald-300' },
-  failed: { label: 'Failed', className: 'bg-rose-400/10 text-rose-300' },
-  cancelled: { label: 'Cancelled', className: 'bg-slate-400/10 text-slate-300' },
-  partial: { label: 'Partially complete', className: 'bg-amber-400/10 text-amber-300' },
-  gap: { label: 'Coverage gap', className: 'bg-amber-400/10 text-amber-300' },
-  interrupted: { label: 'Interrupted', className: 'bg-orange-400/10 text-orange-300' },
-  pendingRetry: { label: 'Pending retry', className: 'bg-amber-400/10 text-amber-300' },
-  skipped: { label: 'Skipped', className: 'bg-rose-400/10 text-rose-300' },
+type DailyMetric = 'sourceCountStart' | 'fetched' | 'inserted' | 'duplicates' | 'storedCount' | 'ignored';
+type SelectedCell = { day: string; category: GatewayImportCategory };
+const statusStyle: Record<Status, { label: string; className: string; dot: string }> = {
+  queued: { label: 'Queued', className: 'border-slate-400/20 bg-slate-400/10 text-slate-300', dot: 'bg-slate-300' }, running: { label: 'Running', className: 'border-sky-400/30 bg-sky-400/10 text-sky-300', dot: 'bg-sky-300' }, cancelling: { label: 'Stopping', className: 'border-amber-400/30 bg-amber-400/10 text-amber-300', dot: 'bg-amber-300' }, success: { label: 'Successful', className: 'border-emerald-400/30 bg-emerald-400/10 text-emerald-300', dot: 'bg-emerald-300' }, failed: { label: 'Failed', className: 'border-rose-400/30 bg-rose-400/10 text-rose-300', dot: 'bg-rose-300' }, cancelled: { label: 'Cancelled', className: 'border-slate-400/20 bg-slate-400/10 text-slate-300', dot: 'bg-slate-300' }, partial: { label: 'Partially complete', className: 'border-amber-400/30 bg-amber-400/10 text-amber-300', dot: 'bg-amber-300' }, gap: { label: 'Coverage gap', className: 'border-amber-400/30 bg-amber-400/10 text-amber-300', dot: 'bg-amber-300' }, interrupted: { label: 'Interrupted', className: 'border-orange-400/30 bg-orange-400/10 text-orange-300', dot: 'bg-orange-300' }, pendingRetry: { label: 'Pending retry', className: 'border-amber-400/30 bg-amber-400/10 text-amber-300', dot: 'bg-amber-300' }, skipped: { label: 'Skipped', className: 'border-rose-400/30 bg-rose-400/10 text-rose-300', dot: 'bg-rose-300' },
 };
-const deliveriesText: Record<GatewayNotificationDeliveryStatus['status'], string> = {
-  PENDING: 'Queued', SENDING: 'Sending', SENT: 'Accepted', FAILED: 'Failed', UNCERTAIN: 'Unconfirmed', CANCELLED: 'Cancelled',
-};
-
-function HistoryBadge({ status }: { status: Status }) {
-  const style = statusStyle[status];
-  return <span className={`inline-flex rounded-md px-2 py-1 text-xs font-medium ${style.className}`}>{style.label}</span>;
-}
-
-function IstTime({ value }: { value: string }) {
-  return <time dateTime={value}>{formatGatewayLogTime(value, true)}</time>;
-}
-
+const datasetStyle: Record<GatewayImportCategory, { label: string; marker: string }> = { dns: { label: 'DNS', marker: 'bg-orange-300' }, network: { label: 'Network', marker: 'bg-violet-300' }, http: { label: 'HTTP', marker: 'bg-sky-300' }, sessions: { label: 'Network sessions', marker: 'bg-emerald-300' } };
+const metricLabels: Record<DailyMetric, string> = { sourceCountStart: 'Initial source count', fetched: 'Fetched this run', inserted: 'Newly saved', duplicates: 'Already stored', storedCount: 'Verified stored', ignored: 'Ignored' };
+const phaseLabel: Record<string, string> = { QUEUED: 'Waiting', COUNTING: 'Counting Cloudflare records', COUNTED: 'Counted', PARTIAL_COVERAGE: 'Counting available history', COUNT_RETRY: 'Count will retry', COUNT_UNAVAILABLE: 'Source count unavailable', UNAVAILABLE: 'Outside source history', FETCHING: 'Fetching records', VERIFYING: 'Verifying stored records', COMPLETE: 'Verified', COVERAGE_GAP: 'Coverage gap', RETRY_PENDING: 'Pending retry', INTERRUPTED: 'Interrupted', CANCELLED: 'Cancelled' };
 const countFormat = new Intl.NumberFormat('en-IN');
 const formatCount = (value: number | bigint | string) => countFormat.format(BigInt(value));
 const istDay = (value: string) => new Date(Date.parse(value) + 5.5 * 3_600_000).toISOString().slice(0, 10);
-const categoryLabel = (category: GatewayImportCategory) => category === 'sessions' ? 'Network sessions' : logLabels[category];
-const phaseLabel: Record<string, string> = {
-  QUEUED: 'Waiting', COUNTING: 'Counting Cloudflare records', COUNTED: 'Counted',
-  PARTIAL_COVERAGE: 'Counting available history', COUNT_RETRY: 'Count will retry',
-  COUNT_UNAVAILABLE: 'Source count unavailable', UNAVAILABLE: 'Outside source history',
-  FETCHING: 'Fetching records', VERIFYING: 'Verifying stored records',
-  COMPLETE: 'Verified', COVERAGE_GAP: 'Coverage gap', RETRY_PENDING: 'Pending retry',
-  INTERRUPTED: 'Interrupted',
-  CANCELLED: 'Cancelled',
-};
+const categoryLabel = (category: GatewayImportCategory) => datasetStyle[category].label;
 
-function categoryMetrics(windows: GatewayLogHistoryAttempt[], category: GatewayImportCategory, days: number) {
-  const rows = windows.filter(window => window.category === category);
-  const counted = rows.filter(window => window.sourceCountStart != null);
-  const sum = (values: Array<number | bigint | string>) => values.reduce<bigint>((total, value) => total + BigInt(value), BigInt(0));
-  return { category, days, countedDays: counted.length,
-    expected: sum(counted.map(window => window.sourceCountStart!)),
-    fetched: sum(rows.map(window => window.fetched ?? 0)),
-    inserted: sum(rows.map(window => window.inserted ?? 0)),
-    duplicates: sum(rows.map(window => window.duplicates ?? 0)),
-    ignored: sum(rows.map(window => window.ignored ?? 0)),
-    verified: rows.filter(window => window.status === 'success').length,
-    stored: sum(rows.filter(window => window.status === 'success').map(window => window.storedCount ?? 0)),
-    retry: rows.filter(window => window.status === 'pendingRetry').length,
-    gaps: rows.filter(window => window.status === 'gap').length,
-  };
-}
+function HistoryBadge({ status }: { status: Status }) { const style = statusStyle[status] ?? statusStyle.queued; return <span className={`inline-flex min-h-6 items-center gap-1.5 rounded-md border px-2 py-1 text-xs font-semibold ${style.className}`}><span aria-hidden className={`size-1.5 rounded-full ${style.dot}`} />{style.label}</span>; }
+function IstTime({ value }: { value: string }) { return <time dateTime={value}>{formatGatewayLogTime(value, true)}</time>; }
+function dayList(run: GatewayLogHistoryRun, windows: GatewayLogHistoryAttempt[]) { if (run.range) { const start = Date.parse(istDay(run.range.from) + 'T00:00:00Z'); const end = Date.parse(istDay(new Date(Date.parse(run.range.to) - 1).toISOString()) + 'T00:00:00Z'); return Array.from({ length: Math.max(1, Math.floor((end - start) / 86_400_000) + 1) }, (_, index) => new Date(start + index * 86_400_000).toISOString().slice(0, 10)); } return [...new Set(windows.map(window => istDay(window.from)))].sort(); }
+function groupWindows(windows: GatewayLogHistoryAttempt[]) { const grouped = new Map<string, GatewayLogHistoryAttempt[]>(); for (const window of windows) { const key = `${istDay(window.from)}:${window.category}`; const current = grouped.get(key); if (current) current.push(window); else grouped.set(key, [window]); } return grouped; }
+function metricValue(window: GatewayLogHistoryAttempt | undefined, metric: DailyMetric) { if (!window) return null; const value = window[metric]; return value == null ? null : String(value); }
+function sum(values: Array<number | bigint | string | null | undefined>) { return values.reduce<bigint>((total, value) => value == null ? total : total + BigInt(value), BigInt(0)); }
+function datasetMetrics(windows: GatewayLogHistoryAttempt[], category: GatewayImportCategory, days: number) { const rows = windows.filter(window => window.category === category); return { category, days, countedDays: rows.filter(window => window.sourceCountStart != null).length, source: sum(rows.map(window => window.sourceCountStart)), fetched: sum(rows.map(window => window.fetched)), inserted: sum(rows.map(window => window.inserted)), duplicates: sum(rows.map(window => window.duplicates)), stored: sum(rows.filter(window => window.status === 'success').map(window => window.storedCount)), ignored: sum(rows.map(window => window.ignored)), verified: rows.filter(window => window.status === 'success').length }; }
+function runSummary(run: GatewayLogHistoryRun) { const days = dayList(run, run.windows); const lastActivity = run.windows.map(window => window.lastActivityAt).filter((value): value is string => !!value).sort().at(-1); const active = run.windows.find(window => window.status === 'running' || window.phase === 'COUNTING' || window.phase === 'FETCHING'); const verifiedDays = days.filter(day => gatewayImportCategories.every(category => run.windows.some(window => window.category === category && istDay(window.from) === day && window.status === 'success'))).length; const finishedAt = run.finishedAt ?? new Date().toISOString(); return { days, verifiedDays, fetched: sum(run.windows.map(window => window.fetched)), inserted: sum(run.windows.map(window => window.inserted)), elapsedMinutes: Math.max(0, Math.round((Date.parse(finishedAt) - Date.parse(run.startedAt)) / 60_000)), lastActivity, active, activeDay: active ? istDay(active.from) : null }; }
 
-function WindowDetails({ window }: { window: GatewayLogHistoryAttempt }) {
-  return <li className="rounded-xl border border-white/8 bg-white/2 p-3">
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <span className="font-medium text-white">{categoryLabel(window.category)} <span className="ml-2 text-xs font-normal text-slate-400">Attempt {window.attempts}</span></span>
-      <HistoryBadge status={window.status} />
-    </div>
-    <p className="mt-1.5 text-xs leading-relaxed text-slate-400"><IstTime value={window.from} /> to <IstTime value={window.to} /> · {window.phase ? phaseLabel[window.phase] ?? window.phase : 'Previous import'}</p>
-    {window.cursorAt && Date.parse(window.cursorAt) > Date.parse(window.from) && <p className="mt-1 text-xs text-sky-200">Scanned through <IstTime value={window.cursorAt} /></p>}
-    <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-xs text-slate-300 sm:grid-cols-3">
-      <span>Source at count: {window.sourceCountStart == null ? 'Unknown' : formatCount(window.sourceCountStart)}</span>
-      <span>Fetched this run: {window.phase ? formatCount(window.fetched ?? 0) : 'Unavailable'}</span>
-      <span>Newly saved: {window.phase ? formatCount(window.inserted ?? 0) : 'Unavailable'}</span>
-      {window.phase && <><span>Already stored: {formatCount(window.duplicates ?? 0)}</span><span>Ignored: {formatCount(window.ignored ?? 0)}</span></>}
-      {window.sourceCountEnd != null && <span>Source at verification: {formatCount(window.sourceCountEnd)}</span>}
-      {window.storedCount != null && <span>Stored for day: {formatCount(window.storedCount)}</span>}
-    </div>
-    {window.lastActivityAt && <p className="mt-2 text-xs text-slate-400">Last activity <IstTime value={window.lastActivityAt} /></p>}
-    {window.finishedAt && <p className="mt-1 text-xs text-slate-400">Recorded <IstTime value={window.finishedAt} /></p>}
-    {window.reason && <p className="mt-2 break-words text-xs leading-relaxed text-slate-200">{window.reason}</p>}
-  </li>;
-}
+function RunListItem({ run, selected, onSelect }: { run: GatewayLogHistoryRun; selected: boolean; onSelect: () => void }) { const summary = runSummary(run); const trigger = run.trigger === 'manual' ? 'Manual fetch' : run.trigger === 'scheduled' ? 'Scheduled import' : 'Gateway import'; const pending = run.windows.filter(window => window.status === 'pendingRetry').length; const gaps = run.windows.filter(window => window.status === 'gap').length; return <button type="button" onClick={onSelect} aria-pressed={selected} className={`w-full rounded-xl border p-3 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-300 ${selected ? 'border-orange-300/70 bg-orange-400/15 shadow-[inset_3px_0_0_#f6a55c]' : 'border-white/8 bg-white/[0.02] hover:border-white/20 hover:bg-white/[0.05]'}`}><div className="flex items-start justify-between gap-2"><div className="flex min-w-0 items-start gap-2"><Clock3 aria-hidden size={16} className="mt-0.5 shrink-0 text-slate-400" /><div className="min-w-0"><p className="truncate text-sm font-semibold text-white">{trigger}</p><p className="mt-1 text-xs text-slate-400"><IstTime value={run.startedAt} /></p></div></div><HistoryBadge status={run.status} /></div><p className="mt-2 text-xs text-slate-400">{summary.days.length} requested {summary.days.length === 1 ? 'day' : 'days'} · {formatCount(summary.inserted)} saved</p>{(pending || gaps) > 0 && <p className="mt-1 text-xs text-amber-300">{pending ? `${pending} pending retry` : ''}{pending && gaps ? ' · ' : ''}{gaps ? `${gaps} coverage gap${gaps === 1 ? '' : 's'}` : ''}</p>}</button>; }
+function SummaryCard({ label, value, detail }: { label: string; value: string; detail?: string }) { return <div className="rounded-xl border border-white/10 bg-white/[0.035] p-3"><p className="text-xs text-slate-400">{label}</p><p className="mt-1 text-2xl font-semibold tabular-nums text-white">{value}</p>{detail && <p className="mt-1 text-xs text-slate-400">{detail}</p>}</div>; }
 
-function RunDetails({ run }: { run: GatewayLogHistoryRun }) {
-  const pending = run.windows.filter(window => window.status === 'pendingRetry').length;
-  const skipped = run.windows.filter(window => window.status === 'skipped').length;
-  const deliveries = run.deliveries ?? [];
-  const deliveryIssue = deliveries.some(delivery => delivery.status === 'FAILED' || delivery.status === 'UNCERTAIN');
-  const grouped = new Map<string, GatewayLogHistoryAttempt[]>();
-  for (const window of run.windows) {
-    const day = istDay(window.from);
-    grouped.set(day, [...(grouped.get(day) ?? []), window]);
-  }
-  const days = run.range
-    ? Math.ceil((Date.parse(run.range.to) - Date.parse(run.range.from)) / 86_400_000)
-    : grouped.size;
-  const activeWindow = run.windows.find(window => window.status === 'running' || window.phase === 'COUNTING');
-  const activeDay = activeWindow ? istDay(activeWindow.from) : null;
-  const detailsRef = useRef<HTMLDetailsElement>(null);
-  useEffect(() => { if (run.status === 'running' && detailsRef.current) detailsRef.current.open = true; }, [run.status]);
-  const [openDay, setOpenDay] = useState<string | null>(activeDay);
-  useEffect(() => { if (activeDay) setOpenDay(activeDay); }, [activeDay]);
-  const metrics = gatewayImportCategories.map(category => categoryMetrics(run.windows, category, days));
-  const verifiedDays = [...grouped.values()].filter(rows =>
-    gatewayImportCategories.every(category => rows.some(row => row.category === category && row.status === 'success'))).length;
-  const lastActivity = run.windows.map(window => window.lastActivityAt).filter((value): value is string => !!value)
-    .sort().at(-1);
-  const elapsedMinutes = Math.max(0, Math.round((Date.parse(run.finishedAt ?? new Date().toISOString()) - Date.parse(run.startedAt)) / 60_000));
-  return <li>
-    <details ref={detailsRef} className="group rounded-xl border border-white/8 bg-white/2">
-      <summary className="flex cursor-pointer list-none flex-wrap items-center gap-3 p-4 hover:bg-white/3">
-        <Clock3 aria-hidden size={17} className="text-orange-400" />
-        <div className="min-w-[11rem] flex-1">
-          <p className="text-sm font-semibold text-white">{run.trigger === 'manual' ? 'Manual fetch' : run.trigger === 'scheduled' ? 'Scheduled import' : 'Gateway import'}</p>
-          <p className="mt-1 text-xs text-slate-400">Started <IstTime value={run.startedAt} /></p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          {pending > 0 && <span className="text-amber-300">{pending} pending {pending === 1 ? 'retry' : 'retries'}</span>}
-          {skipped > 0 && <span className="text-rose-300">{skipped} skipped</span>}
-          {deliveryIssue && <span className="text-amber-300">Delivery issue</span>}
-          <HistoryBadge status={run.status} />
-          <ChevronDown aria-hidden size={15} className="text-slate-400 group-open:rotate-180" />
-        </div>
-      </summary>
-      <div className="space-y-3 border-t border-white/8 p-4">
-        {run.finishedAt && <p className="text-xs text-slate-400">Finished <IstTime value={run.finishedAt} /></p>}
-        {run.message && <p className="break-words text-sm leading-relaxed text-slate-300">{run.message}</p>}
-        {run.range && <p className="text-sm text-white">Requested IST dates: {istDay(run.range.from)} through {istDay(new Date(Date.parse(run.range.to) - 1).toISOString())}</p>}
-        <div className="grid gap-2 text-sm sm:grid-cols-3">
-          <div className="rounded-lg bg-white/3 p-3"><span className="text-slate-400">Days verified</span><strong className="mt-1 block text-white">{verifiedDays} / {days}</strong></div>
-          <div className="rounded-lg bg-white/3 p-3"><span className="text-slate-400">Elapsed</span><strong className="mt-1 block text-white">{elapsedMinutes} min</strong></div>
-          <div className="rounded-lg bg-white/3 p-3"><span className="text-slate-400">Last activity</span><strong className="mt-1 block text-white">{lastActivity ? <IstTime value={lastActivity} /> : 'Waiting for first count'}</strong></div>
-        </div>
-        {run.status === 'running' && <div className="rounded-lg border border-sky-400/20 bg-sky-400/5 p-3 text-sm text-sky-100" role="status">
-          {activeWindow ? <><strong>{phaseLabel[activeWindow.phase ?? ''] ?? 'Processing'}: {categoryLabel(activeWindow.category)} · {activeDay} IST</strong>
-            {activeWindow.cursorAt && Date.parse(activeWindow.cursorAt) > Date.parse(activeWindow.from) && <span className="block text-xs text-sky-200">Scanned through <IstTime value={activeWindow.cursorAt} /></span>}</>
-            : 'Preparing Cloudflare datasets or waiting for the next day to start.'}
-        </div>}
-        {run.windows.length > 0 && <div className="grid gap-3 lg:grid-cols-2">
-          {metrics.map(metric => <div key={metric.category} className="rounded-lg border border-white/8 bg-white/2 p-3 text-xs text-slate-300">
-            <div className="flex justify-between gap-2"><strong className="text-sm text-white">{categoryLabel(metric.category)}</strong><span>{metric.verified}/{metric.days} days verified</span></div>
-            <progress className="mt-2 h-1.5 w-full accent-orange-400" value={metric.verified} max={Math.max(1, metric.days)} aria-label={`${categoryLabel(metric.category)} verified days`} />
-            <p className="mt-2">{metric.countedDays === metric.days ? 'Source at initial count' : 'Known source count'}: <strong className="text-white">{metric.countedDays ? formatCount(metric.expected) : 'Unknown'}</strong> · {metric.countedDays}/{metric.days} days counted</p>
-            <p className="mt-1">Fetched: {formatCount(metric.fetched)} · Newly saved: {formatCount(metric.inserted)} · Already stored: {formatCount(metric.duplicates)}</p>
-            <p className="mt-1">Verified stored: {formatCount(metric.stored)} · Ignored: {formatCount(metric.ignored)}</p>
-            {(metric.retry > 0 || metric.gaps > 0) && <p className="mt-1 text-amber-200">{metric.retry} need retry · {metric.gaps} coverage gaps</p>}
-          </div>)}
-        </div>}
-        {deliveries.length > 0 && <div>
-          <h3 className="mb-2 text-xs font-semibold text-white">Notification delivery</h3>
-          <ul className="grid gap-2 sm:grid-cols-2">
-            {deliveries.map(delivery => <li key={delivery.channel} className="rounded-lg border border-white/8 p-3 text-xs">
-              <div className="flex justify-between gap-2">
-                <span className="text-white">{delivery.channel === 'email' ? 'Email' : 'Telegram'}</span>
-                <span className={delivery.failure ? 'text-amber-200' : 'text-slate-300'}>{deliveriesText[delivery.status]}</span>
-              </div>
-              {delivery.failure && <p className="mt-1 break-words text-slate-400">{delivery.failure}</p>}
-            </li>)}
-          </ul>
-        </div>}
-        {run.windows.length > 0 ? <section aria-label="Import progress by IST day" className="space-y-2">
-          {[...grouped.entries()].map(([day, windows]) => <div key={day} className="rounded-lg border border-white/8">
-            <button type="button" className="flex w-full flex-wrap items-center justify-between gap-2 p-3 text-left text-sm text-white"
-              aria-expanded={openDay === day} onClick={() => setOpenDay(current => current === day ? null : day)}>
-              <span>{day} IST {day === activeDay && <span className="ml-2 text-sky-300">Now processing</span>}</span>
-              <span className="flex flex-wrap items-center gap-2">{gatewayImportCategories.map(category => {
-                const window = windows.find(row => row.category === category);
-                return window ? <span key={category} className="text-xs text-slate-400">{categoryLabel(category)}: {statusStyle[window.status].label}</span> : null;
-              })}<ChevronDown aria-hidden size={14} className={openDay === day ? 'rotate-180 text-orange-300' : 'text-slate-400'} /></span>
-            </button>
-            {openDay === day && <ul className="grid gap-2 border-t border-white/8 p-2 lg:grid-cols-2">
-              {windows.map(window => <WindowDetails key={`${window.category}:${window.from}`} window={window} />)}
-            </ul>}
-          </div>)}
-        </section> : <p className="text-xs text-slate-400">No category windows recorded for this run.</p>}
-      </div>
-    </details>
-  </li>;
-}
+function DatasetTotals({ run }: { run: GatewayLogHistoryRun }) { const summary = runSummary(run); const metrics = gatewayImportCategories.map(category => datasetMetrics(run.windows, category, summary.days.length)); return <section className="glass-panel overflow-hidden" aria-labelledby="dataset-totals"><header className="flex flex-wrap items-center justify-between gap-3 border-b border-white/8 px-4 py-4 sm:px-5"><div><h3 id="dataset-totals" className="text-lg font-semibold text-white">Dataset totals</h3><p className="mt-1 text-sm text-slate-400">Entire selected import · {metrics.reduce((value, row) => value + row.countedDays, 0)}/{summary.days.length * gatewayImportCategories.length} dataset-days counted</p></div>{summary.days.length > 0 && <span className="rounded-lg border border-white/10 bg-white/[0.04] px-3 py-2 text-xs text-slate-300">{summary.days[0]} – {summary.days.at(-1)}</span>}</header><div className="overflow-x-auto"><table className="min-w-[850px] w-full text-sm"><thead className="bg-white/[0.04] text-xs text-slate-400"><tr>{['Dataset', 'Initial source count', 'Fetched this run', 'Newly saved', 'Already stored', 'Verified stored', 'Ignored', 'Days verified'].map(label => <th key={label} scope="col" className={`px-3 py-3 font-semibold ${label === 'Dataset' ? 'text-left' : 'text-right'}`}>{label}</th>)}</tr></thead><tbody>{metrics.map(row => <tr key={row.category} className="border-t border-white/8"><th scope="row" className="px-3 py-3 text-left font-semibold text-white"><span aria-hidden className={`mr-2 inline-block size-2 rounded-sm ${datasetStyle[row.category].marker}`} />{categoryLabel(row.category)}</th>{[row.source, row.fetched, row.inserted, row.duplicates, row.stored, row.ignored].map((value, index) => <td key={`${row.category}-${index}`} className={`px-3 py-3 text-right tabular-nums ${index === 2 && value > BigInt(0) ? 'font-semibold text-emerald-300' : 'text-slate-200'}`}>{formatCount(value)}</td>)}<td className="px-3 py-3 text-right tabular-nums text-slate-300">{row.verified}/{row.days}</td></tr>)}</tbody></table></div><p className="border-t border-white/8 px-4 py-3 text-xs text-slate-400 sm:px-5">Counts are scoped to this import. Dataset totals are not unique cross-dataset events.</p></section>; }
 
-export default function LogHistory() {
-  const paging = useLogPager(getGatewayLogHistory, 5000);
-  const { page } = paging;
-  return <section aria-labelledby="gateway-history" className="glass-panel overflow-hidden">
-    <header className="px-4 pt-4 sm:px-5">
-      <h2 id="gateway-history" className="text-lg font-semibold text-white">Gateway import history</h2>
-      <p className="mt-1 text-sm text-slate-400">Manual and scheduled runs for this Cloudflare account.</p>
-    </header>
-    <div className="p-4 sm:px-5">
-      {page === 'error' ? <LogError message="CloudGate could not load the import history." retry={paging.retry} /> :
-        !page ? <p role="status" className="text-sm text-slate-400">Loading import history…</p> :
-          page.runs.length === 0 ? <p className="text-sm text-slate-400">No import runs recorded for this account.</p> :
-            <ol className="space-y-2">{page.runs.map(run => <RunDetails key={run.id} run={run} />)}</ol>}
-    </div>
-    <LogPager label="Import history pages" previous={paging.hasPrevious ? paging.previous : undefined}
-      next={page && page !== 'error' && page.nextCursor ? () => paging.next(page.nextCursor!) : undefined} />
-  </section>;
-}
+function DailyBreakdown({ run, metric, onMetricChange, onSelect }: { run: GatewayLogHistoryRun; metric: DailyMetric; onMetricChange: (value: DailyMetric) => void; onSelect: (cell: SelectedCell) => void }) { const days = dayList(run, run.windows); const grouped = groupWindows(run.windows); const summary = runSummary(run); return <section className="glass-panel overflow-hidden" aria-labelledby="daily-breakdown"><header className="flex flex-wrap items-center justify-between gap-3 border-b border-white/8 px-4 py-4 sm:px-5"><div><h3 id="daily-breakdown" className="text-lg font-semibold text-white">Daily breakdown</h3><p className="mt-1 text-sm text-slate-400">Select a dataset cell to inspect its processing details.</p></div><label className="flex items-center gap-2 text-xs text-slate-400">Show<select value={metric} onChange={event => onMetricChange(event.target.value as DailyMetric)} className="min-h-10 rounded-lg border border-white/15 bg-white/[0.04] px-3 text-sm text-slate-100 outline-none focus-visible:outline-2 focus-visible:outline-orange-300">{Object.entries(metricLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label></header><div className="overflow-x-auto"><table className="min-w-[760px] w-full text-sm"><thead className="bg-white/[0.04] text-xs text-slate-400"><tr><th scope="col" className="sticky left-0 z-10 bg-[#191c22] px-3 py-3 text-left font-semibold">Date (IST)</th>{gatewayImportCategories.map(category => <th scope="col" key={category} className="px-2 py-3 text-left font-semibold"><span aria-hidden className={`mr-2 inline-block size-2 rounded-sm ${datasetStyle[category].marker}`} />{categoryLabel(category)}</th>)}</tr></thead><tbody>{days.map(day => <tr key={day} className="border-t border-white/8"><th scope="row" className="sticky left-0 z-10 bg-[#111316] px-3 py-3 text-left align-top font-semibold text-white"><span>{day}</span>{summary.activeDay === day && <span className="mt-1 block text-xs font-normal text-sky-300">Now processing</span>}</th>{gatewayImportCategories.map(category => { const window = grouped.get(`${day}:${category}`)?.at(-1); const status = window?.status ?? 'queued'; const value = metricValue(window, metric); return <td key={category} className="px-2 py-2 align-top"><button type="button" onClick={() => onSelect({ day, category })} className={`min-h-16 w-full rounded-lg border px-3 py-2 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-300 ${status === 'running' ? 'border-sky-300/70 bg-sky-400/10' : 'border-white/10 bg-white/[0.03] hover:border-orange-300/50 hover:bg-orange-400/10'}`}><span className="block text-right text-base font-semibold tabular-nums text-white">{value == null ? '—' : formatCount(value)}</span><span className={`mt-1 block text-xs ${statusStyle[status].className.split(' ').find(token => token.startsWith('text-')) ?? 'text-slate-400'}`}>{statusStyle[status].label}</span></button></td>; })}</tr>)}</tbody></table></div><footer className="flex flex-wrap items-center gap-3 border-t border-white/8 px-4 py-3 text-xs text-slate-400 sm:px-5"><span>— Count unavailable</span>{(['running', 'queued', 'success', 'partial', 'failed'] as const).map(status => <span key={status} className="inline-flex items-center gap-1.5"><span aria-hidden className={`size-1.5 rounded-full ${statusStyle[status].dot}`} />{statusStyle[status].label}</span>)}</footer></section>; }
+
+function DatasetDrawer({ window, onClose }: { window: GatewayLogHistoryAttempt; onClose: () => void }) { const closeRef = useRef<HTMLButtonElement>(null); const previousFocus = useRef<HTMLElement | null>(null); useEffect(() => { previousFocus.current = document.activeElement as HTMLElement; closeRef.current?.focus(); const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose(); }; document.addEventListener('keydown', onKey); return () => { document.removeEventListener('keydown', onKey); previousFocus.current?.focus(); }; }, [onClose]); const value = (label: string, data: string | number | null | undefined) => <div className="rounded-xl border border-white/10 bg-white/[0.035] p-3"><p className="text-xs text-slate-400">{label}</p><p className="mt-1 text-lg font-semibold tabular-nums text-white">{data == null ? '—' : formatCount(data)}</p></div>; return <div className="fixed inset-0 z-40 bg-black/60" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}><aside role="dialog" aria-modal="true" aria-labelledby="dataset-drawer-title" className="absolute right-0 top-0 h-full w-full max-w-[560px] overflow-y-auto border-l border-white/15 bg-[#111316] p-5 shadow-2xl sm:p-6"><header className="flex items-start justify-between gap-4"><div><p className="text-sm font-semibold text-orange-300">Daily dataset details</p><h2 id="dataset-drawer-title" className="mt-2 text-2xl font-semibold text-white"><span aria-hidden className={`mr-2 inline-block size-3 rounded-sm ${datasetStyle[window.category].marker}`} />{categoryLabel(window.category)}</h2><p className="mt-2 text-sm text-slate-400">{istDay(window.from)} · IST</p><div className="mt-3"><HistoryBadge status={window.status} /></div></div><button ref={closeRef} type="button" onClick={onClose} aria-label="Close dataset details" className="flex size-11 shrink-0 items-center justify-center rounded-lg border border-white/10 text-slate-300 hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-orange-300"><X aria-hidden size={20} /></button></header><div className="my-5 h-px bg-white/10" /><div className="grid grid-cols-2 gap-3">{value('Initial source count', window.sourceCountStart)}{value('Fetched this run', window.fetched)}{value('Newly saved', window.inserted)}{value('Already stored', window.duplicates)}{value('Verified stored', window.storedCount)}{value('Ignored', window.ignored)}</div><section className="mt-6"><h3 className="text-lg font-semibold text-white">Processing details</h3><dl className="mt-3 divide-y divide-white/10">{[['Requested interval (IST)', <><IstTime value={window.from} /> → <IstTime value={window.to} /></>], ['Current stage', phaseLabel[window.phase ?? ''] ?? window.phase ?? 'Previous import'], ['Scanned through (IST)', window.cursorAt ? <IstTime value={window.cursorAt} /> : '—'], ['Last activity (IST)', window.lastActivityAt ? <IstTime value={window.lastActivityAt} /> : '—'], ['Attempt', String(window.attempts)], ['Completed (IST)', window.finishedAt ? <IstTime value={window.finishedAt} /> : '—']].map(([label, data]) => <div key={String(label)} className="py-3"><dt className="text-xs text-slate-400">{label}</dt><dd className="mt-1 break-words text-sm font-medium text-white">{data}</dd></div>)}</dl></section>{window.reason && <div className="mt-5 rounded-xl border border-amber-300/20 bg-amber-300/5 p-3 text-sm leading-relaxed text-amber-100"><strong>Recorded reason</strong><p className="mt-1 break-words">{window.reason}</p></div>}<p className="mt-5 text-xs text-slate-400">Counts apply only to this dataset and date.</p></aside></div>; }
+
+function ImportDetails({ run, onBack }: { run: GatewayLogHistoryRun; onBack?: () => void }) { const [metric, setMetric] = useState<DailyMetric>('sourceCountStart'); const [cell, setCell] = useState<SelectedCell | null>(null); const summary = runSummary(run); const selectedWindow = cell ? run.windows.filter(window => window.category === cell.category && istDay(window.from) === cell.day).at(-1) : undefined; return <div className="min-w-0 space-y-4">{onBack && <button type="button" onClick={onBack} className="btn-ghost inline-flex min-h-11 items-center gap-2 px-3 text-sm"><ArrowLeft aria-hidden size={17} /> Import runs</button>}<section className="glass-panel p-4 sm:p-5"><div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-sm font-semibold text-orange-300">Import details</p><h2 className="mt-1 text-2xl font-semibold text-white sm:text-3xl">{run.trigger === 'manual' ? 'Manual fetch' : run.trigger === 'scheduled' ? 'Scheduled import' : 'Gateway import'}</h2>{run.range && <p className="mt-2 text-base font-semibold text-white">{summary.days[0]} – {summary.days.at(-1)} · {summary.days.length} requested {summary.days.length === 1 ? 'day' : 'days'}</p>}<p className="mt-1 text-sm text-slate-400">Started <IstTime value={run.startedAt} /></p></div><div className="text-right"><HistoryBadge status={run.status} /><p className="mt-2 text-sm text-slate-400">{summary.elapsedMinutes} min elapsed</p></div></div><div className="mt-4 grid grid-cols-2 gap-2 lg:grid-cols-4"><SummaryCard label="Records fetched" value={formatCount(summary.fetched)} detail="This import" /><SummaryCard label="Newly saved" value={formatCount(summary.inserted)} detail="This import" /><SummaryCard label="Days verified" value={`${summary.verifiedDays} / ${summary.days.length}`} detail="All datasets" /><SummaryCard label="Last activity" value={summary.lastActivity ? formatGatewayLogTime(summary.lastActivity, true).split(', ').at(-1) ?? '—' : '—'} detail={summary.lastActivity ? istDay(summary.lastActivity) + ' · IST' : 'Waiting for first activity'} /></div>{run.status === 'running' && <div className="mt-3 rounded-xl border border-sky-300/30 bg-sky-400/10 p-3 text-sm text-sky-100" role="status">{summary.active ? <><strong>{phaseLabel[summary.active.phase ?? ''] ?? 'Processing'} · {categoryLabel(summary.active.category)} · {summary.activeDay} IST</strong>{summary.active.cursorAt && <span className="mt-1 block text-xs text-sky-200">Scanned through <IstTime value={summary.active.cursorAt} /></span>}</> : 'Preparing Cloudflare datasets or waiting for the next day to start.'}</div>}{run.message && <p className="mt-3 break-words text-sm leading-relaxed text-slate-300">{run.message}</p>}</section><DatasetTotals run={run} /><DailyBreakdown run={run} metric={metric} onMetricChange={setMetric} onSelect={setCell} />{run.deliveries.length > 0 && <section className="glass-panel p-4 sm:p-5"><h3 className="text-base font-semibold text-white">Notification delivery</h3><div className="mt-3 grid gap-2 sm:grid-cols-2">{run.deliveries.map(delivery => <div key={delivery.channel} className="rounded-lg border border-white/10 bg-white/[0.03] p-3 text-sm"><div className="flex justify-between gap-2"><span className="text-white">{delivery.channel === 'email' ? 'Email' : 'Telegram'}</span><span className={delivery.failure ? 'text-amber-300' : 'text-slate-300'}>{delivery.status.toLowerCase()}</span></div>{delivery.failure && <p className="mt-1 break-words text-xs text-slate-400">{delivery.failure}</p>}</div>)}</div></section>}{selectedWindow && <DatasetDrawer window={selectedWindow} onClose={() => setCell(null)} />}</div>; }
+
+export default function LogHistory() { const paging = useLogPager(getGatewayLogHistory, 5000); const { page } = paging; const [selectedId, setSelectedId] = useState<string>(); const [statusFilter, setStatusFilter] = useState<'all' | GatewayLogHistoryRun['status']>('all'); const [mobileDetail, setMobileDetail] = useState(false); const runs = page && page !== 'error' ? page.runs : []; const visibleRuns = statusFilter === 'all' ? runs : runs.filter(run => run.status === statusFilter); const selected = visibleRuns.find(run => run.id === selectedId) ?? visibleRuns[0]; useEffect(() => { if (selected && selected.id !== selectedId) setSelectedId(selected.id); }, [selected, selectedId]); const selectRun = (id: string) => { setSelectedId(id); setMobileDetail(true); }; const list = <section className="glass-panel flex min-h-[28rem] min-w-0 flex-col overflow-hidden" aria-labelledby="import-runs"><header className="border-b border-white/8 p-4"><div className="flex items-start justify-between gap-2"><div><h2 id="import-runs" className="text-lg font-semibold text-white">Import runs</h2><p className="mt-1 text-xs text-slate-400">Newest first · All times IST</p></div>{selected && <HistoryBadge status={selected.status} />}</div><label className="mt-3 block text-xs text-slate-400"><span className="sr-only">Filter import status</span><select value={statusFilter} onChange={event => setStatusFilter(event.target.value as typeof statusFilter)} className="min-h-10 w-full rounded-lg border border-white/15 bg-white/[0.04] px-3 text-sm text-slate-200 outline-none focus-visible:outline-2 focus-visible:outline-orange-300"><option value="all">All statuses</option>{(['running', 'success', 'partial', 'failed', 'cancelled', 'interrupted'] as const).map(status => <option key={status} value={status}>{statusStyle[status].label}</option>)}</select></label></header><div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">{visibleRuns.map(run => <RunListItem key={run.id} run={run} selected={run.id === selected?.id} onSelect={() => selectRun(run.id)} />)}{visibleRuns.length === 0 && <p className="p-3 text-sm text-slate-400">{runs.length ? 'No runs match this status.' : 'No import runs recorded for this account.'}</p>}</div><p className="border-t border-white/8 px-4 py-3 text-xs text-slate-400">{visibleRuns.length} visible runs on this page</p></section>; return <section aria-labelledby="gateway-history" className="space-y-4"><header className="flex flex-wrap items-end justify-between gap-3"><div><h2 id="gateway-history" className="text-lg font-semibold text-white">Gateway import history</h2><p className="mt-1 text-sm text-slate-400">Manual and scheduled runs for this Cloudflare account.</p></div></header>{page === 'error' ? <LogError message="CloudGate could not load the import history." retry={paging.retry} /> : !page ? <p role="status" className="glass-panel p-5 text-sm text-slate-400">Loading import history…</p> : <div className="grid gap-4 lg:grid-cols-[minmax(280px,340px)_minmax(0,1fr)]"><div className={mobileDetail ? 'hidden lg:block' : 'block'}>{list}</div><div className={mobileDetail ? 'block' : 'hidden lg:block'}>{selected ? <ImportDetails run={selected} onBack={mobileDetail ? () => setMobileDetail(false) : undefined} /> : <div className="glass-panel flex min-h-[28rem] items-center justify-center p-6 text-center text-sm text-slate-400">Select an import run to view its details.</div>}</div></div>}{page && page !== 'error' && <LogPager label="Import history pages" previous={paging.hasPrevious ? paging.previous : undefined} next={page.nextCursor ? () => { setMobileDetail(false); paging.next(page.nextCursor!); } : undefined} />}</section>; }

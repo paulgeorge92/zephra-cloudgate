@@ -7,6 +7,7 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 ### Changed
 
 - Import selected Log Explorer date ranges one IST day at a time across DNS, Network, HTTP, and sessions after counting the full range. Hourly slices, per-day verification, recovery, and scheduled import behavior remain in place.
+- Redesign the Logs Import history tab with a responsive master–detail monitor, selected-run summary, dataset totals table, daily dataset matrix, status filter, and accessible dataset detail drawer. Existing import contracts and behavior are preserved.
 
 ### Added
 
