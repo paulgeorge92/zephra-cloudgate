@@ -822,3 +822,7 @@ This is an append-only operational record for meaningful repository work. It com
 - Replaced the nested Import history accordions with a responsive master–detail workspace. The run list retains polling and cursor pagination; the selected run shows summary metrics, dataset totals, and a daily date-by-dataset matrix. Selecting a cell opens an IST-aware dataset detail drawer with counts, stage, cursor, attempts, timestamps and recorded reasons. Added mobile run-list/detail navigation, status filtering, stable run selection, accessible focus restoration and keyboard Escape handling. No API, schema, import worker or database behavior changed.
 - Validation: frontend TypeScript passed; lint passed with 13 existing repository warnings; `git diff --check` passed. `npm run build` generated Prisma Client but stopped at the existing network-restricted Google Fonts fetch before application compilation. Browser screenshots and runtime accessibility checks remain to be completed.
 
+## 2026-12-21 — Documentation README
+
+- Replaced the create-next-app placeholder README with application documentation covering CloudGate's purpose, architecture, feature areas, screenshots, prerequisites, development quick start, configuration, production build/PM2 startup, contribution workflow, security guidance and operational runbooks. No application code, schema or runtime behavior changed.
+
