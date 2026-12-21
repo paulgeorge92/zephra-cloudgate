@@ -48,7 +48,14 @@ test('a selected IST date range imports four datasets without advancing schedule
     { datetime: timestamp(Date.parse('2026-12-10T00:00:00Z')), queryid: 'day-one', queryname: 'one.example.test' },
     { datetime: timestamp(Date.parse('2026-12-10T19:00:00Z')), queryid: 'day-two', queryname: 'two.example.test' },
   ];
-  const { client, queried } = fakeClient({ dns: dnsRows });
+  const eventTimes = dnsRows.map(row => row.datetime as string);
+  const { client, queried } = fakeClient({
+    dns: dnsRows,
+    network: eventTimes.map((datetime, index) => ({ datetime, sessionid: `network-${index}`, action: 'allow' })),
+    http: eventTimes.map((datetime, index) => ({ datetime, requestid: `http-${index}`, action: 'allow' })),
+    sessions: eventTimes.map((sessionendtime, index) => ({ sessionendtime, sessionstarttime: sessionendtime,
+      sessionid: `session-${index}`, bytessent: 1, bytesreceived: 2 })),
+  });
   const job = importer(prisma, client);
   assert.equal((await job.run(new Date(restart), schedule, 'manual', 'range-one', undefined, range)).status, 'success');
   assert.equal(await prisma.cloudflareDNSLog.count(), 2);
@@ -56,6 +63,14 @@ test('a selected IST date range imports four datasets without advancing schedule
   assert.equal(await prisma.gatewayLogExplorerWindow.count({ where: { kind: 'manual' } }), 8);
   assert.deepEqual([...new Set(queried.map(item => item.category))].sort(), [...gatewayImportCategories].sort());
   assert.ok(queried.every(item => item.interval.from >= range.startMs * nanosecondsPerMs && item.interval.to <= range.endMs * nanosecondsPerMs));
+  // Source totals for every dataset and day are fetched before the first hourly import.
+  assert.deepEqual(queried.slice(0, 8).map(item => item.category),
+    gatewayImportCategories.flatMap(category => [category, category]));
+  const secondDay = (range.startMs + BigInt(day)) * nanosecondsPerMs;
+  const hourlyOrder = [...new Set(queried.filter(item => item.interval.to - item.interval.from === ns(3_600_000))
+    .map(item => `${item.interval.from < secondDay ? 1 : 2}:${item.category}`))];
+  assert.deepEqual(hourlyOrder, [1, 2].flatMap(dayNumber =>
+    gatewayImportCategories.map(category => `${dayNumber}:${category}`)));
   queried.length = 0;
   dnsRows.push({ datetime: timestamp(Date.parse('2026-12-10T20:00:00Z')), queryid: 'late', queryname: 'late.example.test' });
   assert.equal((await job.run(new Date(restart), schedule, 'manual', 'range-two', undefined, range)).status, 'success');

@@ -271,16 +271,36 @@ export class GatewayExplorerImport {
           }
         }
         if (run.range) await this.precountRange(client, datasets, run);
-        for (const category of gatewayImportCategories) {
-          if (signal?.aborted) break;
-          const dataset = datasets.get(category);
-          if (!dataset) continue;
-          try {
-            await this.importDataset(client, dataset, run, BigInt(slot.getTime()));
-          } catch (error) {
-            if (error instanceof ImportCancelled || await this.cancellationRequested(run.id)) break;
-            run.problems.push(labels[category] + ': ' + safeProblem(error));
-            logServerError('GatewayExplorerImport.importDataset', error, { provider: 'Cloudflare', stage: category });
+        if (run.range) {
+          // A selected range is counted in full first, then completed one IST day at a time.
+          rangeDays: for (let start = run.range.startMs; start < run.range.endMs; start += dayMs) {
+            if (signal?.aborted) break;
+            const end = start + dayMs < run.range.endMs ? start + dayMs : run.range.endMs;
+            for (const category of gatewayImportCategories) {
+              if (signal?.aborted) break;
+              const dataset = datasets.get(category);
+              if (!dataset || run.completedRangeWindows?.has(rangeWindowKey(category, start, end))) continue;
+              try {
+                await this.checkCancellation(run);
+                await this.importWindow(client, dataset, run, 'manual', start, end, !run.range.recover);
+              } catch (error) {
+                if (error instanceof ImportCancelled || await this.cancellationRequested(run.id)) break rangeDays;
+                run.problems.push(labels[category] + ' ' + isoMs(start) + ': ' + safeProblem(error));
+              }
+            }
+          }
+        } else {
+          for (const category of gatewayImportCategories) {
+            if (signal?.aborted) break;
+            const dataset = datasets.get(category);
+            if (!dataset) continue;
+            try {
+              await this.importDataset(client, dataset, run, BigInt(slot.getTime()));
+            } catch (error) {
+              if (error instanceof ImportCancelled || await this.cancellationRequested(run.id)) break;
+              run.problems.push(labels[category] + ': ' + safeProblem(error));
+              logServerError('GatewayExplorerImport.importDataset', error, { provider: 'Cloudflare', stage: category });
+            }
           }
         }
       } catch (error) {
@@ -410,20 +430,6 @@ export class GatewayExplorerImport {
 
   private async importDataset(client: LogExplorerClient, dataset: ExplorerDataset, run: Run, target: bigint) {
     const { category } = dataset;
-    if (run.range) {
-      for (let start = run.range.startMs; start < run.range.endMs; start += dayMs) {
-        await this.checkCancellation(run);
-        const end = start + dayMs < run.range.endMs ? start + dayMs : run.range.endMs;
-        if (run.completedRangeWindows?.has(rangeWindowKey(category, start, end))) continue;
-        try {
-          await this.importWindow(client, dataset, run, 'manual', start, end, !run.range.recover);
-        } catch (error) {
-          if (error instanceof ImportCancelled) throw error;
-          run.problems.push(labels[category] + ' ' + isoMs(start) + ': ' + safeProblem(error));
-        }
-      }
-      return;
-    }
     const { accountId, firstSlotMs } = run.state;
     const prior = await this.prisma.gatewayLogExplorerWindow.findFirst({
       where: { accountId, category, kind: 'scheduled' }, orderBy: { endMs: 'desc' },

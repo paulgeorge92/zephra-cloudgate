@@ -4,6 +4,10 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ## Unreleased
 
+### Changed
+
+- Import selected Log Explorer date ranges one IST day at a time across DNS, Network, HTTP, and sessions after counting the full range. Hourly slices, per-day verification, recovery, and scheduled import behavior remain in place.
+
 ### Added
 
 - Add a Windows manual upgrade script for a downloaded release ZIP, with checksum verification, staged dependencies, copied-data migration, PM2 restart, and a retained rollback installation.
