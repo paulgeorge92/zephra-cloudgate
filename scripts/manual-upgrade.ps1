@@ -106,6 +106,12 @@ function Get-FullPath([string] $Value, [string] $Description) {
     catch { throw "$Description is not a valid Windows path: '$Value'. Check the CloudGate .env or PM2 configuration." }
 }
 
+function Get-ComparablePath([string] $Value, [string] $Description) {
+    $fullPath = Get-FullPath $Value $Description
+    try { return (Resolve-Path -LiteralPath $fullPath -ErrorAction Stop).ProviderPath.TrimEnd('\', '/') }
+    catch { return $fullPath.TrimEnd('\', '/') }
+}
+
 function Get-FileSha256([string] $Path) {
     $algorithm = [System.Security.Cryptography.SHA256]::Create()
     try {
@@ -131,7 +137,7 @@ function Get-Pm2Entries {
     }
 }
 
-$app = (Resolve-Path -LiteralPath $InstallPath).Path.TrimEnd('\', '/')
+$app = (Resolve-Path -LiteralPath $InstallPath).ProviderPath.TrimEnd('\', '/')
 $archivePath = (Resolve-Path -LiteralPath $Archive).Path
 $archiveName = [System.IO.Path]::GetFileName($archivePath)
 if ($archiveName -cmatch '^zephra-cloudgate-(v\d+\.\d+\.\d+)-windows-amd64\.zip$') {
@@ -236,13 +242,21 @@ if ($EcosystemFile -and $cloudGateEntries.Count -eq 0) {
     }
 }
 if ($cloudGateEntries.Count -eq 1) {
-    $pm2Cwd = Get-FullPath ([string]$cloudGateEntries[0].pm2_env.pm_cwd) 'PM2 CloudGate working directory'
-    $pm2Script = Get-FullPath ([string]$cloudGateEntries[0].pm2_env.pm_exec_path) 'PM2 CloudGate script'
-    if ($pm2Cwd -ine $app -or $pm2Script -notin @(
-        (Get-FullPath (Join-Path $app 'scripts/release-runtime.js') 'CloudGate runtime'),
-        (Get-FullPath (Join-Path $app 'dist-server/server/index.js') 'CloudGate runtime')
-    ) -or $cloudGateEntries[0].pm2_env.exec_mode -ne 'fork_mode') {
-        throw "PM2 entry $ProcessName does not point to this single-fork CloudGate installation."
+    $pm2Cwd = Get-ComparablePath ([string]$cloudGateEntries[0].pm2_env.pm_cwd) 'PM2 CloudGate working directory'
+    $pm2Script = Get-ComparablePath ([string]$cloudGateEntries[0].pm2_env.pm_exec_path) 'PM2 CloudGate script'
+    $expectedCwd = Get-ComparablePath $app 'CloudGate installation'
+    $expectedScripts = @(
+        (Get-ComparablePath (Join-Path $app 'scripts/release-runtime.js') 'CloudGate runtime'),
+        (Get-ComparablePath (Join-Path $app 'dist-server/server/index.js') 'CloudGate runtime')
+    )
+    if ($pm2Cwd -ine $expectedCwd) {
+        throw "PM2 entry $ProcessName working directory does not point to this CloudGate installation."
+    }
+    if ($pm2Script -notin $expectedScripts) {
+        throw "PM2 entry $ProcessName script does not point to this CloudGate installation."
+    }
+    if ($cloudGateEntries[0].pm2_env.exec_mode -ne 'fork_mode') {
+        throw "PM2 entry $ProcessName is not a single-fork CloudGate process."
     }
     foreach ($name in @('DATABASE_URL', 'UPLOADS_DIR', 'PORT', 'HOST')) {
         $pm2Value = [string]$cloudGateEntries[0].pm2_env.$name

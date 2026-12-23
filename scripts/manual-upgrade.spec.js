@@ -2,7 +2,7 @@
 const { strict: assert } = require('node:assert');
 const { spawn, spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
-const { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } = require('node:fs');
+const { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, readdirSync, rmSync, writeFileSync } = require('node:fs');
 const { createServer } = require('node:http');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
@@ -108,11 +108,12 @@ test('manual upgrade accepts an already stopped PM2 entry without validating an 
   writeFileSync(archive, contents);
   writeFileSync(join(root, 'SHA256SUMS'), `${createHash('sha256').update(contents).digest('hex')}  ${archive.split(/[\\/]/).at(-1)}\n`);
   // PM2 output can arrive with a UTF-8 BOM and Windows line endings.
+  const canonicalApp = realpathSync(app);
   writeFileSync(join(root, 'jlist.json'), '\uFEFF' + JSON.stringify([
     { name: 'service-one', pid: 999, pm2_env: { status: 'online', pm_cwd: join(root, 'service-one') } },
     {
       name: 'cloudgate', pid: 0, pm2_env: {
-        status: 'stopped', pm_cwd: app, pm_exec_path: join(app, 'scripts', 'release-runtime.js'), exec_mode: 'fork_mode',
+        status: 'stopped', pm_cwd: canonicalApp, pm_exec_path: join(canonicalApp, 'scripts', 'release-runtime.js'), exec_mode: 'fork_mode',
         username: 'legacy', USERNAME: 'service-account',
       },
     },
@@ -123,7 +124,7 @@ test('manual upgrade accepts an already stopped PM2 entry without validating an 
   for (const name of ['DATABASE_URL', 'UPLOADS_DIR', 'PORT', 'HOST']) delete env[name];
   const run = spawnSync('powershell.exe', [
     '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', join(__dirname, 'manual-upgrade.ps1'),
-    '-Archive', archive, '-InstallPath', app, '-EcosystemFile', ecosystem,
+    '-Archive', archive, '-InstallPath', canonicalApp, '-EcosystemFile', ecosystem,
   ], { encoding: 'utf8', timeout: 30_000, env });
   assert.equal(run.error, undefined);
   assert.notEqual(run.status, 0);
@@ -218,8 +219,9 @@ test('manual upgrade switches a copied database while preserving other PM2 servi
   assert.equal(zip.status, 0, zip.stderr);
   writeFileSync(checksumFile, `${createHash('sha256').update(readFileSync(archive)).digest('hex')}  ${archive.split(/[\\/]/).at(-1)}\n`);
   writeFileSync(join(root, 'npm.cmd'), '@echo off\r\nexit /b 0\r\n');
+  const canonicalApp = realpathSync(app);
   const oldEntry = { name: 'cloudgate', pid: 0, pm2_env: {
-    status: 'stopped', pm_cwd: app, pm_exec_path: join(app, 'scripts', 'release-runtime.js'), exec_mode: 'fork_mode',
+    status: 'stopped', pm_cwd: canonicalApp, pm_exec_path: join(canonicalApp, 'scripts', 'release-runtime.js'), exec_mode: 'fork_mode',
     username: 'legacy', USERNAME: 'service-account',
   } };
   const otherEntries = [
@@ -240,7 +242,7 @@ test('manual upgrade switches a copied database while preserving other PM2 servi
   const env = { ...process.env, PATH: `${root};${process.env.PATH}`, CLOUDGATE_TEST_ROOT: root };
   for (const name of ['DATABASE_URL', 'UPLOADS_DIR', 'PORT', 'HOST']) delete env[name];
   child = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(__dirname, 'manual-upgrade.ps1'),
-    '-Archive', archive, '-InstallPath', app], { cwd: root, env, stdio: ['pipe', 'pipe', 'pipe'] });
+    '-Archive', archive, '-InstallPath', canonicalApp], { cwd: root, env, stdio: ['pipe', 'pipe', 'pipe'] });
   let output = '';
   child.stdout.on('data', data => { output += data; });
   child.stderr.on('data', data => { output += data; });

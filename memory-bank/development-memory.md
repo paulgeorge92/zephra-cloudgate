@@ -318,6 +318,7 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ##### Fixed
 
+- Compare PM2 working directory and runtime script paths against consistently resolved Windows filesystem paths during manual upgrade preflight; report which PM2 field differs.
 - Extract the Windows manual upgrade ZIP with the two-argument .NET `ZipFile` API when older PowerShell `Expand-Archive` cannot resolve its three-argument overload.
 - Compute the Windows manual upgrade ZIP checksum with .NET SHA-256 so preflight works when PowerShell cannot resolve `Get-FileHash`.
 - Pass PM2 process JSON to the Windows manual upgrade's Node helper through a temporary UTF-8 file, and accept a leading BOM and CRLF before parsing. This avoids PowerShell native-stdin encoding differences during upgrade preflight.
@@ -1369,6 +1370,12 @@ This is an append-only operational record for meaningful repository work. It com
 - Scope: `scripts/manual-upgrade.ps1` and OPS-08 documentation.
 - Work: replaced `Expand-Archive` in the manual upgrade staging path with the two-argument .NET `ZipFile.ExtractToDirectory` call after a Windows host reported a missing three-argument overload. The stage remains an empty, dedicated folder before extraction.
 - Validation: the six targeted Windows upgrade tests and full `npm test` suite passed (294/294), including a completed disposable copied-database switch. No production installation, database, or PM2 process was changed.
+
+#### 2026-12-23 - Windows manual upgrade PM2 path comparison
+
+- Scope: `scripts/manual-upgrade.ps1`, `scripts/manual-upgrade.spec.js`, and OPS-08 documentation.
+- Work: normalized the installation, PM2 working directory, and PM2 runtime script through the same Windows filesystem path routine. Kept the exact runtime and fork-mode ownership checks, with field-specific errors. The stopped-PM2 and database-switch fixtures now use canonical install paths.
+- Validation: six targeted Windows upgrade tests and full `npm test` passed (294/294); targeted ESLint passed. The two reported assertions passed locally before and after this change, so the original host-specific mismatch remains unconfirmed until the affected Windows host runs the updated tests. No production installation or PM2 process was changed.
 
 ---
 
