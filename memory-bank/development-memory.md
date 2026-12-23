@@ -318,6 +318,7 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ##### Fixed
 
+- Pass PM2 process JSON to the Windows manual upgrade's Node helper through a temporary UTF-8 file, and accept a leading BOM and CRLF before parsing. This avoids PowerShell native-stdin encoding differences during upgrade preflight.
 - Run manual-upgrade JavaScript checks from temporary `.cjs` files so Windows PowerShell preserves quotes in Node expressions.
 - Show the available PM2 ecosystem app names when the manual upgrade's selected process name does not match.
 - Allow a stopped CloudGate PM2 entry to be upgraded without an ecosystem file or a redundant stop request.
@@ -1347,6 +1348,13 @@ This is an append-only operational record for meaningful repository work. It com
 - Scope: contributor instructions, documentation links, and the four former memory and log files.
 - Work: preserved their contents in this file, made the former paths obsolete pointers, and directed future implementation notes, release changes, and development activity here.
 - Validation: checked source section preservation, internal links, and repository references; no runtime behavior changed.
+
+#### 2026-12-23 - Windows manual upgrade PM2 JSON bridge
+
+- Scope: `scripts/manual-upgrade.ps1`, `scripts/manual-upgrade.spec.js`, and OPS-08 documentation.
+- Work: moved PM2 JSON transfer from PowerShell native stdin to a temporary UTF-8 file, normalized a leading BOM during Node parsing, and added a BOM/CRLF PM2 fixture. Temporary input files are removed after the helper runs.
+- Follow-up: replaced named non-CloudGate PM2 fixtures with generic `service-one` and `service-two` entries; the tests still verify other services are preserved.
+- Validation: six targeted Windows upgrade tests and the full `npm test` suite passed (294/294); targeted ESLint passed. Repository-wide lint still reports two existing errors in `src/app/applications/[id]/page.tsx` and `src/app/logs/log-background-analytics.tsx`, plus 13 warnings. No production upgrade or PM2 process was run.
 
 ---
 

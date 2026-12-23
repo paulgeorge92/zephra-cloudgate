@@ -105,16 +105,17 @@ test('manual upgrade accepts an already stopped PM2 entry without validating an 
   const contents = 'preflight-only archive';
   writeFileSync(archive, contents);
   writeFileSync(join(root, 'SHA256SUMS'), `${createHash('sha256').update(contents).digest('hex')}  ${archive.split(/[\\/]/).at(-1)}\n`);
-  writeFileSync(join(root, 'jlist.json'), JSON.stringify([
-    { name: 'wallet-uploader', pid: 999, pm2_env: { status: 'online', pm_cwd: join(root, 'wallet-uploader') } },
+  // PM2 output can arrive with a UTF-8 BOM and Windows line endings.
+  writeFileSync(join(root, 'jlist.json'), '\uFEFF' + JSON.stringify([
+    { name: 'service-one', pid: 999, pm2_env: { status: 'online', pm_cwd: join(root, 'service-one') } },
     {
       name: 'cloudgate', pid: 0, pm2_env: {
         status: 'stopped', pm_cwd: app, pm_exec_path: join(app, 'scripts', 'release-runtime.js'), exec_mode: 'fork_mode',
         username: 'legacy', USERNAME: 'service-account',
       },
     },
-    { name: 'salary-planner', pid: 998, pm2_env: { status: 'online', pm_cwd: join(root, 'salary-planner') } },
-  ]));
+    { name: 'service-two', pid: 998, pm2_env: { status: 'online', pm_cwd: join(root, 'service-two') } },
+  ], null, 2).replace(/\n/g, '\r\n'));
   writeFileSync(join(root, 'pm2.cmd'), `@echo off\r\nif "%1"=="jlist" type "${join(root, 'jlist.json')}"\r\n`);
   const env = { ...process.env, PATH: `${root};${process.env.PATH}` };
   for (const name of ['DATABASE_URL', 'UPLOADS_DIR', 'PORT', 'HOST']) delete env[name];
@@ -220,8 +221,8 @@ test('manual upgrade switches a copied database while preserving other PM2 servi
     username: 'legacy', USERNAME: 'service-account',
   } };
   const otherEntries = [
-    { name: 'wallet-uploader', pid: 999, pm2_env: { status: 'online', pm_cwd: join(root, 'wallet-uploader') } },
-    { name: 'salary-planner', pid: 998, pm2_env: { status: 'online', pm_cwd: join(root, 'salary-planner') } },
+    { name: 'service-one', pid: 999, pm2_env: { status: 'online', pm_cwd: join(root, 'service-one') } },
+    { name: 'service-two', pid: 998, pm2_env: { status: 'online', pm_cwd: join(root, 'service-two') } },
   ];
   writeFileSync(join(root, 'jlist.json'), JSON.stringify([otherEntries[0], oldEntry, otherEntries[1]]));
   writeFileSync(join(root, 'jlist-online.json'), JSON.stringify([
@@ -260,5 +261,5 @@ test('manual upgrade switches a copied database while preserving other PM2 servi
   const previous = readdirSync(root).find(name => name.startsWith('.cloudgate-manual-previous-'));
   assert.ok(previous);
   assert.equal(readFileSync(join(root, previous, 'data', 'data.db'), 'utf8'), 'original database');
-  assert.equal(JSON.parse(readFileSync(join(root, 'jlist.json'), 'utf8'))[0].name, 'wallet-uploader');
+  assert.equal(JSON.parse(readFileSync(join(root, 'jlist.json'), 'utf8'))[0].name, 'service-one');
 });

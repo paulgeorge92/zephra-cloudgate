@@ -72,13 +72,20 @@ function Invoke-Checked([string] $Command, [string[]] $Arguments) {
 function Invoke-NodeSnippet([string] $Code, [string[]] $Arguments = @(), [string] $ModuleRoot, [string] $InputText) {
     $directory = if ($ModuleRoot) { [System.IO.Path]::GetFullPath($ModuleRoot) } else { [System.IO.Path]::GetTempPath() }
     $file = Join-Path $directory ('.cloudgate-upgrade-' + [Guid]::NewGuid().ToString('N') + '.cjs')
+    $inputFile = $null
     [System.IO.File]::WriteAllText($file, "process.argv.splice(1, 1);`n$Code`n", (New-Object System.Text.UTF8Encoding($false)))
     try {
-        if ($PSBoundParameters.ContainsKey('InputText')) { $output = $InputText | & node $file @Arguments }
-        else { $output = & node $file @Arguments }
+        if ($PSBoundParameters.ContainsKey('InputText')) {
+            # PowerShell 5.1's native stdin encoding can change JSON bytes. Use UTF-8 without a BOM.
+            $inputFile = "$file.input"
+            [System.IO.File]::WriteAllText($inputFile, $InputText, (New-Object System.Text.UTF8Encoding($false)))
+            $Arguments = @($Arguments) + @($inputFile)
+        }
+        $output = & node $file @Arguments
         if ($LASTEXITCODE -ne 0) { throw "Node validation failed with exit code $LASTEXITCODE." }
         return $output
     } finally {
+        if ($inputFile) { Remove-Item -LiteralPath $inputFile -Force -ErrorAction SilentlyContinue }
         Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue
     }
 }
@@ -106,7 +113,7 @@ function Get-Pm2Entries {
     # PM2 includes case-distinct Windows environment keys (for example username
     # and USERNAME). Windows PowerShell 5.1's ConvertFrom-Json cannot parse them.
     # Project only the fields this upgrade needs, without printing PM2's full env.
-    $projectionCode = 'const fs=require("fs"),list=JSON.parse(fs.readFileSync(0,"utf8"));if(!Array.isArray(list))throw new Error("PM2 did not return a process list");for(const x of list){const e=x.pm2_env||{};process.stdout.write(JSON.stringify({name:x.name||null,pid:x.pid||0,pm2_env:{status:e.status||null,pm_cwd:e.pm_cwd||null,pm_exec_path:e.pm_exec_path||null,exec_mode:e.exec_mode||null,DATABASE_URL:e.DATABASE_URL||null,UPLOADS_DIR:e.UPLOADS_DIR||null,PORT:e.PORT||null,HOST:e.HOST||null}})+"\n")}'
+    $projectionCode = 'const fs=require("fs");let list;try{list=JSON.parse(fs.readFileSync(process.argv[1],"utf8").trim())}catch{throw new Error("PM2 returned invalid JSON")};if(!Array.isArray(list))throw new Error("PM2 did not return a process list");for(const x of list){const e=x.pm2_env||{};process.stdout.write(JSON.stringify({name:x.name||null,pid:x.pid||0,pm2_env:{status:e.status||null,pm_cwd:e.pm_cwd||null,pm_exec_path:e.pm_exec_path||null,exec_mode:e.exec_mode||null,DATABASE_URL:e.DATABASE_URL||null,UPLOADS_DIR:e.UPLOADS_DIR||null,PORT:e.PORT||null,HOST:e.HOST||null}})+"\n")}'
     $projected = @(Invoke-NodeSnippet -Code $projectionCode -InputText $output)
     foreach ($line in $projected) {
         if ($line) { $line | ConvertFrom-Json }
