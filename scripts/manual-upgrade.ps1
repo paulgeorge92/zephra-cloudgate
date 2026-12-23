@@ -106,6 +106,17 @@ function Get-FullPath([string] $Value, [string] $Description) {
     catch { throw "$Description is not a valid Windows path: '$Value'. Check the CloudGate .env or PM2 configuration." }
 }
 
+function Get-FileSha256([string] $Path) {
+    $algorithm = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [System.IO.File]::OpenRead($Path)
+        try { return [System.BitConverter]::ToString($algorithm.ComputeHash($stream)).Replace('-', '') }
+        finally { $stream.Dispose() }
+    } finally {
+        $algorithm.Dispose()
+    }
+}
+
 function Get-Pm2Entries {
     $output = (& pm2 jlist | Out-String).Trim()
     if ($LASTEXITCODE -ne 0) { throw 'Could not read the PM2 process list.' }
@@ -136,7 +147,7 @@ $hashes = @(Get-Content -LiteralPath $checksumsPath | ForEach-Object {
     if ($match.Success) { $match.Groups['hash'].Value }
 })
 if ($hashes.Count -ne 1) { throw 'SHA256SUMS must contain exactly one checksum for this ZIP.' }
-$actualHash = (Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash
+$actualHash = Get-FileSha256 $archivePath
 if ($actualHash -ine $hashes[0]) { throw 'The downloaded ZIP does not match SHA256SUMS.' }
 
 foreach ($tool in @('node', 'npm.cmd', 'pm2')) {
@@ -257,7 +268,10 @@ if ((Test-Path -LiteralPath $stage) -or (Test-Path -LiteralPath $previous)) {
 Write-Host "Verified $archiveName ($tag) against SHA256SUMS."
 Write-Host "Preparing release in $stage"
 New-Item -ItemType Directory -Path $stage | Out-Null
-Expand-Archive -LiteralPath $archivePath -DestinationPath $stage
+# Older Windows PowerShell Expand-Archive calls a three-argument .NET overload that
+# is unavailable on some hosts. The two-argument ZipFile API supports this empty stage.
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[System.IO.Compression.ZipFile]::ExtractToDirectory($archivePath, $stage)
 $manifest = Get-Content -LiteralPath (Join-Path $stage 'release.json') -Raw | ConvertFrom-Json
 $buildId = (Get-Content -LiteralPath (Join-Path $stage '.next/BUILD_ID') -Raw).Trim()
 if ($manifest.tag -cne $tag -or $manifest.version -cne $tag.Substring(1) -or

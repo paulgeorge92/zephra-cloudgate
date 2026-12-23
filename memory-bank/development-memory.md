@@ -318,6 +318,8 @@ All notable, release-relevant changes are recorded here. Dates use `YYYY-MM-DD`;
 
 ##### Fixed
 
+- Extract the Windows manual upgrade ZIP with the two-argument .NET `ZipFile` API when older PowerShell `Expand-Archive` cannot resolve its three-argument overload.
+- Compute the Windows manual upgrade ZIP checksum with .NET SHA-256 so preflight works when PowerShell cannot resolve `Get-FileHash`.
 - Pass PM2 process JSON to the Windows manual upgrade's Node helper through a temporary UTF-8 file, and accept a leading BOM and CRLF before parsing. This avoids PowerShell native-stdin encoding differences during upgrade preflight.
 - Run manual-upgrade JavaScript checks from temporary `.cjs` files so Windows PowerShell preserves quotes in Node expressions.
 - Show the available PM2 ecosystem app names when the manual upgrade's selected process name does not match.
@@ -1355,6 +1357,18 @@ This is an append-only operational record for meaningful repository work. It com
 - Work: moved PM2 JSON transfer from PowerShell native stdin to a temporary UTF-8 file, normalized a leading BOM during Node parsing, and added a BOM/CRLF PM2 fixture. Temporary input files are removed after the helper runs.
 - Follow-up: replaced named non-CloudGate PM2 fixtures with generic `service-one` and `service-two` entries; the tests still verify other services are preserved.
 - Validation: six targeted Windows upgrade tests and the full `npm test` suite passed (294/294); targeted ESLint passed. Repository-wide lint still reports two existing errors in `src/app/applications/[id]/page.tsx` and `src/app/logs/log-background-analytics.tsx`, plus 13 warnings. No production upgrade or PM2 process was run.
+
+#### 2026-12-23 - Windows manual upgrade checksum compatibility
+
+- Scope: `scripts/manual-upgrade.ps1` and OPS-08 documentation.
+- Work: replaced the `Get-FileHash` preflight dependency with .NET SHA-256 hashing and deterministic stream disposal after six Windows tests failed before their intended assertions in an environment where that cmdlet was unavailable. The checksum rejection test now shadows `Get-FileHash` with a failing function.
+- Validation: six targeted Windows upgrade tests and the full `npm test` suite passed (294/294); targeted ESLint and `git diff --check` passed. No production installation, database, or PM2 process was changed.
+
+#### 2026-12-23 - Windows manual upgrade archive extraction compatibility
+
+- Scope: `scripts/manual-upgrade.ps1` and OPS-08 documentation.
+- Work: replaced `Expand-Archive` in the manual upgrade staging path with the two-argument .NET `ZipFile.ExtractToDirectory` call after a Windows host reported a missing three-argument overload. The stage remains an empty, dedicated folder before extraction.
+- Validation: the six targeted Windows upgrade tests and full `npm test` suite passed (294/294), including a completed disposable copied-database switch. No production installation, database, or PM2 process was changed.
 
 ---
 

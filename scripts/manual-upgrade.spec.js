@@ -8,7 +8,7 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { test } = require('node:test');
 
-test('manual upgrade rejects a mismatched release checksum before touching the installation', { skip: process.platform !== 'win32' }, t => {
+test('manual upgrade rejects a mismatched release checksum without Get-FileHash', { skip: process.platform !== 'win32' }, t => {
   const root = mkdtempSync(join(tmpdir(), 'cloudgate-manual-upgrade-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const app = join(root, 'CloudGate');
@@ -18,9 +18,11 @@ test('manual upgrade rejects a mismatched release checksum before touching the i
   writeFileSync(join(root, 'SHA256SUMS'), `${'0'.repeat(64)}  ${archive.split(/[\\/]/).at(-1)}\n`);
   const script = join(__dirname, 'manual-upgrade.ps1');
   const run = spawnSync('powershell.exe', [
-    '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script,
-    '-Archive', archive, '-InstallPath', app,
-  ], { encoding: 'utf8', timeout: 30_000 });
+    '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command',
+    'function Get-FileHash { throw "Get-FileHash is unavailable" }; & $env:CLOUDGATE_TEST_SCRIPT -Archive $env:CLOUDGATE_TEST_ARCHIVE -InstallPath $env:CLOUDGATE_TEST_APP',
+  ], { encoding: 'utf8', timeout: 30_000, env: {
+    ...process.env, CLOUDGATE_TEST_SCRIPT: script, CLOUDGATE_TEST_ARCHIVE: archive, CLOUDGATE_TEST_APP: app,
+  } });
   assert.equal(run.error, undefined);
   assert.notEqual(run.status, 0);
   assert.match(run.stderr + run.stdout, /does not match SHA256SUMS/i);
