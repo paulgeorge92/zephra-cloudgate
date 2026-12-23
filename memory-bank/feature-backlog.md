@@ -6,7 +6,7 @@ A checked item means the stated capability is wired in the current checkout. It 
 
 Check this checklist before implementing requested functionality. Use the existing item when it covers the request and update its scope when needed. If the request is new, add an unchecked item with a stable ID in the relevant section, then begin the requested implementation. Follow explicit approval or backlog-only instructions and clarify material ambiguity before implementing.
 
-Retain completed items and record validation or link to the relevant change before checking off a feature. Put outstanding follow-up on an unchecked item. The [changelog](changelog.md) records changes, the [gap audit](gaps.md) describes technical defects, and the [discovery answers](open-questions.md) provide requirement context.
+Retain completed items and record validation or link to the relevant change before checking off a feature. Put outstanding follow-up on an unchecked item. The [development memory](development-memory.md) records changes and activity, the [gap audit](gaps.md) describes technical defects, and the [discovery answers](open-questions.md) provide requirement context.
 
 ## Console and first run
 
@@ -254,6 +254,7 @@ Retain completed items and record validation or link to the relevant change befo
 - [ ] **OPS-13** Add readiness checks, graceful shutdown, request correlation, safe provider timeouts, and consistent error reporting across features.
   - [x] Record original server errors, stacks, causes, action names, and request or job IDs in PM2 logs. Cover HTTP, integrations, jobs, streams, and update recovery. Verified credential redaction, request correlation, fatal exits, and the [Windows package smoke checks](../scripts/smoke-release.js). [Production diagnostics](release.md#production-server-errors)
 - [ ] **OPS-14** Resolve lint and release blockers and verify clean install, upgrade, and rollback on supported targets before release.
+- [x] **OPS-15** Consolidate implementation memory, release changes, development activity, and the historical changelog in one canonical `memory-bank/` file. Replace former log files with obsolete pointers and update contributor instructions and active links. [Documentation consolidation and verification](development-memory.md#memory-consolidation).
 
 ## Deferred or outside current scope
 

@@ -21,7 +21,7 @@ To run steps 1–5 automatically, first commit the source and release notes you 
    git log --oneline v1.0.4..HEAD
    ```
 
-2. **Bump the version and push a release commit.** The npm command updates `package.json` and `package-lock.json`. Add `CHANGELOG.md` before committing if you updated the release notes there. [npm version documentation](https://docs.npmjs.com/cli/version/)
+2. **Bump the version and push a release commit.** The npm command updates `package.json` and `package-lock.json`. Include the release history in `memory-bank/development-memory.md` before committing if you updated release notes there. [npm version documentation](https://docs.npmjs.com/cli/version/)
 
    ```powershell
    $ReleaseVersion = '1.1.0'

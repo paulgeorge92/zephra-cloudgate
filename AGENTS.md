@@ -6,7 +6,7 @@
 - `prisma/schema.prisma` and committed migrations must stay aligned. Add a migration for every persistent schema change and validate against a fresh SQLite database.
 - `src/lib/api.ts` is the browser-to-API boundary. Add typed API functions there instead of scattering Axios calls through pages.
 - `server/backend/shared/types.ts` is the shared contract layer. Update it when a request/response shape is changed.
-- Read `docs/MEMORY_BANK.md` before making non-trivial changes. Update it when architecture, integrations, data, or important conventions change.
+- Read `memory-bank/development-memory.md` before making non-trivial changes. Update its current implementation notes when architecture, integrations, data, or important conventions change.
 
 ## Architecture rules
 
@@ -28,7 +28,7 @@
 2. Run `npm run build` for server, Prisma, routing, or configuration changes.
 3. Run `npm run db:init` against a disposable database when modifying database initialization or schema behavior.
 4. Add or update tests with feature changes. The current suite is minimal, so call out untested behavior explicitly.
-5. Update `CHANGELOG.md` for user-facing or release-relevant work and append a factual entry to `docs/DEVELOPMENT_ACTIVITY_LOG.md` for every meaningful development activity.
+5. Update the release history in `memory-bank/development-memory.md` for user-facing or release-relevant work and append a factual entry to its development activity section for every meaningful development activity.
 
 ## Feature intake
 
@@ -41,5 +41,5 @@
 
 ## Documentation upkeep
 
-- Keep `docs/MEMORY_BANK.md` factual and implementation-based; distinguish current behavior from known gaps.
+- Keep the current implementation notes in `memory-bank/development-memory.md` factual and implementation-based; distinguish current behavior from known gaps. Store future development memory and change logs in `memory-bank/`; the former root/docs log files are obsolete pointers.
 - Do not overwrite another developer's working-tree changes. Generated artifacts and SQLite databases may be locally modified; inspect them but avoid treating them as source.

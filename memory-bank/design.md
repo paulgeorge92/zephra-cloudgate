@@ -35,7 +35,7 @@ Reusable primitives include `Button`, Base UI-backed `Select` and `Modal`, `Pagi
 
 `AppLayout` authenticates before rendering protected content and provides a scrollable main region. `Sidebar` uses the same links in each layout, including Dashboard, Users, Tunnels, Applications, Devices, Firewall, Policies, Reusable Lists, R2 Storage, Logs, and Settings, plus logout.
 
-Firewall rule, Tunnel, Reusable List, Access Policy, and R2 bucket details, plus device cards, use the shared **Manage in Cloudflare** button. Pages supply the configured account ID and the resource ID or bucket name. The shared route switch builds the account-scoped link, which opens in a new tab. [Dashboard path reference](../docs/MEMORY_BANK.md#ui-context-and-route-inventory).
+Firewall rule, Tunnel, Reusable List, Access Policy, and R2 bucket details, plus device cards, use the shared **Manage in Cloudflare** button. Pages supply the configured account ID and the resource ID or bucket name. The shared route switch builds the account-scoped link, which opens in a new tab. [Dashboard path reference](development-memory.md#ui-context-and-route-inventory).
 
 Server branding is stored as a JSON `ServerProfile` and used by setup, login, and the shell. Setup and Settings let the admin preview a file or URL, then save it with the profile. Removing the logo and saving restores the default icon. The login and sidebar also show that icon if the configured image cannot load.
 

@@ -99,7 +99,7 @@ The installer downloads the latest published release, verifies its checksum, ins
 
 ### Contribute
 
-Read [AGENTS.md](AGENTS.md) and [the current implementation notes](docs/MEMORY_BANK.md). Check the [feature backlog](memory-bank/feature-backlog.md) before starting work. The browser API boundary is `src/lib/api.ts`; feature APIs live under `server/backend/`, and persistent models and migrations under `prisma/`.
+Read [AGENTS.md](AGENTS.md) and [the current implementation notes](memory-bank/development-memory.md#current-implementation-notes). Check the [feature backlog](memory-bank/feature-backlog.md) before starting work. The browser API boundary is `src/lib/api.ts`; feature APIs live under `server/backend/`, and persistent models and migrations under `prisma/`.
 
 ```powershell
 npm run lint
@@ -112,7 +112,7 @@ Add tests for behavior changes and validate schema changes against a disposable 
 
 ## Project references
 
-- [Changelog](CHANGELOG.md)
+- [Release history](memory-bank/development-memory.md#release-history)
 - [Architecture](memory-bank/architecture.md)
 - [Data model](memory-bank/datamodel.md)
 - [UI and backend design](memory-bank/design.md)

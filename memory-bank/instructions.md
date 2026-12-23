@@ -7,7 +7,7 @@
 - Edit TypeScript source in `src/` and `server/`, Prisma source in `prisma/`, and tooling/configuration at repository root.
 - Never hand-edit `.next/` or `dist-server/`; rebuild them.
 - Do not treat SQLite files, WAL/SHM files, uploads, generated Prisma client code, or release bundles as source.
-- Read `docs/MEMORY_BANK.md` and this `memory-bank/` set before non-trivial work. Reconcile documentation with current source and active diffs.
+- Read `memory-bank/development-memory.md` and this `memory-bank/` set before non-trivial work. Reconcile documentation with current source and active diffs.
 - Inspect `git status` before editing. The working tree may contain another developer's uncommitted work; preserve it and avoid generated-file noise.
 
 ## 2. Architecture guardrails
@@ -106,9 +106,9 @@ When adding a test framework, separate service unit tests, controller/API integr
 
 - Check the [feature backlog](feature-backlog.md) before implementing requested functionality. Match by task ID or scope, and update the existing item if the request changes its scope. Add an unchecked item with a stable ID when no item covers the request.
 - For a request to implement a backlog feature, explain the proposed implementation and wait for explicit approval before changing code or backlog status. For a partial feature, list the functionality that already exists and the pending functionality alongside the plan. Once approved, record the scope and start implementation. Follow backlog-only instructions and clarify material ambiguity before implementation. Update the item after verification and record evidence for completed work.
-- Update root `CHANGELOG.md` for user-facing or release-relevant changes.
-- Append a factual entry to `docs/DEVELOPMENT_ACTIVITY_LOG.md` for every meaningful development activity.
-- Update `docs/MEMORY_BANK.md` and relevant `memory-bank/*.md` when architecture, data, integrations, release procedures, design conventions, or known constraints change.
+- Update the release history in `memory-bank/development-memory.md` for user-facing or release-relevant changes.
+- Append a factual entry to the development activity section of `memory-bank/development-memory.md` for every meaningful development activity.
+- Update the current implementation notes in `memory-bank/development-memory.md` and relevant `memory-bank/*.md` when architecture, data, integrations, release procedures, design conventions, or known constraints change. Keep all future development memory and change logs under `memory-bank/`; never resume writing to the obsolete root/docs log files.
 - Keep changelog facts separated into committed releases versus unreleased working-tree behavior.
 - Never record secrets, personal data, raw production traffic logs, or tokens in documentation.
 
